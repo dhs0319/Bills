@@ -22,10 +22,26 @@ fun String?.httpsImageUrlOrNull(): String? {
     return this?.httpsImageUrl()
 }
 
-fun coverThumbnailUrl(src: String?): String? {
+fun coverThumbnailUrl(
+    src: String?,
+    displayWidthPx: Int = 0,
+    displayHeightPx: Int = 0
+): String? {
     if (src.isNullOrBlank()) return src
-    return src.httpsImageUrl().replaceImageBody { body ->
-        body.substringBefore('@') + COVER_IMAGE_SUFFIX
+    val url = src.httpsImageUrl()
+    val suffix = when {
+        displayWidthPx <= 0 || displayHeightPx <= 0 -> COVER_IMAGE_SUFFIX
+        !url.substringAfter("://", "").substringBefore('/').endsWith(".hdslb.com", ignoreCase = true) -> {
+            COVER_IMAGE_SUFFIX
+        }
+        displayWidthPx <= 240 && displayHeightPx <= 150 -> "@240w_150h_1e_1c_85q.webp"
+        displayWidthPx <= 320 && displayHeightPx <= 200 -> "@320w_200h_1e_1c_85q.webp"
+        displayWidthPx <= 400 && displayHeightPx <= 250 -> "@400w_250h_1e_1c_85q.webp"
+        displayWidthPx <= 480 && displayHeightPx <= 300 -> "@480w_300h_1e_1c_85q.webp"
+        else -> COVER_IMAGE_SUFFIX
+    }
+    return url.replaceImageBody { body ->
+        body.substringBefore('@') + suffix
     }
 }
 

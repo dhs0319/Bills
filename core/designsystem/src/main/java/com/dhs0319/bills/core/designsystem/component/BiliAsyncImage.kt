@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import coil3.ComponentRegistry
@@ -34,9 +35,22 @@ enum class BiliImageVariant(
 
 private data class PlayerCoverImage(val url: String)
 
+// Re-resolve the cover when the window width changes during rotation or resizing.
+private data class CardCoverImage(val url: String, val windowWidthDp: Int)
+
 fun ComponentRegistry.Builder.addPlayerCoverMapper() {
     add(Mapper<PlayerCoverImage, String> { cover, options ->
         playerCoverUrl(cover.url, options.size.width.pxOrElse { Int.MAX_VALUE })
+    })
+}
+
+fun ComponentRegistry.Builder.addCardCoverMapper() {
+    add(Mapper<CardCoverImage, String> { cover, options ->
+        coverThumbnailUrl(
+            src = cover.url,
+            displayWidthPx = options.size.width.pxOrElse { 0 },
+            displayHeightPx = options.size.height.pxOrElse { 0 }
+        )
     })
 }
 
@@ -47,11 +61,12 @@ fun rememberBiliImageRequest(
 ): ImageRequest? {
     if (url.isNullOrBlank()) return null
     val context = LocalContext.current
-    return remember(context, url, variant) {
+    val windowWidthDp = if (variant == BiliImageVariant.CardCover) LocalConfiguration.current.screenWidthDp else 0
+    return remember(context, url, variant, windowWidthDp) {
         val data = when {
             variant.original -> originImageUrl(url)
             variant == BiliImageVariant.Avatar -> avatarThumbnailUrl(url)
-            variant == BiliImageVariant.CardCover -> coverThumbnailUrl(url)
+            variant == BiliImageVariant.CardCover -> CardCoverImage(url, windowWidthDp)
             variant == BiliImageVariant.PlayerCover -> PlayerCoverImage(url)
             else -> thumbnailUrl(url, variant.q)
         }

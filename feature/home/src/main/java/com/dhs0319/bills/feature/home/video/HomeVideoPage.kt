@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.material3.AlertDialog
@@ -36,22 +35,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.composables.icons.materialsymbols.MaterialSymbols
-import com.composables.icons.materialsymbols.outlined.Play_circle
-import com.composables.icons.materialsymbols.outlined.Subtitles
-import com.composables.icons.materialsymbols.outlined.Visibility
 import com.composables.icons.materialsymbols.outlinedfilled.More_vert
-import com.dhs0319.bills.core.designsystem.component.AnimatedLiveBadge
 import com.dhs0319.bills.core.designsystem.component.showAppToast
 import com.dhs0319.bills.feature.home.paging.HomeMediaGrid
 import com.dhs0319.bills.feature.home.paging.HomePagingState
 import com.dhs0319.bills.core.designsystem.component.CoverImage
+import com.dhs0319.bills.core.designsystem.component.CoverVideoMetadata
 import com.dhs0319.bills.core.designsystem.component.ProvideSharedLiveBadgeAnimation
 import com.dhs0319.bills.core.designsystem.component.UploaderBadge
 import com.dhs0319.bills.core.model.FeedItem
@@ -63,10 +56,6 @@ import com.dhs0319.bills.core.model.VideoTarget
 import kotlinx.coroutines.launch
 
 private const val FEED_CARD_CONTENT_TYPE = "feed_card"
-private val feedCoverMetadataBrush = Brush.verticalGradient(
-    0f to Color.Transparent,
-    1f to Color.Black.copy(alpha = 0.72f)
-)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -297,97 +286,15 @@ private fun FeedCard(
 
 @Composable
 private fun FeedCoverMetadata(item: FeedItem, modifier: Modifier = Modifier) {
-    val views = item.coverLeftText1?.takeIf(String::isNotBlank)
-    val danmaku = item.coverLeftText2?.takeIf(String::isNotBlank)
-        .takeIf { item.target != null }
     val isLive = item.liveRoute != null
-    val rightLabel = item.coverRightText?.takeIf(String::isNotBlank)
-        ?: "直播".takeIf { isLive }
-    if (views == null && danmaku == null && rightLabel == null) return
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(40.dp)
-            .background(feedCoverMetadataBrush)
-    ) {
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                views?.let {
-                    CoverMetric(
-                        icon = if (item.target != null) MaterialSymbols.Outlined.Play_circle else MaterialSymbols.Outlined.Visibility,
-                        label = if (item.target != null) "播放" else "观看",
-                        value = it,
-                        modifier = Modifier.weight(1.2f, fill = false)
-                    )
-                }
-                danmaku?.let {
-                    CoverMetric(
-                        icon = MaterialSymbols.Outlined.Subtitles,
-                        label = "弹幕",
-                        value = it,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                }
-            }
-            rightLabel?.let { label ->
-                Spacer(modifier = Modifier.width(6.dp))
-                if (isLive) {
-                    AnimatedLiveBadge(
-                        modifier = Modifier
-                            .padding(end = 3.dp)
-                            .size(13.dp),
-                        tint = Color.White,
-                        contentDescription = null
-                    )
-                }
-                Text(
-                    text = label,
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CoverMetric(
-    icon: ImageVector,
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier
-) {
-    Row(
+    CoverVideoMetadata(
+        viewText = item.coverLeftText1,
+        danmakuText = item.coverLeftText2.takeIf { item.target != null },
+        rightLabel = item.coverRightText?.takeIf(String::isNotBlank) ?: "直播".takeIf { isLive },
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = Color.White,
-            modifier = Modifier.size(14.dp)
-        )
-        Text(
-            text = value,
-            color = Color.White,
-            style = MaterialTheme.typography.labelSmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
+        isVideo = item.target != null,
+        isLive = isLive
+    )
 }
 
 @Composable

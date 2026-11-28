@@ -82,12 +82,12 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -126,9 +126,9 @@ import com.dhs0319.bills.core.designsystem.component.PagerSlidingTabRow
 import com.dhs0319.bills.core.designsystem.component.SlidingTabLayout
 import com.dhs0319.bills.core.designsystem.component.SkeletonBlock
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
-import com.dhs0319.bills.core.designsystem.component.UploaderBadge
 import com.dhs0319.bills.core.designsystem.component.VideoDetailInfoSkeleton
-import com.dhs0319.bills.core.designsystem.component.WatchLaterMoreMenu
+import com.dhs0319.bills.core.designsystem.component.VideoCardStatistics
+import com.dhs0319.bills.core.designsystem.component.VideoRecommendationCard
 import com.dhs0319.bills.core.designsystem.component.copyTextOnLongPress
 import com.dhs0319.bills.core.designsystem.component.horizontalVideoCardSkeletonHeight
 import com.dhs0319.bills.core.designsystem.component.showAppToast
@@ -2208,126 +2208,19 @@ private fun RelateRow(
     onAddToWatchLater: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val viewText = relate.viewText?.takeIf(String::isNotBlank)?.let(::compactCount)
-    val danmakuText = relate.danmakuText?.takeIf(String::isNotBlank)?.let(::compactCount)
-    val author = relate.author?.takeIf(String::isNotBlank)
-    val reason = relate.reason?.takeIf(String::isNotBlank)
-    HorizontalVideoCard(
-        title = relate.title,
+    VideoRecommendationCard(
+        title = remember(relate.title) { AnnotatedString(relate.title) },
         coverUrl = relate.cover,
         durationText = relate.durationText,
+        author = relate.author,
+        reason = relate.reason,
+        viewText = relate.viewText,
+        danmakuText = relate.danmakuText,
         onClick = { onOpenVideo(relate.target) },
+        onAddToWatchLater = { onAddToWatchLater(relate.target.aid) },
         modifier = modifier,
-        cardWidth = cardWidth,
-        compact = isPhoneLandscape(),
-        isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            if (reason != null && author != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    RelateReasonBadge(reason, Modifier.layout { measurable, constraints ->
-                        val maxBadgeWidth = (constraints.maxWidth * 0.4f).toInt()
-                        val badge = measurable.measure(constraints.copy(maxWidth = maxBadgeWidth))
-                        layout(badge.width, badge.height) { badge.placeRelative(0, 0) }
-                    })
-                    RelateAuthor(author, showBadge = false, modifier = Modifier.weight(1f))
-                }
-            } else if (reason != null) {
-                RelateReasonBadge(reason)
-            } else if (author != null) {
-                RelateAuthor(author, showBadge = true, modifier = Modifier.fillMaxWidth())
-            }
-            VideoCardStatistics(
-                viewText = viewText,
-                danmakuText = danmakuText,
-                onAddToWatchLater = { onAddToWatchLater(relate.target.aid) }
-            )
-        }
-    }
-}
-
-@Composable
-private fun RelateReasonBadge(reason: String, modifier: Modifier = Modifier) {
-    Text(
-        text = reason,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSecondaryContainer,
-        modifier = modifier
-            .background(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.shapes.extraSmall)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis
+        cardWidth = cardWidth
     )
-}
-
-@Composable
-private fun RelateAuthor(author: String, showBadge: Boolean, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        if (showBadge) UploaderBadge()
-        Text(
-            text = author,
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun VideoCardStatistics(
-    viewText: String?,
-    danmakuText: String?,
-    onAddToWatchLater: (() -> Unit)?
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        if (viewText != null) {
-            Icon(
-                imageVector = MaterialSymbols.Outlined.Play_circle,
-                contentDescription = "播放量",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(15.dp)
-            )
-            Text(
-                text = viewText,
-                modifier = Modifier.padding(start = 3.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-        }
-        if (danmakuText != null) {
-            Icon(
-                imageVector = MaterialSymbols.Outlined.Subtitles,
-                contentDescription = "弹幕数",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .padding(start = 8.dp)
-                    .size(15.dp)
-            )
-            Text(
-                text = danmakuText,
-                modifier = Modifier.padding(start = 3.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Spacer(modifier = Modifier.weight(1f))
-        if (onAddToWatchLater != null) {
-            WatchLaterMoreMenu(onAddToWatchLater)
-        }
-    }
 }
 
 @Composable

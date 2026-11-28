@@ -33,11 +33,14 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.sin
 
-/** Shares one animation among live badges in [content] while any of them are composed. */
+/** Shares one animation among composed live badges in [content] whenever [enabled] is true. */
 @Composable
-fun ProvideSharedLiveBadgeAnimation(content: @Composable () -> Unit) {
+fun ProvideSharedLiveBadgeAnimation(
+    enabled: Boolean = true,
+    content: @Composable () -> Unit
+) {
     val sharedPhase = remember { SharedLiveBadgePhase() }
-    if (sharedPhase.hasBadges) {
+    if (enabled && sharedPhase.hasBadges) {
         val phase = rememberLiveBadgePhase()
         DisposableEffect(sharedPhase, phase) {
             sharedPhase.animation = phase

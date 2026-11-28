@@ -6,6 +6,7 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
+import com.dhs0319.bills.core.model.LiveRoute
 import com.dhs0319.bills.core.model.SearchDefaultWord
 import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.VideoTarget
@@ -29,7 +30,9 @@ fun NavController.navigateToSearch(defaultWord: SearchDefaultWord? = null) {
 fun NavGraphBuilder.searchScreen(
     onBack: () -> Unit,
     onOpenSpace: (SpaceRoute) -> Unit,
-    onOpenVideo: (VideoTarget) -> Unit
+    onOpenVideo: (VideoTarget) -> Unit,
+    onOpenLive: (LiveRoute) -> Unit,
+    onOpenArticle: (String, Int) -> Unit
 ) {
     composable(
         route = "$SEARCH_ROUTE?$SEARCH_DEFAULT_SHOW_ARG={$SEARCH_DEFAULT_SHOW_ARG}" +
@@ -48,7 +51,9 @@ fun NavGraphBuilder.searchScreen(
         SearchScreen(
             onBack = onBack,
             onOpenSpace = onOpenSpace,
-            onOpenVideo = onOpenVideo
+            onOpenVideo = onOpenVideo,
+            onOpenLive = onOpenLive,
+            onOpenArticle = onOpenArticle
         )
     }
 }

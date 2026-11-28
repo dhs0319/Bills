@@ -1,6 +1,7 @@
 package com.dhs0319.bills.feature.search
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.SavedStateHandle
@@ -8,13 +9,15 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dhs0319.bills.core.common.log.Logger
 import com.dhs0319.bills.core.common.network.isNetworkConnectionFailure
-import com.dhs0319.bills.core.model.SearchAuthor
+import com.dhs0319.bills.core.history.WatchLaterRepository
+import com.dhs0319.bills.core.model.SearchCategory
 import com.dhs0319.bills.core.model.SearchDefaultWord
 import com.dhs0319.bills.core.model.SearchFilter
+import com.dhs0319.bills.core.model.SearchOp
 import com.dhs0319.bills.core.model.SearchOrder
 import com.dhs0319.bills.core.model.SearchReq
 import com.dhs0319.bills.core.model.SearchTime
-import com.dhs0319.bills.core.model.SearchVideo
+import com.dhs0319.bills.core.model.SearchResult
 import com.dhs0319.bills.core.search.SearchLandingRepository
 import com.dhs0319.bills.core.search.SearchRepository
 import com.dhs0319.bills.feature.search.landing.SearchLandingUiState
@@ -25,9 +28,10 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -35,6 +39,7 @@ import kotlinx.coroutines.launch
 class SearchViewModel @Inject constructor(
     private val repo: SearchRepository,
     private val landingRepo: SearchLandingRepository,
+    private val watchLaterRepository: WatchLaterRepository,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
@@ -52,53 +57,24 @@ class SearchViewModel @Inject constructor(
     var keyword by mutableStateOf("")
         private set
 
-    var order by mutableStateOf(SearchOrder.DEFAULT)
-        private set
-
-    var filters by mutableStateOf<List<SearchFilter>>(emptyList())
-        private set
-
-    var time by mutableStateOf(SearchTime())
-        private set
-
-    var isLoading by mutableStateOf(false)
-        private set
-
-    var isLoadingMore by mutableStateOf(false)
-        private set
-
-    internal var searchError by mutableStateOf<SearchLoadError?>(null)
+    internal var category by mutableStateOf(SearchCategory.ALL)
         private set
 
     internal val suggestions = SearchSuggestionsState(viewModelScope, repo::suggest)
-
-    val canLoadMore: Boolean
-        get() = next.isNotBlank() && !suggestions.isVisible
-
-    private val _authors = MutableStateFlow<List<SearchAuthor>>(emptyList())
-    val authors = _authors.asStateFlow()
-
-    private val _videos = MutableStateFlow<List<SearchVideo>>(emptyList())
-    val videos = _videos.asStateFlow()
-
-    private val authorIds = hashSetOf<Long>()
-    private val videoIds = hashSetOf<Pair<Long, Long>>()
 
     internal var landingState by mutableStateOf(SearchLandingUiState())
         private set
 
     val histories = repo.observeHistory()
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = emptyList()
-        )
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private var next = ""
-    private var sel by mutableStateOf<Map<String, Set<String>>>(emptyMap())
-    private var searchGeneration = 0L
-    private var searchJob: Job? = null
-    private var loadMoreJob: Job? = null
+    private val results = mutableStateMapOf<SearchCategory, SearchResultsState>()
+    private val jobs = mutableMapOf<SearchCategory, Job>()
+    private val seenResultKeys = mutableMapOf<SearchCategory, MutableSet<String>>()
+    private val addingToWatchLater = mutableSetOf<Long>()
+    private val watchLaterMessages = Channel<String>(Channel.BUFFERED)
+    internal val watchLaterFeedback = watchLaterMessages.receiveAsFlow()
+    private var searchId = ""
 
     init {
         if (defaultWord == null) loadDefaultWord()
@@ -166,8 +142,13 @@ class SearchViewModel @Inject constructor(
         }
     }
 
-    fun selectedOf(key: String): Set<String> {
-        return sel[key].orEmpty()
+    internal fun stateFor(category: SearchCategory): SearchResultsState =
+        results[category] ?: SearchResultsState(filters = repo.filtersFor(category))
+
+    internal fun selectCategory(category: SearchCategory) {
+        if (keyword.isBlank()) return
+        this.category = category
+        if (category !in results) fetch(category)
     }
 
     fun updateInput(value: String) {
@@ -180,10 +161,7 @@ class SearchViewModel @Inject constructor(
         suggestions.update(input)
     }
 
-    fun submitSearch(
-        value: String = input,
-        recordHistory: Boolean = true
-    ) {
+    fun submitSearch(value: String = input) {
         val query = value.ifBlank { defaultWord?.keyword.orEmpty() }.trim()
         input = query
         suggestions.clear()
@@ -191,21 +169,20 @@ class SearchViewModel @Inject constructor(
             clearSearchState()
             return
         }
-        if (isLoading && query == keyword) return
-        val fresh = query != keyword
-        if (fresh) {
+        if (query != keyword) {
             clearSearchState()
+            keyword = query
+        } else if (stateFor(category).isLoading) {
+            return
         }
-        search(query)
-        if (recordHistory) {
-            viewModelScope.launch {
-                try {
-                    repo.recordHistory(query)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Logger.e(TAG, e) { "搜索历史保存失败" }
-                }
+        fetch(category)
+        viewModelScope.launch {
+            try {
+                repo.recordHistory(query)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.e(TAG, e) { "搜索历史保存失败" }
             }
         }
     }
@@ -222,41 +199,53 @@ class SearchViewModel @Inject constructor(
         }
     }
 
-    fun applyFilter(key: String, params: Set<String>, nextTime: SearchTime = time) {
-        if (filters.none { it.key == key }) return
-        val nextSel = sel.toMutableMap().apply {
-            if (params.isEmpty()) remove(key) else put(key, params)
+    internal fun addToWatchLater(aid: Long) {
+        if (!addingToWatchLater.add(aid)) return
+        viewModelScope.launch {
+            val message = try {
+                watchLaterRepository.addVideo(aid)
+                "已加入稍后再看"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.e(TAG, e) { "加入稍后再看失败" }
+                e.message?.takeIf(String::isNotBlank) ?: "加入稍后再看失败"
+            } finally {
+                addingToWatchLater.remove(aid)
+            }
+            watchLaterMessages.send(message)
         }
-        val timeValue = if (key == SINCE_KEY) nextTime else time
-        applyFilters(nextSel, timeValue)
     }
 
-    fun applyFilters(nextSel: Map<String, Set<String>>, nextTime: SearchTime = time) {
-        val normalizedSel = buildMap {
-            filters.forEach { filter ->
-                val picked = nextSel[filter.key].orEmpty()
-                val valid = filter.ops
-                    .asSequence()
-                    .filter { !it.isDefault }
-                    .map { it.param }
-                    .filter { it in picked }
-                    .toList()
-                if (valid.isEmpty()) return@forEach
-                put(filter.key, if (filter.single) setOf(valid.first()) else valid.toSet())
-            }
+    internal fun selectFilterOption(
+        category: SearchCategory,
+        filterKey: String,
+        optionParam: String,
+        customTime: SearchTime?
+    ) {
+        if (keyword.isBlank() || this.category != category) return
+        val current = stateFor(category)
+        val filter = current.filters.firstOrNull { it.key == filterKey } ?: return
+        val option = filter.ops.firstOrNull { it.param == optionParam } ?: return
+        val customTimeOption = filter.customTimeOption
+        val selectingCustomTime = option == customTimeOption
+        if (selectingCustomTime && customTime?.isActive != true) return
+
+        val picked = current.selected[filterKey].orEmpty()
+        val next = when {
+            selectingCustomTime -> setOf(optionParam)
+            option.isDefault -> emptySet()
+            filter.isSortFilter -> setOf(optionParam)
+            optionParam in picked -> picked - optionParam
+            filter.single || customTimeOption != null -> setOf(optionParam)
+            else -> picked + optionParam
         }
-        val timeValue = if (normalizedSel[SINCE_KEY]?.singleOrNull() == CUSTOM_TIME) {
-            nextTime
-        } else {
-            SearchTime()
-        }
-        val nextOrder = SearchOrder.fromParam(normalizedSel[SORT_KEY]?.firstOrNull())
-        if (sel == normalizedSel && time == timeValue && order == nextOrder) return
-        sel = normalizedSel
-        time = timeValue
-        order = nextOrder
-        if (keyword.isBlank()) return
-        search(keyword)
+        val selection = if (next.isEmpty()) current.selected - filterKey else current.selected + (filterKey to next)
+        val selected = current.filters.validSelection(selection)
+        val nextTime = if (selectingCustomTime) customTime else current.time
+        val time = nextTime.takeIf { current.filters.hasCustomTime(selected) } ?: SearchTime()
+        if (selected == current.selected && time == current.time) return
+        fetch(category, current = current.copy(selected = selected, time = time))
     }
 
     fun consumeBack(): Boolean {
@@ -265,169 +254,160 @@ class SearchViewModel @Inject constructor(
             input = keyword
             return true
         }
-        val hasState = keyword.isNotBlank() ||
-                _authors.value.isNotEmpty() ||
-                _videos.value.isNotEmpty() ||
-                isLoading ||
-                isLoadingMore ||
-                searchError != null ||
-                filters.isNotEmpty() ||
-                sel.isNotEmpty() ||
-                time.isActive
-        if (!hasState) return false
+        if (keyword.isBlank()) return false
         clearSearchState()
         input = ""
         return true
     }
 
-    fun loadMore() {
-        if (keyword.isBlank() || next.isBlank() || isLoading || isLoadingMore) return
-        val generation = searchGeneration
-        val request = buildReq(keyword, next)
-        isLoadingMore = true
-        searchError = null
-        loadMoreJob = viewModelScope.launch {
-            try {
-                val page = repo.search(request)
-                if (generation != searchGeneration) return@launch
-                next = page.next.takeUnless { it == request.next }.orEmpty()
-                val newAuthors = page.authors.filter { authorIds.add(it.mid) }
-                val newVideos = page.videos.filter { videoIds.add(it.aid to it.cid) }
-                _authors.value += newAuthors
-                _videos.value += newVideos
-                if (page.filters.isNotEmpty()) {
-                    syncFilters(page.filters)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (generation != searchGeneration) return@launch
-                Logger.e(TAG, e) { "搜索翻页失败" }
-                searchError = e.toSearchLoadError(e.message.orEmpty().ifBlank { "搜索失败" })
-            } finally {
-                if (generation == searchGeneration) isLoadingMore = false
-            }
-        }
+    internal fun retry(category: SearchCategory) {
+        val current = stateFor(category)
+        fetch(category, append = current.next.isNotBlank(), current = current)
     }
 
-    private fun search(query: String) {
-        val generation = ++searchGeneration
-        searchJob?.cancel()
-        loadMoreJob?.cancel()
-        isLoading = true
-        isLoadingMore = false
-        keyword = query
-        next = ""
-        authorIds.clear()
-        videoIds.clear()
-        _authors.value = emptyList()
-        _videos.value = emptyList()
-        searchError = null
-        val request = buildReq(query, "")
-        searchJob = viewModelScope.launch {
-            try {
-                val page = repo.search(request)
-                if (generation != searchGeneration) return@launch
-                keyword = page.keyword
-                if (!suggestions.isVisible) input = page.keyword
-                next = page.next
-                syncFilters(page.filters)
-                _authors.value = page.authors.filter { authorIds.add(it.mid) }
-                _videos.value = page.videos.filter { videoIds.add(it.aid to it.cid) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (generation != searchGeneration) return@launch
-                Logger.e(TAG, e) { "搜索失败" }
-                searchError = e.toSearchLoadError(e.message.orEmpty().ifBlank { "搜索失败" })
-            } finally {
-                if (generation == searchGeneration) isLoading = false
-            }
-        }
+    internal fun loadMore(category: SearchCategory) {
+        val current = stateFor(category)
+        if (this.category != category || current.next.isBlank() || current.isLoading || current.isLoadingMore) return
+        fetch(category, append = true, current = current)
     }
 
-    private fun buildReq(query: String, next: String): SearchReq {
-        val filterMap = buildMap {
-            filters.forEach { filter ->
-                val picked = sel[filter.key].orEmpty()
-                if (picked.isEmpty()) return@forEach
-                val value = filter.ops
-                    .asSequence()
-                    .map { it.param }
-                    .filter { it in picked }
-                    .joinToString(",")
-                if (value.isNotBlank()) {
-                    put(filter.key, value)
-                }
-            }
-        }
-        val timeValue = if (sel[SINCE_KEY]?.singleOrNull() == CUSTOM_TIME && time.isActive) {
-            time
+    private fun fetch(
+        category: SearchCategory,
+        append: Boolean = false,
+        current: SearchResultsState = stateFor(category)
+    ) {
+        if (keyword.isBlank()) return
+        jobs.remove(category)?.cancel()
+        val loading = if (append) {
+            current.copy(isLoadingMore = true, error = null)
         } else {
-            SearchTime()
+            seenResultKeys.remove(category)
+            current.copy(
+                items = emptyList(),
+                next = "",
+                consumedCursors = emptySet(),
+                revision = current.revision + 1,
+                isLoading = true,
+                isLoadingMore = false,
+                error = null
+            )
         }
-        return SearchReq(
-            keyword = query,
-            next = next,
-            order = order,
-            filterMap = filterMap,
-            time = timeValue
+        results[category] = loading
+        val request = SearchReq(
+            keyword = keyword,
+            next = loading.next,
+            order = SearchOrder.fromParam(loading.selected[SEARCH_SORT_KEY]?.firstOrNull()),
+            filterMap = loading.selected.mapValues { (_, params) -> params.joinToString(",") },
+            time = loading.time,
+            category = category,
+            fromSearchId = searchId
         )
-    }
-
-    private fun syncFilters(nextFilters: List<SearchFilter>) {
-        filters = nextFilters
-        val nextSel = buildMap {
-            nextFilters.forEach { filter ->
-                val picked = sel[filter.key].orEmpty()
-                val valid = filter.ops
-                    .asSequence()
-                    .map { it.param }
-                    .filter { it in picked }
-                    .toCollection(linkedSetOf())
-                if (valid.isEmpty()) return@forEach
-                if (filter.single) {
-                    put(filter.key, setOf(valid.first()))
-                } else {
-                    put(filter.key, valid)
+        jobs[category] = viewModelScope.launch {
+            try {
+                val page = repo.search(request)
+                ensureActive()
+                val filters = page.filters.takeIf { it.isNotEmpty() && it != loading.filters } ?: loading.filters
+                val filtersChanged = filters !== loading.filters
+                val selected = if (filtersChanged) filters.validSelection(loading.selected) else loading.selected
+                val time = if (filtersChanged && !filters.hasCustomTime(selected)) SearchTime() else loading.time
+                val consumed = loading.consumedCursors + request.next
+                val keys = seenResultKeys.getOrPut(category) { hashSetOf() }
+                val additions = page.results.filter { keys.add(it.key) }
+                results[category] = loading.copy(
+                    items = when {
+                        loading.items.isEmpty() -> additions
+                        additions.isEmpty() -> loading.items
+                        else -> loading.items + additions
+                    },
+                    next = page.next.takeUnless { it in consumed }.orEmpty(),
+                    consumedCursors = consumed,
+                    filters = filters,
+                    selected = selected,
+                    time = time,
+                    isLoading = false,
+                    isLoadingMore = false
+                )
+                if (category == SearchCategory.ALL && !append) {
+                    searchId = page.searchId
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ensureActive()
+                Logger.e(TAG, e) { "搜索结果加载失败" }
+                results[category] = loading.copy(
+                    isLoading = false,
+                    isLoadingMore = false,
+                    error = e.toSearchLoadError(e.message.orEmpty().ifBlank { "搜索结果加载失败" })
+                )
             }
         }
-        sel = nextSel
-        if (sel[SINCE_KEY]?.singleOrNull() != CUSTOM_TIME) {
-            time = SearchTime()
-        }
-        order = SearchOrder.fromParam(sel[SORT_KEY]?.firstOrNull())
     }
 
     private fun clearSearchState() {
-        ++searchGeneration
-        searchJob?.cancel()
-        loadMoreJob?.cancel()
-        searchJob = null
-        loadMoreJob = null
-        isLoading = false
-        isLoadingMore = false
+        jobs.values.forEach { it.cancel() }
+        jobs.clear()
+        seenResultKeys.clear()
+        results.clear()
         keyword = ""
-        next = ""
-        order = SearchOrder.DEFAULT
-        filters = emptyList()
-        time = SearchTime()
-        sel = emptyMap()
-        searchError = null
-        authorIds.clear()
-        videoIds.clear()
-        _authors.value = emptyList()
-        _videos.value = emptyList()
+        category = SearchCategory.ALL
+        searchId = ""
     }
 
     private companion object {
         const val TAG = "SearchViewModel"
-        const val SORT_KEY = "sort"
-        const val SINCE_KEY = "since"
-        const val CUSTOM_TIME = "custom"
     }
 }
+
+internal const val SEARCH_SORT_KEY = "sort"
+
+internal val SearchFilter.isSortFilter: Boolean
+    get() = key == SEARCH_SORT_KEY || key == "category_sort" || key == "user_sort"
+
+internal val SearchFilter.customTimeOption: SearchOp?
+    get() = ops.firstOrNull { option ->
+        option.param == "time_customized" || option.label == "time_customized" ||
+            (key == "since" && option.param == "custom")
+    }
+
+internal data class SearchResultsState(
+    val items: List<SearchResult> = emptyList(),
+    val next: String = "",
+    val consumedCursors: Set<String> = emptySet(),
+    val filters: List<SearchFilter> = emptyList(),
+    val selected: Map<String, Set<String>> = emptyMap(),
+    val time: SearchTime = SearchTime(),
+    val revision: Int = 0,
+    val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val error: SearchLoadError? = null
+)
+
+private fun List<SearchFilter>.validSelection(selection: Map<String, Set<String>>): Map<String, Set<String>> {
+    if (selection.isEmpty()) return selection
+    return buildMap {
+        for (filter in this@validSelection) {
+            val picked = selection[filter.key] ?: continue
+            if (picked.isEmpty()) continue
+            val customTimeOption = filter.customTimeOption
+            val single = filter.single || filter.isSortFilter || customTimeOption != null
+            val valid = buildSet {
+                for (option in filter.ops) {
+                    if (option.param !in picked || (option.isDefault && option != customTimeOption)) continue
+                    add(option.param)
+                    if (single || size == picked.size) break
+                }
+            }
+            if (valid.isNotEmpty()) put(filter.key, valid)
+        }
+    }
+}
+
+private fun List<SearchFilter>.hasCustomTime(selection: Map<String, Set<String>>): Boolean =
+    selection.isNotEmpty() && any { filter ->
+        val picked = selection[filter.key]?.singleOrNull()
+        picked != null && picked == filter.customTimeOption?.param
+    }
 
 internal data class SearchLoadError(val inlineMessage: String?)
 

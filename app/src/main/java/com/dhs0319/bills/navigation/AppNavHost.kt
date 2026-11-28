@@ -391,7 +391,9 @@ fun AppNavHost(
             searchScreen(
                 onBack = { rootNavController.popBackStack() },
                 onOpenSpace = rootNavController::navigateToSpace,
-                onOpenVideo = openVideo
+                onOpenVideo = openVideo,
+                onOpenLive = openLive,
+                onOpenArticle = openArticle
             )
             historyScreen(
                 onBack = { rootNavController.popBackStack() },

@@ -34,6 +34,7 @@ import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Delete
 import com.composables.icons.materialsymbols.outlinedfilled.More_vert
 import com.dhs0319.bills.core.designsystem.component.AnimatedLiveBadge
+import com.dhs0319.bills.core.designsystem.component.CoverTextBadge
 import com.dhs0319.bills.core.designsystem.component.HorizontalVideoCard
 import com.dhs0319.bills.core.designsystem.component.UploaderBadge
 import com.dhs0319.bills.core.designsystem.component.rememberHighlightedTitle
@@ -114,19 +115,10 @@ fun HistoryItemCard(
                         tint = Color.White
                     )
                 } else {
-                    Text(
+                    CoverTextBadge(
                         text = text,
-                        modifier = badgeModifier
-                            .clip(MaterialTheme.shapes.extraSmall)
-                            .background(Color.Black.copy(alpha = 0.68f))
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = if (coverWidth < 100.dp) 8.sp else 11.sp
-                        ),
-                        color = Color.White,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Clip
+                        modifier = badgeModifier,
+                        fontSize = if (coverWidth < 100.dp) 8.sp else 11.sp
                     )
                 }
             }
