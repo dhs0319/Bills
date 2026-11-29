@@ -76,6 +76,7 @@ fun NavGraphBuilder.videoScreen(
     onBack: () -> Unit,
     onGoHome: () -> Unit,
     onOpenSpace: (SpaceRoute) -> Unit,
+    onSearchTag: (String) -> Unit,
     onOpenDownloadCache: () -> Unit,
     onStartDownload: (VideoDownloadRequest) -> Unit,
 ) {
@@ -129,6 +130,12 @@ fun NavGraphBuilder.videoScreen(
             onOpenSpace = { route ->
                 entry.savedStateHandle[VIDEO_RESUME_PLAYBACK_KEY] = videoViewModel.pause()
                 onOpenSpace(route)
+            },
+            onSearchTag = { tag ->
+                if (entry.lifecycle.currentState == Lifecycle.State.RESUMED) {
+                    entry.savedStateHandle[VIDEO_RESUME_PLAYBACK_KEY] = videoViewModel.pause()
+                    onSearchTag(tag)
+                }
             },
             onOpenDownloadCache = onOpenDownloadCache,
             onStartDownload = onStartDownload,

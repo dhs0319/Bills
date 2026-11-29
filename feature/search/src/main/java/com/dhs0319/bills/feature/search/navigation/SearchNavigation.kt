@@ -15,6 +15,7 @@ import com.dhs0319.bills.feature.search.SearchScreen
 const val SEARCH_ROUTE = "search"
 internal const val SEARCH_DEFAULT_SHOW_ARG = "default_show"
 internal const val SEARCH_DEFAULT_WORD_ARG = "default_word"
+internal const val SEARCH_KEYWORD_ARG = "keyword"
 
 fun NavController.navigateToSearch(defaultWord: SearchDefaultWord? = null) {
     if (defaultWord == null) {
@@ -27,6 +28,10 @@ fun NavController.navigateToSearch(defaultWord: SearchDefaultWord? = null) {
     )
 }
 
+fun NavController.navigateToSearch(keyword: String) {
+    navigate("$SEARCH_ROUTE?$SEARCH_KEYWORD_ARG=${Uri.encode(keyword)}")
+}
+
 fun NavGraphBuilder.searchScreen(
     onBack: () -> Unit,
     onOpenSpace: (SpaceRoute) -> Unit,
@@ -36,13 +41,18 @@ fun NavGraphBuilder.searchScreen(
 ) {
     composable(
         route = "$SEARCH_ROUTE?$SEARCH_DEFAULT_SHOW_ARG={$SEARCH_DEFAULT_SHOW_ARG}" +
-                "&$SEARCH_DEFAULT_WORD_ARG={$SEARCH_DEFAULT_WORD_ARG}",
+                "&$SEARCH_DEFAULT_WORD_ARG={$SEARCH_DEFAULT_WORD_ARG}" +
+                "&$SEARCH_KEYWORD_ARG={$SEARCH_KEYWORD_ARG}",
         arguments = listOf(
             navArgument(SEARCH_DEFAULT_SHOW_ARG) {
                 type = NavType.StringType
                 defaultValue = ""
             },
             navArgument(SEARCH_DEFAULT_WORD_ARG) {
+                type = NavType.StringType
+                defaultValue = ""
+            },
+            navArgument(SEARCH_KEYWORD_ARG) {
                 type = NavType.StringType
                 defaultValue = ""
             }

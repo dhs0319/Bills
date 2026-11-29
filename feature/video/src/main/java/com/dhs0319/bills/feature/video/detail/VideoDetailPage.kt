@@ -83,6 +83,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
@@ -176,6 +177,7 @@ internal fun VideoDetailPage(
     loadSeasonPublishTimes: suspend (Long, Long) -> Map<Long, Long>,
     loadPageCovers: suspend (Long) -> Map<Long, String>,
     onOpenSpace: (SpaceRoute) -> Unit,
+    onSearchTag: (String) -> Unit,
     onDownloadClick: () -> Unit,
     onToggleLike: () -> Unit,
     onToggleDislike: () -> Unit,
@@ -302,6 +304,7 @@ internal fun VideoDetailPage(
             onToggleInfo = { infoExpanded = !infoExpanded },
             onOpenComments = { scope.launch { pagerState.animateScrollToPage(commentsPage) } },
             onOpenSpace = onOpenSpace,
+            onSearchTag = onSearchTag,
             onOpenTeam = { teamSheetVisible = true },
             onOpenTeamMember = onOpenTeamMember,
             onDownloadClick = onDownloadClick,
@@ -768,6 +771,7 @@ private fun VideoSummarySection(
     infoExpanded: Boolean,
     onToggleInfo: () -> Unit,
     onOpenSpace: (SpaceRoute) -> Unit,
+    onSearchTag: (String) -> Unit,
     onOpenTeam: () -> Unit,
     onOpenTeamMember: (VideoStaff) -> Unit,
     onFollowClick: (Long) -> Unit,
@@ -844,6 +848,7 @@ private fun VideoSummarySection(
                         infoExpanded = infoExpanded,
                         onToggleInfo = onToggleInfo,
                         onOpenComments = onOpenComments,
+                        onSearchTag = onSearchTag,
                         showMetaSkeleton = loading
                     )
                 }
@@ -1000,6 +1005,7 @@ private fun VideoInfoBlock(
     infoExpanded: Boolean,
     onToggleInfo: () -> Unit,
     onOpenComments: () -> Unit,
+    onSearchTag: (String) -> Unit,
     showMetaSkeleton: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -1059,6 +1065,7 @@ private fun VideoInfoBlock(
             VideoInfoPanel(
                 detail = detail,
                 ids = ids,
+                onSearchTag = onSearchTag,
                 modifier = Modifier.padding(top = 12.dp)
             )
         }
@@ -1167,6 +1174,7 @@ private fun MetaSkeleton(width: Dp) {
 private fun VideoInfoPanel(
     detail: VideoDetail,
     ids: ResolvedVideoIds,
+    onSearchTag: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val aid = ids.aid.takeIf { it > 0L }
@@ -1200,7 +1208,9 @@ private fun VideoInfoPanel(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    detail.tags.forEach { tag -> SoftChip(tag) }
+                    detail.tags.forEach { tag ->
+                        SoftChip(text = tag, onClick = { onSearchTag(tag) })
+                    }
                 }
             }
         }
@@ -1324,7 +1334,7 @@ private fun ActionCapsule(
 }
 
 @Composable
-private fun SoftChip(text: String) {
+private fun SoftChip(text: String, onClick: () -> Unit) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
         shape = MaterialTheme.shapes.extraSmall
@@ -1332,7 +1342,9 @@ private fun SoftChip(text: String) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            modifier = Modifier
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(horizontal = 10.dp, vertical = 6.dp)
         )
     }
 }

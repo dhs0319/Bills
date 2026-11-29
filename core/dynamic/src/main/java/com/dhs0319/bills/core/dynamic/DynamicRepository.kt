@@ -1,5 +1,8 @@
 package com.dhs0319.bills.core.dynamic
 
+import com.bapis.bilibili.app.dynamic.v1.DynRedReply
+import com.bapis.bilibili.app.dynamic.v1.DynRedReq
+import com.bapis.bilibili.app.dynamic.v1.TabOffset
 import com.bapis.bilibili.app.dynamic.v2.AdParam
 import com.bapis.bilibili.app.dynamic.v2.Config
 import com.bapis.bilibili.app.dynamic.v2.DynAllPersonalReply
@@ -58,6 +61,19 @@ import org.json.JSONObject
 class DynamicRepository @Inject constructor(
     private val grpcClient: BiliGrpcClient
 ) {
+
+    suspend fun fetchUnreadCount(): Long = withContext(Dispatchers.IO) {
+        val request = DynRedReq.newBuilder()
+            .addTabOffset(TabOffset.newBuilder().setTab(ALL_DYNAMICS_TAB))
+            .build()
+        val reply = grpcClient.call(
+            endpoint = UNREAD_ENDPOINT,
+            requestBytes = request.toByteArray(),
+            parser = DynRedReply.parser(),
+            cancelWithCaller = true
+        )
+        reply.dynRedItem.count.coerceAtLeast(0L)
+    }
 
     suspend fun fetchAll(
         cursor: DynamicCursor,
@@ -855,6 +871,8 @@ class DynamicRepository @Inject constructor(
 
     private companion object {
         const val ENDPOINT = "bilibili.app.dynamic.v2.Dynamic/DynAll"
+        const val UNREAD_ENDPOINT = "bilibili.app.dynamic.v1.Dynamic/DynRed"
+        const val ALL_DYNAMICS_TAB = 1
         const val PERSONAL_ENDPOINT = "bilibili.app.dynamic.v2.Dynamic/DynAllPersonal"
         const val OPUS_DETAIL_ENDPOINT = "bilibili.app.dynamic.v2.Opus/OpusDetail"
         const val SPACE_ENDPOINT = "bilibili.app.dynamic.v2.Dynamic/DynSpace"

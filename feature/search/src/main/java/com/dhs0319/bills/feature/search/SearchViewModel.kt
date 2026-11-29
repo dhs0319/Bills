@@ -23,6 +23,7 @@ import com.dhs0319.bills.core.search.SearchRepository
 import com.dhs0319.bills.feature.search.landing.SearchLandingUiState
 import com.dhs0319.bills.feature.search.navigation.SEARCH_DEFAULT_SHOW_ARG
 import com.dhs0319.bills.feature.search.navigation.SEARCH_DEFAULT_WORD_ARG
+import com.dhs0319.bills.feature.search.navigation.SEARCH_KEYWORD_ARG
 import com.dhs0319.bills.feature.search.suggestion.SearchSuggestionsState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -42,6 +43,8 @@ class SearchViewModel @Inject constructor(
     private val watchLaterRepository: WatchLaterRepository,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
+
+    private val initialKeyword = savedStateHandle.get<String>(SEARCH_KEYWORD_ARG).orEmpty()
 
     var defaultWord by mutableStateOf(
         SearchDefaultWord(
@@ -64,6 +67,7 @@ class SearchViewModel @Inject constructor(
 
     internal var landingState by mutableStateOf(SearchLandingUiState())
         private set
+    private var landingInitialized = false
 
     val histories = repo.observeHistory()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -77,6 +81,16 @@ class SearchViewModel @Inject constructor(
     private var searchId = ""
 
     init {
+        if (initialKeyword.isBlank()) {
+            initializeLanding()
+        } else {
+            submitSearch(initialKeyword)
+        }
+    }
+
+    private fun initializeLanding() {
+        if (landingInitialized) return
+        landingInitialized = true
         if (defaultWord == null) loadDefaultWord()
         loadLanding()
     }
@@ -154,7 +168,10 @@ class SearchViewModel @Inject constructor(
     fun updateInput(value: String) {
         input = value
         suggestions.update(value)
-        if (value.isBlank()) clearSearchState()
+        if (value.isBlank()) {
+            clearSearchState()
+            initializeLanding()
+        }
     }
 
     fun showInputSuggestions() {
@@ -167,6 +184,7 @@ class SearchViewModel @Inject constructor(
         suggestions.clear()
         if (query.isEmpty()) {
             clearSearchState()
+            initializeLanding()
             return
         }
         if (query != keyword) {
@@ -254,7 +272,7 @@ class SearchViewModel @Inject constructor(
             input = keyword
             return true
         }
-        if (keyword.isBlank()) return false
+        if (keyword.isBlank() || initialKeyword.isNotBlank()) return false
         clearSearchState()
         input = ""
         return true

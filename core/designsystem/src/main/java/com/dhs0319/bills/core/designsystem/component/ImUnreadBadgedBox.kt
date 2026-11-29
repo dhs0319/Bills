@@ -13,6 +13,7 @@ import com.dhs0319.bills.core.model.ImUnreadBadge
 fun ImUnreadBadgedBox(
     unread: ImUnreadBadge,
     modifier: Modifier = Modifier,
+    unreadContentDescription: String? = null,
     content: @Composable (Modifier) -> Unit
 ) {
     if (unread == ImUnreadBadge.None) {
@@ -22,24 +23,30 @@ fun ImUnreadBadgedBox(
 
     BadgedBox(
         modifier = modifier,
-        badge = { ImUnreadBadgeIndicator(unread) }
+        badge = {
+            ImUnreadBadgeIndicator(unread, unreadContentDescription = unreadContentDescription)
+        }
     ) {
         content(Modifier)
     }
 }
 
 @Composable
-fun ImUnreadBadgeIndicator(unread: ImUnreadBadge, modifier: Modifier = Modifier) {
+fun ImUnreadBadgeIndicator(
+    unread: ImUnreadBadge,
+    modifier: Modifier = Modifier,
+    unreadContentDescription: String? = null
+) {
     when (unread) {
         ImUnreadBadge.None -> Unit
         ImUnreadBadge.Dot -> Badge(
             modifier = modifier.clearAndSetSemantics {
-                contentDescription = "有未读消息"
+                contentDescription = unreadContentDescription ?: "有未读消息"
             }
         )
         is ImUnreadBadge.Count -> Badge(
             modifier = modifier.clearAndSetSemantics {
-                contentDescription = "${unread.count} 条未读消息"
+                contentDescription = unreadContentDescription ?: "${unread.count} 条未读消息"
             }
         ) {
             Text(text = unread.text, maxLines = 1)

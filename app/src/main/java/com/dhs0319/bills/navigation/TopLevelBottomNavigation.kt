@@ -25,14 +25,13 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.dhs0319.bills.core.model.ImUnreadBadge
 
 @Composable
 internal fun TopLevelBottomNavigation(
     currentTab: TopLevelRoute,
     hidden: Boolean,
     onTabChange: (TopLevelRoute) -> Unit,
-    messageUnreadBadge: ImUnreadBadge,
+    unreadBadges: TopLevelUnreadBadges,
     modifier: Modifier = Modifier,
     onHeightChanged: (Dp) -> Unit = {}
 ) {
@@ -69,11 +68,7 @@ internal fun TopLevelBottomNavigation(
                 TopLevelNavigationItem(
                     tab = tab,
                     selected = currentTab == tab,
-                    messageUnreadBadge = if (tab == TopLevelRoute.MESSAGE) {
-                        messageUnreadBadge
-                    } else {
-                        ImUnreadBadge.None
-                    },
+                    unreadBadges = unreadBadges,
                     onClick = { onTabChange(tab) },
                     modifier = Modifier.weight(1f)
                 )
