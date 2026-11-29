@@ -31,7 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlinedfilled.Check
 import com.dhs0319.bills.core.designsystem.component.PlaybackSettingsPanel
@@ -60,23 +59,14 @@ private enum class PlaybackSheetSection(
 }
 
 @Composable
-internal fun VideoPlaybackSheet(
-    state: VideoPlaybackState,
-    viewModel: VideoViewModel,
-    onDismiss: () -> Unit
-) {
-    VideoPlaybackSidebar(state = state, viewModel = viewModel, onDismiss = onDismiss)
-}
-
-@Composable
 internal fun VideoPlaybackSidebar(
     state: VideoPlaybackState,
+    settingsState: PlayerSettingsState,
     viewModel: VideoViewModel,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     embedded: Boolean = false
 ) {
-    val settingsState by viewModel.settingsState.collectAsStateWithLifecycle(initialValue = PlayerSettingsState())
     var section by rememberSaveable { mutableStateOf(PlaybackSheetSection.Playback) }
     var showCdnDialog by rememberSaveable { mutableStateOf(false) }
 

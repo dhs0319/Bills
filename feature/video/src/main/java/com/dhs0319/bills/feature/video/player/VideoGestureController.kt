@@ -12,16 +12,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -37,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,13 +71,9 @@ class VideoGestureState {
         internal set
     var dragFraction by mutableFloatStateOf(0f)
         internal set
-    var dragSeekPosMs by mutableStateOf<Long?>(null)
-        internal set
-    var dragSeekDeltaMs by mutableLongStateOf(0L)
-        internal set
+    internal var seekPreview by mutableStateOf<VideoSeekPreview?>(null)
+    val dragSeekPosMs: Long? get() = seekPreview?.positionMs
 
-    var seekLabel by mutableStateOf<String?>(null)
-        internal set
     var showSpeedBadge by mutableStateOf(false)
         internal set
     var speedBadgeText by mutableStateOf("2x")
@@ -87,9 +89,7 @@ class VideoGestureState {
     internal fun resetDrag() {
         dragType = DragType.None
         dragFraction = 0f
-        dragSeekPosMs = null
-        dragSeekDeltaMs = 0L
-        seekLabel = null
+        seekPreview = null
     }
 
     internal fun showDoubleTap(hint: DoubleTapHint, seekSeconds: Int = doubleTapSeekSeconds) {
@@ -98,6 +98,8 @@ class VideoGestureState {
         doubleTapToken++
     }
 }
+
+internal data class VideoSeekPreview(val positionMs: Long, val durationMs: Long)
 
 enum class DragType { None, Seek, Brightness, Volume }
 
@@ -272,7 +274,9 @@ fun Modifier.videoGestures(
                                         curInteraction.volumeGestureEnabled -> DragType.Volume
                                     else -> DragType.None
                                 }
-                                state.dragStartPosMs = curPositionMs()
+                                if (dragType == DragType.Seek) {
+                                    state.dragStartPosMs = curPositionMs()
+                                }
                                 state.dragType = dragType
                                 curDragStart(dragType)
                                 when (dragType) {
@@ -287,13 +291,11 @@ fun Modifier.videoGestures(
                                 DragType.Seek -> {
                                     val frac = totalDelta.x / (w * DRAG_SENSITIVITY)
                                     val deltaMs = (frac * SEEK_MAX_MS).roundToLong()
-                                    val newPos = (state.dragStartPosMs + deltaMs)
-                                        .coerceIn(0L, curDurationMs())
-                                    val actualDeltaMs = newPos - state.dragStartPosMs
-                                    state.dragFraction = frac.coerceIn(-1f, 1f)
-                                    state.dragSeekPosMs = newPos
-                                    state.dragSeekDeltaMs = actualDeltaMs
-                                    state.seekLabel = formatSeekDelta(actualDeltaMs)
+                                    val durationMs = curDurationMs()
+                                    state.seekPreview = VideoSeekPreview(
+                                        positionMs = (state.dragStartPosMs + deltaMs).coerceIn(0L, durationMs),
+                                        durationMs = durationMs
+                                    )
                                 }
                                 DragType.Brightness -> {
                                     val deltaFrac = (-totalDelta.y / (h * DRAG_SENSITIVITY)).coerceIn(-1f, 1f)
@@ -320,9 +322,17 @@ fun Modifier.videoGestures(
 @Composable
 fun VideoGestureFeedback(
     state: VideoGestureState,
-    durationMs: Long,
+    isFull: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val topInsets = if (isFull) {
+        WindowInsets.displayCutout.only(WindowInsetsSides.Top)
+    } else {
+        WindowInsets(0)
+    }
+    val hasSeekPreview by remember(state) {
+        derivedStateOf(structuralEqualityPolicy()) { state.seekPreview != null }
+    }
     Box(modifier = modifier.fillMaxSize()) {
         if (state.dragType == DragType.Brightness || state.dragType == DragType.Volume) {
             val isBrightness = state.dragType == DragType.Brightness
@@ -365,37 +375,33 @@ fun VideoGestureFeedback(
             }
         }
 
-        if (state.dragType == DragType.Seek && state.seekLabel != null) {
-            val positionMs = (state.dragSeekPosMs ?: state.dragStartPosMs)
-                .coerceIn(0L, durationMs.coerceAtLeast(0L))
-            val progress = if (durationMs > 0L) {
-                positionMs.toFloat() / durationMs.toFloat()
-            } else {
-                0f
-            }
+        if (state.dragType == DragType.Seek && hasSeekPreview) {
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
+                    .windowInsetsPadding(topInsets)
                     .padding(top = TopGestureFeedbackPadding)
                     .widthIn(max = 200.dp)
                     .fillMaxWidth()
                     .clip(MaterialTheme.shapes.medium)
                     .background(Color.Black.copy(alpha = 0.5f))
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 9.dp),
                 horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "${formatGestureTime(positionMs)} / ${formatGestureTime(durationMs)} [${formatGestureDelta(state.dragSeekDeltaMs)}]",
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelSmall
-                )
+                SeekGestureTime(state)
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(4.dp)
                 ) {
-                    val activeWidth = size.width * progress.coerceIn(0f, 1f)
+                    val preview = state.seekPreview
+                    val progress = if (preview != null && preview.durationMs > 0L) {
+                        preview.positionMs.toFloat() / preview.durationMs.toFloat()
+                    } else {
+                        0f
+                    }
+                    val activeWidth = size.width * progress
                     drawRoundRect(
                         color = Color.White.copy(alpha = 0.3f),
                         size = size,
@@ -417,56 +423,50 @@ fun VideoGestureFeedback(
             } else {
                 "+${state.doubleTapSeekSeconds}s"
             }
-            val token = state.doubleTapToken
-            var visible by remember(token) { mutableStateOf(true) }
-            LaunchedEffect(token) {
-                visible = true
+            LaunchedEffect(state.doubleTapToken) {
                 delay(400)
-                visible = false
                 state.doubleTapHint = null
             }
-            if (visible) {
-                if (hint == DoubleTapHint.Play || hint == DoubleTapHint.Pause) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.5f))
-                            .padding(16.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (hint == DoubleTapHint.Pause) AppIcons.Pause else MaterialSymbols.OutlinedFilled.Play_arrow,
-                            contentDescription = if (hint == DoubleTapHint.Pause) "暂停" else "播放",
-                            tint = Color.White,
-                            modifier = Modifier.size(32.dp)
-                        )
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .clip(MaterialTheme.shapes.medium)
-                            .background(Color.Black.copy(alpha = 0.5f))
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (hint == DoubleTapHint.Rewind) {
-                                MaterialSymbols.OutlinedFilled.Fast_rewind
-                            } else {
-                                MaterialSymbols.OutlinedFilled.Fast_forward
-                            },
-                            contentDescription = hintText,
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Text(
-                            text = hintText,
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
+            if (hint == DoubleTapHint.Play || hint == DoubleTapHint.Pause) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.5f))
+                        .padding(16.dp)
+                ) {
+                    Icon(
+                        imageVector = if (hint == DoubleTapHint.Pause) AppIcons.Pause else MaterialSymbols.OutlinedFilled.Play_arrow,
+                        contentDescription = if (hint == DoubleTapHint.Pause) "暂停" else "播放",
+                        tint = Color.White,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .clip(MaterialTheme.shapes.medium)
+                        .background(Color.Black.copy(alpha = 0.5f))
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (hint == DoubleTapHint.Rewind) {
+                            MaterialSymbols.OutlinedFilled.Fast_rewind
+                        } else {
+                            MaterialSymbols.OutlinedFilled.Fast_forward
+                        },
+                        contentDescription = hintText,
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Text(
+                        text = hintText,
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge
+                    )
                 }
             }
         }
@@ -475,6 +475,7 @@ fun VideoGestureFeedback(
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
+                    .windowInsetsPadding(topInsets)
                     .padding(top = TopGestureFeedbackPadding)
                     .clip(MaterialTheme.shapes.medium)
                     .background(Color.Black.copy(alpha = 0.5f))
@@ -498,8 +499,42 @@ fun VideoGestureFeedback(
     }
 }
 
-private fun formatGestureTime(valueMs: Long): String {
-    val totalSeconds = (valueMs / 1_000L).coerceAtLeast(0L)
+private data class SeekTime(
+    val positionSeconds: Long,
+    val durationSeconds: Long,
+    val deltaSeconds: Long,
+    val isBackward: Boolean
+)
+
+@Composable
+private fun SeekGestureTime(state: VideoGestureState) {
+    val time by remember(state) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            state.seekPreview?.let { preview ->
+                val deltaMs = preview.positionMs - state.dragStartPosMs
+                SeekTime(
+                    positionSeconds = preview.positionMs / 1_000L,
+                    durationSeconds = preview.durationMs / 1_000L,
+                    deltaSeconds = abs(deltaMs / 1_000L),
+                    isBackward = deltaMs < 0L
+                )
+            }
+        }
+    }
+    time?.let {
+        val position = formatGestureTime(it.positionSeconds)
+        val duration = formatGestureTime(it.durationSeconds)
+        val sign = if (it.isBackward) "-" else "+"
+        val delta = "$sign%02d:%02d".format(it.deltaSeconds / 60L, it.deltaSeconds % 60L)
+        Text(
+            text = "$position / $duration [$delta]",
+            color = Color.White,
+            style = MaterialTheme.typography.labelMedium
+        )
+    }
+}
+
+private fun formatGestureTime(totalSeconds: Long): String {
     val hours = totalSeconds / 3_600L
     val minutes = (totalSeconds % 3_600L) / 60L
     val seconds = totalSeconds % 60L
@@ -510,12 +545,6 @@ private fun formatGestureTime(valueMs: Long): String {
     }
 }
 
-private fun formatGestureDelta(valueMs: Long): String {
-    val sign = if (valueMs >= 0L) "+" else "-"
-    val absoluteSeconds = kotlin.math.abs(valueMs / 1_000L)
-    return "$sign%02d:%02d".format(absoluteSeconds / 60L, absoluteSeconds % 60L)
-}
-
 private enum class Phase { Press, Drag, LongPress }
 
 private suspend fun AwaitPointerEventScope.waitForAllUp() {
@@ -523,13 +552,6 @@ private suspend fun AwaitPointerEventScope.waitForAllUp() {
         val event = awaitPointerEvent(PointerEventPass.Main)
         if (event.changes.all { !it.pressed }) return
     }
-}
-
-private fun formatSeekDelta(ms: Long): String {
-    val totalSec = ms / 1000
-    if (totalSec == 0L) return "0s"
-    val sign = if (totalSec > 0) "+" else ""
-    return "$sign${totalSec}s"
 }
 
 internal fun adjustWindowBrightness(activity: Activity?, fraction: Float) {
