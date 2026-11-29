@@ -8,27 +8,23 @@ import com.bapis.bilibili.app.interfaces.v1.DefaultWordsReq
 import com.bapis.bilibili.app.interfaces.v1.SuggestionResult3Reply
 import com.bapis.bilibili.app.interfaces.v1.SuggestionResult3Req
 import com.bapis.bilibili.pagination.Pagination
+import com.bapis.bilibili.polymer.app.search.v1.CategorySort
 import com.bapis.bilibili.polymer.app.search.v1.FilterEntries
-import com.bapis.bilibili.polymer.app.search.v1.FeedbackItem
-import com.bapis.bilibili.polymer.app.search.v1.FeedbackSection
 import com.bapis.bilibili.polymer.app.search.v1.FilterValue
-import com.bapis.bilibili.polymer.app.search.v1.Item
 import com.bapis.bilibili.polymer.app.search.v1.SearchAllRequest
 import com.bapis.bilibili.polymer.app.search.v1.SearchAllResponse
+import com.bapis.bilibili.polymer.app.search.v1.SearchByTypeRequest
+import com.bapis.bilibili.polymer.app.search.v1.SearchByTypeResponse
 import com.bapis.bilibili.polymer.app.search.v1.Sort
-import com.dhs0319.bills.core.common.media.httpsImageUrl
-import com.dhs0319.bills.core.model.SearchFeedbackItem as SearchFdItem
-import com.dhs0319.bills.core.model.SearchFeedbackSec
+import com.bapis.bilibili.polymer.app.search.v1.UserSort
+import com.bapis.bilibili.polymer.app.search.v1.UserType
+import com.dhs0319.bills.core.model.SearchCategory
 import com.dhs0319.bills.core.model.SearchFilter
 import com.dhs0319.bills.core.model.SearchDefaultWord
 import com.dhs0319.bills.core.model.SearchOp
 import com.dhs0319.bills.core.model.SearchOrder
 import com.dhs0319.bills.core.model.SearchPage
 import com.dhs0319.bills.core.model.SearchReq
-import com.dhs0319.bills.core.model.SearchAuthor
-import com.dhs0319.bills.core.model.SearchVideo
-import com.dhs0319.bills.core.model.VideoTarget
-import com.dhs0319.bills.core.model.VideoTargetTool
 import com.dhs0319.bills.infra.grpc.BiliGrpcClient
 import dagger.Module
 import dagger.Provides
@@ -51,6 +47,57 @@ class SearchRepository @Inject constructor(
 
     private val defaultWordCache = SearchDefaultWordCache(clock = SystemClock::elapsedRealtime)
     private val suggestionCache = SearchSuggestionCache(clock = SystemClock::elapsedRealtime)
+
+    private val userFilters = listOf(
+        singleChoiceFilter(
+            USER_SORT_KEY,
+            "排序",
+            UserSort.USER_SORT_DEFAULT_VALUE to "默认排序",
+            UserSort.USER_SORT_FANS_DESCEND_VALUE to "粉丝数从高到低",
+            UserSort.USER_SORT_FANS_ASCEND_VALUE to "粉丝数从低到高",
+            UserSort.USER_SORT_LEVEL_DESCEND_VALUE to "等级从高到低",
+            UserSort.USER_SORT_LEVEL_ASCEND_VALUE to "等级从低到高"
+        ),
+        singleChoiceFilter(
+            USER_TYPE_KEY,
+            "用户类型",
+            UserType.ALL_VALUE to "全部用户",
+            UserType.UP_VALUE to "UP 主",
+            UserType.NORMAL_USER_VALUE to "普通用户",
+            UserType.AUTHENTICATED_USER_VALUE to "认证用户"
+        )
+    )
+
+    private val articleFilters = listOf(
+        singleChoiceFilter(
+            CATEGORY_SORT_KEY,
+            "排序",
+            CategorySort.CATEGORY_SORT_DEFAULT_VALUE to "默认排序",
+            CategorySort.CATEGORY_SORT_PUBLISH_TIME_VALUE to "最新发布",
+            CategorySort.CATEGORY_SORT_CLICK_COUNT_VALUE to "点击最多",
+            CategorySort.CATEGORY_SORT_COMMENT_COUNT_VALUE to "评论最多",
+            CategorySort.CATEGORY_SORT_LIKE_COUNT_VALUE to "点赞最多"
+        ),
+        singleChoiceFilter(
+            CATEGORY_KEY,
+            "分区",
+            0 to "全部分区",
+            2 to "动画",
+            1 to "游戏",
+            28 to "影视",
+            3 to "生活",
+            29 to "兴趣",
+            16 to "轻小说",
+            17 to "科技",
+            41 to "笔记"
+        )
+    )
+
+    fun filtersFor(category: SearchCategory): List<SearchFilter> = when (category) {
+        SearchCategory.USER -> userFilters
+        SearchCategory.ARTICLE -> articleFilters
+        else -> emptyList()
+    }
 
     suspend fun defaultWord(): SearchDefaultWord? = defaultWordCache.load {
         withContext(Dispatchers.Default) {
@@ -79,7 +126,8 @@ class SearchRepository @Inject constructor(
                 val response = grpcClient.call(
                     endpoint = SUGGEST_ENDPOINT,
                     requestBytes = request.toByteArray(),
-                    parser = SuggestionResult3Reply.parser()
+                    parser = SuggestionResult3Reply.parser(),
+                    cancelWithCaller = true
                 )
                 response.listList
                     .map { it.keyword.trim() }
@@ -92,6 +140,33 @@ class SearchRepository @Inject constructor(
     }
 
     suspend fun search(req: SearchReq): SearchPage = withContext(Dispatchers.Default) {
+        when (req.category) {
+            SearchCategory.ALL -> searchAll(req)
+            SearchCategory.VIDEO -> {
+                if (req.next.startsWith(VIDEO_ALL_CURSOR)) {
+                    searchVideoViaAll(req.copy(next = req.next.removePrefix(VIDEO_ALL_CURSOR)))
+                } else {
+                    val page = searchByType(req)
+                    if (req.next.isBlank() && page.results.isEmpty() && page.next.isBlank()) {
+                        searchVideoViaAll(req)
+                    } else {
+                        page
+                    }
+                }
+            }
+            else -> searchByType(req)
+        }
+    }
+
+    private suspend fun searchVideoViaAll(req: SearchReq): SearchPage {
+        val page = searchAll(req)
+        return page.copy(
+            results = page.results.filter { it.category == SearchCategory.VIDEO },
+            next = if (page.next.isBlank()) "" else VIDEO_ALL_CURSOR + page.next
+        )
+    }
+
+    private suspend fun searchAll(req: SearchReq): SearchPage {
         val reqBody = SearchAllRequest.newBuilder()
             .setKeyword(req.keyword)
             .setOrder(req.order.toProto())
@@ -99,43 +174,81 @@ class SearchRepository @Inject constructor(
             .setDurationList(req.filterMap[DURATION_KEY].orEmpty())
             .setFromSource(FROM_SOURCE)
             .setLocalTime(localTime())
-            .setPagination(
-                Pagination.newBuilder()
-                    .setPageSize(PAGE_SIZE)
-                    .setNext(req.next)
-                    .build()
-            )
+            .setPagination(req.pagination())
             .setUserAct(USER_ACT)
             .setPubTimeBeginS(req.time.beginS)
             .setPubTimeEndS(req.time.endS)
-            .build()
-            .toBuilder()
-
-        if (req.filterMap.isNotEmpty()) {
-            reqBody.putAllFilterMap(req.filterMap)
-        }
+            .putAllFilterMap(req.filterMap)
 
         val resp = grpcClient.call(
-            endpoint = ENDPOINT,
+            endpoint = ALL_ENDPOINT,
             requestBytes = reqBody.build().toByteArray(),
-            parser = SearchAllResponse.parser()
+            parser = SearchAllResponse.parser(),
+            cancelWithCaller = true
         )
 
-        val authors = mutableListOf<SearchAuthor>()
-        val videos = mutableListOf<SearchVideo>()
-        for (item in resp.itemList) {
-            mapAuthor(item)?.let(authors::add)
-            mapVideo(item, resp.trackid)?.let(videos::add)
-        }
-
-        SearchPage(
-            keyword = resp.keyword.ifBlank { req.keyword },
-            authors = authors,
-            videos = videos,
+        val includeAuthorVideos = req.category == SearchCategory.ALL
+        return SearchPage(
+            results = resp.itemList.mapNotNull { it.toSearchResult(resp.trackid, includeAuthorVideos) },
             next = resp.pagination.next,
-            filters = resp.searchFilter.filterEntriesList.mapNotNull(::mapFilter)
+            filters = resp.searchFilter.filterEntriesList.mapNotNull(::mapFilter),
+            searchId = resp.trackid
         )
     }
+
+    private suspend fun searchByType(req: SearchReq): SearchPage {
+        val filterMap = if (req.time.isActive) {
+            req.filterMap.toMutableMap().apply {
+                put("pubtime_begin_s", req.time.beginS.toString())
+                put("pubtime_end_s", req.time.endS.toString())
+            }
+        } else {
+            req.filterMap
+        }
+        val request = SearchByTypeRequest.newBuilder()
+            .setType(req.category.typeId)
+            .setKeyword(req.keyword)
+            .setPagination(req.pagination())
+            .setFromSeid(req.fromSearchId)
+            .setFromSource(FROM_SOURCE)
+            .setUserAct(USER_ACT)
+            .putAllFilterMap(filterMap)
+        when (req.category) {
+            SearchCategory.USER -> {
+                filterMap[USER_SORT_KEY]?.toIntOrNull()?.let(UserSort::forNumber)?.let(request::setUserSort)
+                filterMap[USER_TYPE_KEY]?.toIntOrNull()?.let(UserType::forNumber)?.let(request::setUserType)
+            }
+            SearchCategory.LIVE, SearchCategory.ARTICLE -> {
+                val sort = filterMap[CATEGORY_SORT_KEY] ?: filterMap["sort"]
+                sort?.toIntOrNull()?.let(CategorySort::forNumber)?.let(request::setCategorySort)
+                filterMap[CATEGORY_KEY]?.toLongOrNull()?.let(request::setCategoryId)
+            }
+            else -> Unit
+        }
+        val resp = grpcClient.call(
+            endpoint = TYPE_ENDPOINT,
+            requestBytes = request.build().toByteArray(),
+            parser = SearchByTypeResponse.parser(),
+            cancelWithCaller = true
+        )
+        val filters = when (req.category) {
+            SearchCategory.USER, SearchCategory.ARTICLE -> filtersFor(req.category)
+            else -> resp.searchFilter.filterEntriesList.mapNotNull(::mapFilter)
+        }
+        return SearchPage(
+            results = resp.itemsList.mapNotNull { item ->
+                item.toSearchResult(resp.trackid, includeAuthorVideos = false)
+                    ?.takeIf { it.category == req.category }
+            },
+            next = resp.pagination.next,
+            filters = filters
+        )
+    }
+
+    private fun SearchReq.pagination() = Pagination.newBuilder()
+        .setPageSize(PAGE_SIZE)
+        .setNext(next)
+        .build()
 
     suspend fun recordHistory(keyword: String) {
         val query = keyword.trim()
@@ -161,83 +274,6 @@ class SearchRepository @Inject constructor(
             .map { list -> list.filter { it.isNotBlank() } }
     }
 
-    private fun mapVideo(
-        item: Item,
-        pageTrackId: String
-    ): SearchVideo? {
-        if (item.cardItemCase != Item.CardItemCase.AV) return null
-        val av = item.av
-        val aid = item.param.toLongOrNull() ?: VideoTargetTool.aid(item.uri) ?: return null
-        val cid = VideoTargetTool.cid(item.uri)
-            ?: av.share.video.cid.takeIf { it > 0L }
-            ?: return null
-        val cover = av.cover.httpsImageUrl()
-        val target = VideoTarget.Ugc(
-            aid = aid,
-            cid = cid,
-            bvid = VideoTargetTool.bvid(item.uri),
-            src = VideoTargetTool.search(
-                uri = item.uri,
-                fallbackTrackId = pageTrackId
-            ).copy(
-                titleHint = av.title,
-                ownerNameHint = av.author,
-                ownerMidHint = av.mid.takeIf { it > 0L },
-                coverHint = cover.takeIf(String::isNotBlank)
-            )
-        )
-        return SearchVideo(
-            aid = aid,
-            cid = cid,
-            target = target,
-            title = av.title,
-            cover = cover,
-            author = av.author,
-            duration = av.duration,
-            viewText = av.viewContent.ifBlank { av.play.toString() },
-            danmakuText = av.danmaku.toString(),
-            publishTimeText = av.showCardDesc2.removePrefix("· ").takeIf(String::isNotBlank),
-            reason = av.takeIf { it.hasRcmdReason() }?.rcmdReason?.content?.takeIf(String::isNotBlank),
-            feedbacks = av.feedback.sectionsList.mapNotNull(::mapFeedbackSec)
-        )
-    }
-
-    private fun mapAuthor(item: Item): SearchAuthor? {
-        if (item.cardItemCase != Item.CardItemCase.AUTHOR_NEW) return null
-        val author = item.authorNew
-        val mid = author.mid.takeIf { it > 0L }
-            ?: item.param.toLongOrNull()
-            ?: return null
-        val name = author.title.ifBlank { return null }
-        return SearchAuthor(
-            mid = mid,
-            name = name.replace("<em class=\"keyword\">", "").replace("</em>", ""),
-            avatar = author.cover.httpsImageUrl().takeIf(String::isNotBlank),
-            sign = author.sign.takeIf(String::isNotBlank),
-            fansText = author.fans.toString(),
-            archivesText = author.archives.toString(),
-            level = author.level
-        )
-    }
-
-    private fun mapFeedbackSec(sec: FeedbackSection): SearchFeedbackSec? {
-        val items = sec.itemsList.mapNotNull(::mapFeedbackItem)
-        if (items.isEmpty()) return null
-        return SearchFeedbackSec(
-            title = sec.title,
-            type = sec.type,
-            items = items
-        )
-    }
-
-    private fun mapFeedbackItem(item: FeedbackItem): SearchFdItem? {
-        val text = item.text.ifBlank { return null }
-        return SearchFdItem(
-            id = item.id,
-            text = text
-        )
-    }
-
     private fun mapFilter(entry: FilterEntries): SearchFilter? {
         val key = entry.filterType.ifBlank { return null }
         val ops = entry.valuesList.mapNotNull(::mapOp)
@@ -250,19 +286,29 @@ class SearchRepository @Inject constructor(
         )
     }
 
+    private fun singleChoiceFilter(key: String, title: String, vararg options: Pair<Int, String>) =
+        SearchFilter(
+            key = key,
+            title = title,
+            ops = options.map { (value, label) -> SearchOp(label, value.toString(), isDefault = value == 0) },
+            single = true
+        )
+
     private fun mapOp(value: FilterValue): SearchOp? {
         val param = when (value.filterParamCase) {
             FilterValue.FilterParamCase.PARAM -> value.param
             FilterValue.FilterParamCase.SORT -> value.sort.toString()
             FilterValue.FilterParamCase.USER_SORT -> value.userSort.toString()
             FilterValue.FilterParamCase.CATEGORY_SORT -> value.categorySort.toString()
+            FilterValue.FilterParamCase.USER_TYPE -> value.userType.toString()
             else -> ""
         }
         if (param.isBlank()) return null
         return SearchOp(
             label = value.value.ifBlank { param },
             param = param,
-            isDefault = value.subModuleForNeuron.equals(DEFAULT_SUB, ignoreCase = true)
+            isDefault = value.subModuleForNeuron.equals(DEFAULT_SUB, ignoreCase = true) ||
+                (param == "0" && value.filterParamCase != FilterValue.FilterParamCase.PARAM)
         )
     }
 
@@ -280,7 +326,9 @@ class SearchRepository @Inject constructor(
     }
 
     private companion object {
-        const val ENDPOINT = "bilibili.polymer.app.search.v1.Search/SearchAll"
+        const val ALL_ENDPOINT = "bilibili.polymer.app.search.v1.Search/SearchAll"
+        const val TYPE_ENDPOINT = "bilibili.polymer.app.search.v1.Search/SearchByType"
+        const val VIDEO_ALL_CURSOR = "all:"
         const val DEFAULT_WORD_ENDPOINT = "bilibili.app.interface.v1.Search/DefaultWords"
         const val SUGGEST_ENDPOINT = "bilibili.app.interface.v1.Search/Suggest3"
         const val SUGGEST_LIMIT = 10
@@ -289,10 +337,21 @@ class SearchRepository @Inject constructor(
         const val USER_ACT = "{\"act_seq\":[]}"
         const val DEFAULT_SUB = "default"
         const val CATEGORY_KEY = "category"
+        const val CATEGORY_SORT_KEY = "category_sort"
         const val DURATION_KEY = "duration"
-
+        const val USER_SORT_KEY = "user_sort"
+        const val USER_TYPE_KEY = "user_type"
     }
 }
+
+private val SearchCategory.typeId: Int
+    get() = when (this) {
+        SearchCategory.ALL -> 0
+        SearchCategory.VIDEO -> 1
+        SearchCategory.USER -> 2
+        SearchCategory.LIVE -> 4
+        SearchCategory.ARTICLE -> 6
+    }
 
 @Module
 @InstallIn(SingletonComponent::class)

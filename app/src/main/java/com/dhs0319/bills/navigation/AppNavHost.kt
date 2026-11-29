@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,7 +47,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -63,8 +63,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -100,7 +102,6 @@ import com.dhs0319.bills.core.designsystem.theme.buildNavTransitions
 import com.dhs0319.bills.core.model.FavoriteContentTarget
 import com.dhs0319.bills.core.model.HistoryTarget
 import com.dhs0319.bills.core.model.ImSessionItem
-import com.dhs0319.bills.core.model.ImUnreadBadge
 import com.dhs0319.bills.core.model.LiveRoute
 import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.SearchDefaultWord
@@ -161,6 +162,7 @@ import com.dhs0319.bills.feature.user.UserViewModel
 import com.dhs0319.bills.feature.video.VideoViewModel
 import com.dhs0319.bills.playback.PlaybackHost
 import com.dhs0319.bills.playback.PlaybackHostViewModel
+import kotlin.math.sqrt
 
 private const val MAIN_ROUTE = "main"
 private const val PENDING_CONVERSATION_KEY = "pending_conversation"
@@ -168,6 +170,7 @@ private val topLevelNavEdgePadding = 4.dp
 private val topLevelNavGap = 8.dp
 private val topLevelNavScrollThreshold = 72.dp
 private const val topLevelNavAnimationDurationMillis = 220
+private const val floatingNavSelectionDurationMillis = 140
 @Composable
 fun AppNavHost(
     themeConfig: ThemeConfig = ThemeConfig(),
@@ -361,6 +364,7 @@ fun AppNavHost(
                 },
                 onGoHome = goHomeFromVideo,
                 onOpenSpace = rootNavController::navigateToSpace,
+                onSearchTag = { tag -> rootNavController.navigateToSearch(keyword = tag) },
                 onOpenDownloadCache = rootNavController::navigateToDownload,
                 onStartDownload = downloadViewModel::enqueueDownload,
             )
@@ -391,7 +395,9 @@ fun AppNavHost(
             searchScreen(
                 onBack = { rootNavController.popBackStack() },
                 onOpenSpace = rootNavController::navigateToSpace,
-                onOpenVideo = openVideo
+                onOpenVideo = openVideo,
+                onOpenLive = openLive,
+                onOpenArticle = openArticle
             )
             historyScreen(
                 onBack = { rootNavController.popBackStack() },
@@ -554,6 +560,7 @@ private fun MainTabsScaffold(
     var dynamicRefreshRequest by remember { mutableIntStateOf(0) }
     var messageRefreshRequest by remember { mutableIntStateOf(0) }
     val messageUnreadViewModel: MessageUnreadViewModel = hiltViewModel()
+    val dynamicUnreadViewModel: DynamicUnreadViewModel = hiltViewModel()
     val selectTab: (TopLevelRoute) -> Unit = { tab ->
         if (tab == TopLevelRoute.MESSAGE) {
             messageUnreadViewModel.dismissBadge()
@@ -577,10 +584,20 @@ private fun MainTabsScaffold(
     }
     val userViewModel: UserViewModel = hiltViewModel()
     val userState by userViewModel.uiState.collectAsStateWithLifecycle()
-    val messageUnreadBadge by messageUnreadViewModel.badge.collectAsStateWithLifecycle()
+    val messageUnreadBadge = messageUnreadViewModel.badge.collectAsStateWithLifecycle()
+    val dynamicUnreadBadge = dynamicUnreadViewModel.badge.collectAsStateWithLifecycle()
+    val unreadBadges = remember(dynamicUnreadBadge, messageUnreadBadge) {
+        TopLevelUnreadBadges(dynamic = dynamicUnreadBadge, message = messageUnreadBadge)
+    }
     LifecycleStartEffect(messageUnreadViewModel) {
         messageUnreadViewModel.setActive(true)
         onStopOrDispose { messageUnreadViewModel.setActive(false) }
+    }
+    val isDynamicSelected = currentTab == TopLevelRoute.DYNAMIC
+    LifecycleStartEffect(dynamicUnreadViewModel, isDynamicSelected) {
+        dynamicUnreadViewModel.setActive(!isDynamicSelected)
+        if (isDynamicSelected) dynamicUnreadViewModel.dismissBadge()
+        onStopOrDispose { dynamicUnreadViewModel.setActive(false) }
     }
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -692,7 +709,7 @@ private fun MainTabsScaffold(
         if (isLandscape) {
             TopLevelSideNavigation(
                 currentTab = currentTab,
-                messageUnreadBadge = messageUnreadBadge,
+                unreadBadges = unreadBadges,
                 profileAvatar = userState.user?.avatar,
                 onTabChange = selectTab,
                 onNavigateToSearch = onNavigateToSearch
@@ -721,7 +738,7 @@ private fun MainTabsScaffold(
                     TopLevelBottomNavigation(
                         modifier = Modifier.align(Alignment.BottomCenter).zIndex(1f),
                         currentTab = currentTab,
-                        messageUnreadBadge = messageUnreadBadge,
+                        unreadBadges = unreadBadges,
                         hidden = navVisibilityController.hidden,
                         onTabChange = selectTab,
                         onHeightChanged = { topLevelNavSpace = it }
@@ -732,7 +749,7 @@ private fun MainTabsScaffold(
                             .align(Alignment.BottomCenter)
                             .zIndex(1f),
                         currentTab = currentTab,
-                        messageUnreadBadge = messageUnreadBadge,
+                        unreadBadges = unreadBadges,
                         visibilityController = navVisibilityController,
                         onTabChange = selectTab,
                         onNavigateToSearch = onNavigateToSearch,
@@ -747,7 +764,7 @@ private fun MainTabsScaffold(
 @Composable
 private fun TopLevelSideNavigation(
     currentTab: TopLevelRoute,
-    messageUnreadBadge: ImUnreadBadge,
+    unreadBadges: TopLevelUnreadBadges,
     profileAvatar: String?,
     onTabChange: (TopLevelRoute) -> Unit,
     onNavigateToSearch: () -> Unit
@@ -810,7 +827,7 @@ private fun TopLevelSideNavigation(
                     TopLevelSideNavigationItem(
                         tab = tab,
                         selected = currentTab == tab,
-                        messageUnreadBadge = messageUnreadBadge,
+                        unreadBadges = unreadBadges,
                         onClick = { onTabChange(tab) }
                     )
                 }
@@ -823,7 +840,7 @@ private fun TopLevelSideNavigation(
 private fun TopLevelSideNavigationItem(
     tab: TopLevelRoute,
     selected: Boolean,
-    messageUnreadBadge: ImUnreadBadge,
+    unreadBadges: TopLevelUnreadBadges,
     onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -849,7 +866,7 @@ private fun TopLevelSideNavigationItem(
         TopLevelNavigationIcon(
             tab = tab,
             selected = selected,
-            messageUnreadBadge = messageUnreadBadge,
+            unreadBadges = unreadBadges,
             modifier = Modifier.size(24.dp),
             contentDescription = null,
             tint = contentColor
@@ -869,7 +886,7 @@ private fun TopLevelSideNavigationItem(
 private fun TopLevelFloatingNavigation(
     modifier: Modifier = Modifier,
     currentTab: TopLevelRoute,
-    messageUnreadBadge: ImUnreadBadge,
+    unreadBadges: TopLevelUnreadBadges,
     visibilityController: TopLevelNavVisibilityController,
     onTabChange: (TopLevelRoute) -> Unit,
     onNavigateToSearch: () -> Unit,
@@ -910,8 +927,7 @@ private fun TopLevelFloatingNavigation(
             shape = CircleShape,
             color = containerColor,
             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            border = containerBorder,
-            shadowElevation = 3.dp
+            border = containerBorder
         ) {
             Row(
                 modifier = Modifier
@@ -923,11 +939,7 @@ private fun TopLevelFloatingNavigation(
                     TopLevelFloatingNavigationItem(
                         tab = tab,
                         selected = currentTab == tab,
-                        messageUnreadBadge = if (tab == TopLevelRoute.MESSAGE) {
-                            messageUnreadBadge
-                        } else {
-                            ImUnreadBadge.None
-                        },
+                        unreadBadges = unreadBadges,
                         onClick = { onTabChange(tab) },
                         modifier = Modifier.weight(1f)
                     )
@@ -941,8 +953,7 @@ private fun TopLevelFloatingNavigation(
             shape = CircleShape,
             color = containerColor,
             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            border = containerBorder,
-            shadowElevation = 3.dp
+            border = containerBorder
         ) {
             Column(
                 modifier = Modifier.fillMaxSize(),
@@ -968,18 +979,24 @@ private fun TopLevelFloatingNavigation(
 private fun TopLevelFloatingNavigationItem(
     tab: TopLevelRoute,
     selected: Boolean,
-    messageUnreadBadge: ImUnreadBadge,
+    unreadBadges: TopLevelUnreadBadges,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val selectedColor = MaterialTheme.colorScheme.primary
     val unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant
-    // Share one animation between the indicator and foreground, and defer frame reads.
     val selectionProgress = animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
-        animationSpec = tween(durationMillis = topLevelNavAnimationDurationMillis),
+        animationSpec = tween(durationMillis = floatingNavSelectionDurationMillis),
         label = "floating nav selection"
     )
+    // Read the animation in drawing for the background, vector icon and label.
+    val contentColor = remember(selectionProgress, unselectedColor, selectedColor) {
+        val interpolatedColor = derivedStateOf {
+            lerp(unselectedColor, selectedColor, selectionProgress.value)
+        }
+        ColorProducer { interpolatedColor.value }
+    }
     Column(
         modifier = modifier
             .heightIn(min = 56.dp)
@@ -987,11 +1004,22 @@ private fun TopLevelFloatingNavigationItem(
             .drawBehind {
                 val progress = selectionProgress.value
                 if (progress > 0f) {
-                    drawRect(selectedColor.copy(alpha = 0.12f * progress))
+                    // Keep the early frames narrow and make the thin background visible.
+                    val widthProgress = progress * progress
+                    val indicatorWidth = size.width * widthProgress
+                    val cornerRadius = minOf(indicatorWidth, size.height) / 2f
+                    drawRoundRect(
+                        color = selectedColor.copy(alpha = 0.12f * sqrt(progress)),
+                        topLeft = Offset((size.width - indicatorWidth) / 2f, 0f),
+                        size = Size(indicatorWidth, size.height),
+                        cornerRadius = CornerRadius(cornerRadius)
+                    )
                 }
             }
             .selectable(
                 selected = selected,
+                interactionSource = null,
+                indication = null,
                 role = Role.Tab,
                 onClick = onClick
             )
@@ -999,43 +1027,23 @@ private fun TopLevelFloatingNavigationItem(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        TopLevelFloatingNavigationItemContent(
+        TopLevelNavigationIcon(
             tab = tab,
             selected = selected,
-            messageUnreadBadge = messageUnreadBadge,
-            selectionProgress = selectionProgress,
-            selectedColor = selectedColor,
-            unselectedColor = unselectedColor
+            unreadBadges = unreadBadges,
+            contentDescription = null,
+            animatedTint = contentColor
+        )
+        BasicText(
+            text = tab.label,
+            color = contentColor,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
-}
-
-@Composable
-private fun TopLevelFloatingNavigationItemContent(
-    tab: TopLevelRoute,
-    selected: Boolean,
-    messageUnreadBadge: ImUnreadBadge,
-    selectionProgress: State<Float>,
-    selectedColor: Color,
-    unselectedColor: Color
-) {
-    // Foreground color changes only recompose the icon and label, not the item layout.
-    val contentColor = lerp(unselectedColor, selectedColor, selectionProgress.value)
-    TopLevelNavigationIcon(
-        tab = tab,
-        selected = selected,
-        messageUnreadBadge = messageUnreadBadge,
-        contentDescription = null,
-        tint = contentColor
-    )
-    Text(
-        text = tab.label,
-        color = contentColor,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis
-    )
 }
 
 @Stable

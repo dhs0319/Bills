@@ -120,6 +120,7 @@ dependencies {
     implementation(project(":core:navigation"))
     implementation(project(":core:common"))
     implementation(project(":core:download"))
+    implementation(project(":core:dynamic"))
     implementation(project(":core:feed"))
     implementation(project(":core:history"))
     implementation(project(":core:im"))

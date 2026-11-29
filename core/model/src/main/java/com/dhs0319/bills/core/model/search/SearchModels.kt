@@ -11,13 +11,25 @@ enum class SearchOrder {
     companion object {
         fun fromParam(param: String?): SearchOrder {
             return when (param) {
-                "click" -> VIEW
-                "pubdate" -> PUBDATE
-                "dm" -> DANMAKU
+                "click", "1" -> VIEW
+                "pubdate", "2" -> PUBDATE
+                "dm", "3" -> DANMAKU
                 else -> DEFAULT
             }
         }
     }
+}
+
+enum class SearchCategory {
+    ALL,
+    VIDEO,
+    LIVE,
+    USER,
+    ARTICLE
+}
+
+sealed interface SearchResult {
+    val key: String
 }
 
 enum class SearchSuggestionBadge {
@@ -67,9 +79,20 @@ data class SearchVideo(
     val viewText: String,
     val danmakuText: String,
     val publishTimeText: String?,
-    val reason: String?,
-    val feedbacks: List<SearchFeedbackSec>
-) 
+    val reason: String?
+) : SearchResult {
+    override val key: String = "video_${aid}_$cid"
+}
+
+@Immutable
+data class SearchVideoPreview(
+    val target: VideoTarget.Ugc,
+    val title: String,
+    val cover: String,
+    val duration: String,
+    val viewText: String,
+    val publishTimeText: String
+)
 
 @Immutable
 data class SearchAuthor(
@@ -79,21 +102,35 @@ data class SearchAuthor(
     val sign: String?,
     val fansText: String,
     val archivesText: String,
-    val level: Int
-)
+    val level: Int,
+    val verification: String?,
+    val videos: List<SearchVideoPreview>
+) : SearchResult {
+    override val key: String = "user_$mid"
+}
 
 @Immutable
-data class SearchFeedbackSec(
+data class SearchLive(
+    val route: LiveRoute,
+    val area: String?,
+    val status: LiveStatus
+) : SearchResult {
+    override val key: String = "live_${route.roomId}"
+}
+
+@Immutable
+data class SearchArticle(
+    val id: Long,
+    val opusType: Int,
     val title: String,
-    val type: String,
-    val items: List<SearchFeedbackItem>
-)
-
-@Immutable
-data class SearchFeedbackItem(
-    val id: Int,
-    val text: String
-)
+    val cover: String?,
+    val author: String,
+    val summary: String,
+    val viewCount: Int,
+    val publishTimeText: String
+) : SearchResult {
+    override val key: String = "article_${opusType}_$id"
+}
 
 @Immutable
 data class SearchOp(
@@ -124,14 +161,15 @@ data class SearchReq(
     val next: String = "",
     val order: SearchOrder = SearchOrder.DEFAULT,
     val filterMap: Map<String, String> = emptyMap(),
-    val time: SearchTime = SearchTime()
+    val time: SearchTime = SearchTime(),
+    val category: SearchCategory = SearchCategory.ALL,
+    val fromSearchId: String = ""
 )
 
 @Immutable
 data class SearchPage(
-    val keyword: String,
-    val authors: List<SearchAuthor>,
-    val videos: List<SearchVideo>,
+    val results: List<SearchResult>,
     val next: String,
-    val filters: List<SearchFilter>
+    val filters: List<SearchFilter>,
+    val searchId: String = ""
 )

@@ -1,6 +1,5 @@
 package com.dhs0319.bills.feature.dynamic
 
-import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,11 +23,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.materialsymbols.MaterialSymbols
-import com.composables.icons.materialsymbols.outlined.Cloud_off
 import com.composables.icons.materialsymbols.outlined.Dynamic_feed
 import com.dhs0319.bills.core.designsystem.component.BiliPullToRefreshBox
+import com.dhs0319.bills.core.designsystem.component.LoadFailedState
 import com.dhs0319.bills.core.designsystem.component.LoginRequiredState
 import com.dhs0319.bills.core.designsystem.component.PageState
+import com.dhs0319.bills.core.designsystem.component.showAppToast
 import com.dhs0319.bills.core.designsystem.theme.LocalTopLevelNavSpace
 import com.dhs0319.bills.core.model.LiveRoute
 import com.dhs0319.bills.core.model.SpaceRoute
@@ -85,7 +85,7 @@ fun DynamicScreen(
 
     LaunchedEffect(actionMessage) {
         actionMessage?.let { message ->
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            context.showAppToast(message)
             viewModel.consumeActionMessage()
         }
     }
@@ -124,12 +124,9 @@ fun DynamicScreen(
                 }
 
                 state.errorMessage != null && state.items.isEmpty() -> {
-                    PageState(
-                        icon = MaterialSymbols.Outlined.Cloud_off,
-                        title = "加载失败",
+                    LoadFailedState(
                         description = state.errorMessage.orEmpty().ifBlank { "加载动态失败" },
-                        actionText = "重新加载",
-                        onAction = viewModel::refresh,
+                        onRetry = viewModel::refresh,
                         modifier = Modifier.padding(bottom = topLevelNavSpace)
                     )
                 }

@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.ActivityNotFoundException
 import android.text.format.DateFormat
-import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -71,6 +70,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -82,12 +82,13 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -98,6 +99,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.composables.icons.materialsymbols.MaterialSymbols
+import com.composables.icons.materialsymbols.outlined.Add
 import com.composables.icons.materialsymbols.outlined.Chat_bubble
 import com.composables.icons.materialsymbols.outlined.Chevron_right
 import com.composables.icons.materialsymbols.outlined.Download
@@ -125,11 +127,12 @@ import com.dhs0319.bills.core.designsystem.component.PagerSlidingTabRow
 import com.dhs0319.bills.core.designsystem.component.SlidingTabLayout
 import com.dhs0319.bills.core.designsystem.component.SkeletonBlock
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
-import com.dhs0319.bills.core.designsystem.component.UploaderBadge
 import com.dhs0319.bills.core.designsystem.component.VideoDetailInfoSkeleton
-import com.dhs0319.bills.core.designsystem.component.WatchLaterMoreMenu
+import com.dhs0319.bills.core.designsystem.component.VideoCardStatistics
+import com.dhs0319.bills.core.designsystem.component.VideoRecommendationCard
 import com.dhs0319.bills.core.designsystem.component.copyTextOnLongPress
 import com.dhs0319.bills.core.designsystem.component.horizontalVideoCardSkeletonHeight
+import com.dhs0319.bills.core.designsystem.component.showAppToast
 import com.dhs0319.bills.core.designsystem.icon.AppIcons
 import com.dhs0319.bills.core.model.CommentSubject
 import com.dhs0319.bills.core.model.QualityOption
@@ -143,6 +146,7 @@ import com.dhs0319.bills.core.model.VideoRelate
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.model.VideoSeason
 import com.dhs0319.bills.core.model.VideoSeasonEpisode
+import com.dhs0319.bills.core.model.VideoStaff
 import com.dhs0319.bills.core.model.VideoStat
 import com.dhs0319.bills.feature.comment.CommentPanel
 import com.dhs0319.bills.feature.video.formatDuration
@@ -165,6 +169,7 @@ internal fun VideoDetailPage(
     ids: ResolvedVideoIds,
     detailLoading: Boolean,
     detailError: String?,
+    detailConnectionFailed: Boolean,
     actionState: VideoActionUiState,
     commentSubject: CommentSubject?,
     onOpenVideo: (VideoTarget) -> Unit,
@@ -172,10 +177,11 @@ internal fun VideoDetailPage(
     loadSeasonPublishTimes: suspend (Long, Long) -> Map<Long, Long>,
     loadPageCovers: suspend (Long) -> Map<Long, String>,
     onOpenSpace: (SpaceRoute) -> Unit,
+    onSearchTag: (String) -> Unit,
     onDownloadClick: () -> Unit,
     onToggleLike: () -> Unit,
     onToggleDislike: () -> Unit,
-    onToggleFollow: () -> Unit,
+    onToggleFollow: (Long) -> Unit,
     isSelf: (Long) -> Boolean,
     isLoggedIn: () -> Boolean,
     onSubmitCoins: (Int, () -> Unit) -> Unit,
@@ -184,7 +190,8 @@ internal fun VideoDetailPage(
     onOpenEpisode: (VideoTarget) -> Unit,
     onSwitchPage: (Long) -> Unit
 ) {
-    val aidKey = ids.aid.takeIf { it > 0L }
+    val aid = ids.aid
+    val aidKey = aid.takeIf { it > 0L }
     val curCid = ids.cid.takeIf { it > 0L }
     var infoExpanded by key(aidKey) { rememberSaveable { mutableStateOf(false) } }
     var sheet by remember(aidKey) { mutableStateOf<DetailSheet?>(null) }
@@ -228,7 +235,8 @@ internal fun VideoDetailPage(
     var originalFavoriteFolderIds by remember(aidKey) { mutableStateOf(emptySet<Long>()) }
     var selectedFavoriteFolderIds by remember(aidKey) { mutableStateOf(emptySet<Long>()) }
     var shareSheetVisible by remember(aidKey) { mutableStateOf(false) }
-    var unfollowConfirmVisible by remember(aidKey) { mutableStateOf(false) }
+    var teamSheetVisible by remember(aidKey) { mutableStateOf(false) }
+    var unfollowMid by remember(aidKey) { mutableStateOf<Long?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val clipboardManager = remember(context) {
         context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -264,6 +272,23 @@ internal fun VideoDetailPage(
         val badge = replyCount?.takeIf(String::isNotBlank)?.let { compactCount(it) }
         List(detailTabs.size) { page -> if (page == commentsPage) badge else null }
     }
+    val latestActionState by rememberUpdatedState(actionState)
+    val onFollowClick: (Long) -> Unit = { mid ->
+        val actions = latestActionState
+        if (!isLoggedIn()) {
+            context.showAppToast("请先登录")
+        } else if (actions.aid == aid) {
+            if (actions.followingByMid[mid] == true) {
+                unfollowMid = mid
+            } else {
+                onToggleFollow(mid)
+            }
+        }
+    }
+    val onOpenTeamMember: (VideoStaff) -> Unit = { member ->
+        teamSheetVisible = false
+        onOpenSpace(SpaceRoute(mid = member.mid, name = member.name, fromViewAid = aidKey))
+    }
 
     val summary: @Composable (Modifier) -> Unit = { modifier ->
         VideoSummarySection(
@@ -273,27 +298,23 @@ internal fun VideoDetailPage(
             ids = ids,
             loading = detailLoading,
             error = detailError,
+            connectionFailed = detailConnectionFailed,
             actionState = actionState,
             infoExpanded = infoExpanded,
             onToggleInfo = { infoExpanded = !infoExpanded },
             onOpenComments = { scope.launch { pagerState.animateScrollToPage(commentsPage) } },
             onOpenSpace = onOpenSpace,
+            onSearchTag = onSearchTag,
+            onOpenTeam = { teamSheetVisible = true },
+            onOpenTeamMember = onOpenTeamMember,
             onDownloadClick = onDownloadClick,
             onToggleLike = onToggleLike,
             onToggleDislike = onToggleDislike,
-            onFollowClick = {
-                if (!isLoggedIn()) {
-                    Toast.makeText(context, "请先登录", Toast.LENGTH_SHORT).show()
-                } else if (actionState.following) {
-                    unfollowConfirmVisible = true
-                } else {
-                    onToggleFollow()
-                }
-            },
+            onFollowClick = onFollowClick,
             isSelf = isSelf,
             onOpenCoinPicker = {
                 if (!isLoggedIn()) {
-                    Toast.makeText(context, "请先登录", Toast.LENGTH_SHORT).show()
+                    context.showAppToast("请先登录")
                 } else if (actionState.initialized && actionState.aid > 0L && !actionState.coinBusy) {
                     selectedCoinAmount = 1
                     coinSheetVisible = true
@@ -318,7 +339,7 @@ internal fun VideoDetailPage(
             },
             onOpenShare = {
                 if (shareUrl == null) {
-                    Toast.makeText(context, "视频链接无效", Toast.LENGTH_SHORT).show()
+                    context.showAppToast("视频链接无效")
                 } else {
                     shareSheetVisible = true
                 }
@@ -371,6 +392,7 @@ internal fun VideoDetailPage(
                         detail = detail,
                         loading = detailLoading,
                         error = detailError,
+                        connectionFailed = detailConnectionFailed,
                         state = detailListState,
                         horizontalPad = contentHorizontalPad,
                         cardHorizontalPad = relatedCardHorizontalPad,
@@ -379,7 +401,9 @@ internal fun VideoDetailPage(
                         onAddToWatchLater = onAddToWatchLater
                     ) { itemModifier ->
                         if (!isLandscape) {
-                            item(key = "summary", contentType = "summary") { summary(itemModifier) }
+                            if (!detailConnectionFailed) {
+                                item(key = "summary", contentType = "summary") { summary(itemModifier) }
+                            }
                             if (detail != null && !detailLoading && detailError.isNullOrBlank()) {
                                 playlistEntries(
                                     detail = detail,
@@ -516,12 +540,12 @@ internal fun VideoDetailPage(
             onShare = { channel ->
                 if (channel == ShareChannel.COPY_LINK) {
                     clipboardManager.setPrimaryClip(ClipData.newPlainText("video_link", shareUrl))
-                    Toast.makeText(context, "链接已复制", Toast.LENGTH_SHORT).show()
+                    context.showAppToast("链接已复制")
                     shareSheetVisible = false
                 } else {
                     val launched = launchShareTarget(context, channel, formatShareTitle(detail.title), shareUrl)
                     if (!launched) {
-                        Toast.makeText(context, "未安装对应应用", Toast.LENGTH_SHORT).show()
+                        context.showAppToast("未安装对应应用")
                     } else {
                         shareSheetVisible = false
                     }
@@ -530,21 +554,34 @@ internal fun VideoDetailPage(
         )
     }
 
-    if (unfollowConfirmVisible) {
+    val team = displayedDetail?.staffs.orEmpty()
+    if (teamSheetVisible && team.isNotEmpty()) {
+        VideoTeamSheet(
+            members = team,
+            followingByMid = actionState.followingByMid,
+            followBusyMids = actionState.followBusyMids,
+            isSelf = isSelf,
+            onOpenMember = onOpenTeamMember,
+            onFollowClick = onFollowClick,
+            onDismiss = { teamSheetVisible = false }
+        )
+    }
+
+    unfollowMid?.let { mid ->
         AlertDialog(
-            onDismissRequest = { unfollowConfirmVisible = false },
+            onDismissRequest = { unfollowMid = null },
             title = { Text("取消关注") },
             text = { Text("确定要取消关注TA吗？") },
             dismissButton = {
-                TextButton(onClick = { unfollowConfirmVisible = false }) {
+                TextButton(onClick = { unfollowMid = null }) {
                     Text("取消")
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        unfollowConfirmVisible = false
-                        onToggleFollow()
+                        unfollowMid = null
+                        onToggleFollow(mid)
                     }
                 ) {
                     Text("取消关注")
@@ -559,6 +596,7 @@ private fun RelatedVideoList(
     detail: VideoDetail?,
     loading: Boolean,
     error: String?,
+    connectionFailed: Boolean,
     state: LazyListState,
     horizontalPad: Dp,
     cardHorizontalPad: Dp,
@@ -570,6 +608,7 @@ private fun RelatedVideoList(
     val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
     val showTwoColumns = isTablet && !isLandscape
     val relates = detail?.relates.orEmpty()
+    val topPadding = if (detail?.staffs.isNullOrEmpty()) horizontalPad else 0.dp
     val relateItemMod = Modifier.padding(horizontal = cardHorizontalPad)
     val rowSpacing = 6.dp
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -586,7 +625,7 @@ private fun RelatedVideoList(
         LazyColumn(
             state = state,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = horizontalPad, bottom = 20.dp),
+            contentPadding = PaddingValues(top = topPadding, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(rowSpacing)
         ) {
             header(Modifier.padding(horizontal = horizontalPad))
@@ -649,7 +688,7 @@ private fun RelatedVideoList(
                         RelateRow(relate, relateCardWidth, onOpenVideo, onAddToWatchLater, relateItemMod)
                     }
                 }
-            } else if (isLandscape) {
+            } else if (isLandscape && !connectionFailed) {
                 item { StateMessageCard(text = error ?: "暂无相关视频", isError = !error.isNullOrBlank()) }
             }
         }
@@ -725,13 +764,17 @@ private fun VideoSummarySection(
     detail: VideoDetail?,
     loading: Boolean,
     error: String?,
+    connectionFailed: Boolean,
     isLandscape: Boolean,
     ids: ResolvedVideoIds,
     modifier: Modifier = Modifier,
     infoExpanded: Boolean,
     onToggleInfo: () -> Unit,
     onOpenSpace: (SpaceRoute) -> Unit,
-    onFollowClick: () -> Unit,
+    onSearchTag: (String) -> Unit,
+    onOpenTeam: () -> Unit,
+    onOpenTeamMember: (VideoStaff) -> Unit,
+    onFollowClick: (Long) -> Unit,
     isSelf: (Long) -> Boolean,
     onDownloadClick: () -> Unit,
     actionState: VideoActionUiState,
@@ -756,10 +799,10 @@ private fun VideoSummarySection(
     }
     when {
         loading && detail == null -> VideoDetailInfoSkeleton(modifier = modifier, actionRow = actions)
+        connectionFailed -> Spacer(modifier)
         !loading && !error.isNullOrBlank() -> StateMessageCard(error, modifier = modifier, isError = true)
         detail == null -> StateMessageCard("暂无简介信息", modifier = modifier)
         else -> {
-            val spaceRoute = detail.toSpaceRouteOrNull(ids.aid.takeIf { it > 0L })
             val summaryModifier = if (isLandscape) {
                 modifier.verticalScroll(key(ids.aid) { rememberScrollState() })
             } else {
@@ -770,17 +813,34 @@ private fun VideoSummarySection(
                 verticalArrangement = if (isLandscape) Arrangement.SpaceBetween else Arrangement.spacedBy(12.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    detail.owner?.let { owner ->
-                        OwnerRow(
-                            owner = owner,
-                            showStatsSkeleton = loading,
-                            onClick = spaceRoute?.let { route ->
-                                { onOpenSpace(route) }
-                            },
-                            following = actionState.following,
-                            followBusy = actionState.followBusy,
-                            onFollowClick = if (loading || isSelf(owner.mid)) null else onFollowClick
-                        )
+                    if (detail.staffs.isNotEmpty()) {
+                        key(ids.aid) {
+                            VideoTeamPreview(
+                                members = detail.staffs,
+                                followingByMid = actionState.followingByMid,
+                                followBusyMids = actionState.followBusyMids,
+                                isSelf = isSelf,
+                                onOpenTeam = onOpenTeam,
+                                onOpenMember = onOpenTeamMember,
+                                onFollowClick = onFollowClick
+                            )
+                        }
+                    } else {
+                        detail.owner?.let { owner ->
+                            val spaceRoute = detail.toSpaceRouteOrNull(ids.aid.takeIf { it > 0L })
+                            OwnerRow(
+                                owner = owner,
+                                showStatsSkeleton = loading,
+                                onClick = spaceRoute?.let { route ->
+                                    { onOpenSpace(route) }
+                                },
+                                following = actionState.followingByMid[owner.mid] ?: owner.isFollowing,
+                                followBusy = owner.mid in actionState.followBusyMids,
+                                onFollowClick = if (loading || isSelf(owner.mid)) null else {
+                                    { onFollowClick(owner.mid) }
+                                }
+                            )
+                        }
                     }
                     VideoInfoBlock(
                         detail = detail,
@@ -788,6 +848,7 @@ private fun VideoSummarySection(
                         infoExpanded = infoExpanded,
                         onToggleInfo = onToggleInfo,
                         onOpenComments = onOpenComments,
+                        onSearchTag = onSearchTag,
                         showMetaSkeleton = loading
                     )
                 }
@@ -864,11 +925,12 @@ private fun OwnerRow(
 }
 
 @Composable
-private fun FollowButton(
+internal fun FollowButton(
     following: Boolean,
     followedBy: Boolean,
     busy: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    compactName: String? = null
 ) {
     val text = when {
         following && followedBy -> "互相关注"
@@ -887,11 +949,24 @@ private fun FollowButton(
     Button(
         onClick = onClick,
         enabled = !busy,
+        shape = if (compactName == null) ButtonDefaults.shape else CircleShape,
         colors = colors,
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-        modifier = Modifier.height(32.dp)
+        contentPadding = if (compactName == null) {
+            PaddingValues(horizontal = 14.dp, vertical = 4.dp)
+        } else {
+            PaddingValues(0.dp)
+        },
+        modifier = if (compactName == null) Modifier.height(32.dp) else Modifier.size(32.dp)
     ) {
-        Text(text = text, style = MaterialTheme.typography.labelMedium)
+        if (compactName == null) {
+            Text(text = text, style = MaterialTheme.typography.labelMedium)
+        } else {
+            Icon(
+                imageVector = if (following) MaterialSymbols.OutlinedFilled.Check else MaterialSymbols.Outlined.Add,
+                contentDescription = "$text $compactName",
+                modifier = Modifier.size(18.dp)
+            )
+        }
     }
 }
 
@@ -930,6 +1005,7 @@ private fun VideoInfoBlock(
     infoExpanded: Boolean,
     onToggleInfo: () -> Unit,
     onOpenComments: () -> Unit,
+    onSearchTag: (String) -> Unit,
     showMetaSkeleton: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -989,6 +1065,7 @@ private fun VideoInfoBlock(
             VideoInfoPanel(
                 detail = detail,
                 ids = ids,
+                onSearchTag = onSearchTag,
                 modifier = Modifier.padding(top = 12.dp)
             )
         }
@@ -1097,6 +1174,7 @@ private fun MetaSkeleton(width: Dp) {
 private fun VideoInfoPanel(
     detail: VideoDetail,
     ids: ResolvedVideoIds,
+    onSearchTag: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val aid = ids.aid.takeIf { it > 0L }
@@ -1130,7 +1208,9 @@ private fun VideoInfoPanel(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    detail.tags.forEach { tag -> SoftChip(tag) }
+                    detail.tags.forEach { tag ->
+                        SoftChip(text = tag, onClick = { onSearchTag(tag) })
+                    }
                 }
             }
         }
@@ -1254,7 +1334,7 @@ private fun ActionCapsule(
 }
 
 @Composable
-private fun SoftChip(text: String) {
+private fun SoftChip(text: String, onClick: () -> Unit) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
         shape = MaterialTheme.shapes.extraSmall
@@ -1262,7 +1342,9 @@ private fun SoftChip(text: String) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            modifier = Modifier
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(horizontal = 10.dp, vertical = 6.dp)
         )
     }
 }
@@ -2138,126 +2220,19 @@ private fun RelateRow(
     onAddToWatchLater: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val viewText = relate.viewText?.takeIf(String::isNotBlank)?.let(::compactCount)
-    val danmakuText = relate.danmakuText?.takeIf(String::isNotBlank)?.let(::compactCount)
-    val author = relate.author?.takeIf(String::isNotBlank)
-    val reason = relate.reason?.takeIf(String::isNotBlank)
-    HorizontalVideoCard(
-        title = relate.title,
+    VideoRecommendationCard(
+        title = remember(relate.title) { AnnotatedString(relate.title) },
         coverUrl = relate.cover,
         durationText = relate.durationText,
+        author = relate.author,
+        reason = relate.reason,
+        viewText = relate.viewText,
+        danmakuText = relate.danmakuText,
         onClick = { onOpenVideo(relate.target) },
+        onAddToWatchLater = { onAddToWatchLater(relate.target.aid) },
         modifier = modifier,
-        cardWidth = cardWidth,
-        compact = isPhoneLandscape(),
-        isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            if (reason != null && author != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    RelateReasonBadge(reason, Modifier.layout { measurable, constraints ->
-                        val maxBadgeWidth = (constraints.maxWidth * 0.4f).toInt()
-                        val badge = measurable.measure(constraints.copy(maxWidth = maxBadgeWidth))
-                        layout(badge.width, badge.height) { badge.placeRelative(0, 0) }
-                    })
-                    RelateAuthor(author, showBadge = false, modifier = Modifier.weight(1f))
-                }
-            } else if (reason != null) {
-                RelateReasonBadge(reason)
-            } else if (author != null) {
-                RelateAuthor(author, showBadge = true, modifier = Modifier.fillMaxWidth())
-            }
-            VideoCardStatistics(
-                viewText = viewText,
-                danmakuText = danmakuText,
-                onAddToWatchLater = { onAddToWatchLater(relate.target.aid) }
-            )
-        }
-    }
-}
-
-@Composable
-private fun RelateReasonBadge(reason: String, modifier: Modifier = Modifier) {
-    Text(
-        text = reason,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSecondaryContainer,
-        modifier = modifier
-            .background(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.shapes.extraSmall)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis
+        cardWidth = cardWidth
     )
-}
-
-@Composable
-private fun RelateAuthor(author: String, showBadge: Boolean, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        if (showBadge) UploaderBadge()
-        Text(
-            text = author,
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun VideoCardStatistics(
-    viewText: String?,
-    danmakuText: String?,
-    onAddToWatchLater: (() -> Unit)?
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        if (viewText != null) {
-            Icon(
-                imageVector = MaterialSymbols.Outlined.Play_circle,
-                contentDescription = "播放量",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(15.dp)
-            )
-            Text(
-                text = viewText,
-                modifier = Modifier.padding(start = 3.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-        }
-        if (danmakuText != null) {
-            Icon(
-                imageVector = MaterialSymbols.Outlined.Subtitles,
-                contentDescription = "弹幕数",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .padding(start = 8.dp)
-                    .size(15.dp)
-            )
-            Text(
-                text = danmakuText,
-                modifier = Modifier.padding(start = 3.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Spacer(modifier = Modifier.weight(1f))
-        if (onAddToWatchLater != null) {
-            WatchLaterMoreMenu(onAddToWatchLater)
-        }
-    }
 }
 
 @Composable

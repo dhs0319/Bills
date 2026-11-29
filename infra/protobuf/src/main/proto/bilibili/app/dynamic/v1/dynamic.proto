@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package bilibili.app.dynamic.v1;
+
+option java_multiple_files = true;
+option java_package = "com.bapis.bilibili.app.dynamic.v1";
+option optimize_for = LITE_RUNTIME;
+
+service Dynamic {
+  rpc DynRed (DynRedReq) returns (DynRedReply);
+}
+
+message DynRedReq {
+  repeated TabOffset tab_offset = 1;
+}
+
+message TabOffset {
+  int32 tab = 1;
+  string offset = 2;
+}
+
+message DynRedReply {
+  DynRedItem dyn_red_item = 2;
+}
+
+message DynRedItem {
+  uint64 count = 1;
+}

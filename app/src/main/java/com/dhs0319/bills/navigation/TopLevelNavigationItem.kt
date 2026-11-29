@@ -19,13 +19,12 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.dhs0319.bills.core.model.ImUnreadBadge
 
 @Composable
 internal fun TopLevelNavigationItem(
     tab: TopLevelRoute,
     selected: Boolean,
-    messageUnreadBadge: ImUnreadBadge,
+    unreadBadges: TopLevelUnreadBadges,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -68,7 +67,7 @@ internal fun TopLevelNavigationItem(
             TopLevelNavigationIcon(
                 tab = tab,
                 selected = selected,
-                messageUnreadBadge = messageUnreadBadge,
+                unreadBadges = unreadBadges,
                 modifier = Modifier.size(24.dp),
                 contentDescription = null,
                 tint = if (selected) {

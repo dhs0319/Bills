@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -32,8 +33,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.dhs0319.bills.core.designsystem.component.BiliPullToRefreshBox
+import com.dhs0319.bills.core.designsystem.component.LoadFailedState
 import com.dhs0319.bills.core.designsystem.component.LoginRequiredState
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
 import com.dhs0319.bills.core.designsystem.theme.LocalTopLevelNavSpace
@@ -42,7 +48,9 @@ import com.dhs0319.bills.core.model.ImSessionTab
 import com.dhs0319.bills.feature.im.component.ImNotificationEntries
 import com.dhs0319.bills.feature.im.component.ImSessionDropdown
 import com.dhs0319.bills.feature.im.component.ImSessionSwipeItem
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlin.time.Duration.Companion.minutes
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,6 +71,11 @@ fun ImScreen(
     val listState = listStates.getValue(state.currentTab)
     var openedSessionKey by remember { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<ImSessionItem?>(null) }
+
+    LifecycleResumeEffect(vm) {
+        vm.setScreenVisible(true)
+        onPauseOrDispose { vm.setScreenVisible(false) }
+    }
 
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress }
@@ -108,6 +121,15 @@ fun ImScreen(
             )
             return@Scaffold
         }
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        val nowMillis = produceState(System.currentTimeMillis(), lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    value = System.currentTimeMillis()
+                    delay(1.minutes)
+                }
+            }
+        }
         BiliPullToRefreshBox(
             isRefreshing = state.isRefreshing,
             onRefresh = { vm.refresh() },
@@ -115,6 +137,16 @@ fun ImScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            val loadError = state.errorMessage
+            if (state.sessions.isEmpty() && loadError != null) {
+                LoadFailedState(
+                    onRetry = { vm.refresh() },
+                    description = loadError,
+                    modifier = Modifier.padding(bottom = topLevelNavSpace)
+                )
+                return@BiliPullToRefreshBox
+            }
+
             Column(modifier = Modifier.fillMaxSize()) {
                 LaunchedEffect(
                     state.currentTab,
@@ -152,12 +184,15 @@ fun ImScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        item(key = "im_notification_entries") {
-                            ImNotificationEntries(
-                                onOpenReplyAndMentions = onOpenMsgFeed,
-                                onOpenReceivedLikes = onOpenReceivedLikes,
-                                onOpenNewFollowers = onOpenNewFollowers
-                            )
+                        if (!state.connectionFailed) {
+                            item(key = "im_notification_entries") {
+                                ImNotificationEntries(
+                                    badges = state.notificationBadges,
+                                    onOpenReplyAndMentions = onOpenMsgFeed,
+                                    onOpenReceivedLikes = onOpenReceivedLikes,
+                                    onOpenNewFollowers = onOpenNewFollowers
+                                )
+                            }
                         }
 
                         if (!state.actionError.isNullOrBlank()) {
@@ -184,14 +219,6 @@ fun ImScreen(
                                         }
                                     }
 
-                                    !state.errorMessage.isNullOrBlank() -> {
-                                        StateMessageCard(
-                                            text = state.errorMessage.orEmpty(),
-                                            modifier = Modifier.padding(vertical = 16.dp),
-                                            isError = true
-                                        )
-                                    }
-
                                     else -> {
                                         StateMessageCard(
                                             text = "暂无消息",
@@ -208,6 +235,7 @@ fun ImScreen(
                         ) { item ->
                             ImSessionSwipeItem(
                                 item = item,
+                                nowMillis = nowMillis,
                                 modifier = Modifier.animateItem(placementSpec = null),
                                 isOpen = openedSessionKey == item.key,
                                 onSwipeStateChange = { open ->
@@ -227,12 +255,14 @@ fun ImScreen(
                             )
                         }
 
-                        if (state.sessions.isNotEmpty() && !state.errorMessage.isNullOrBlank()) {
+                        if (state.sessions.isNotEmpty() && loadError != null) {
                             item(key = "im_error_footer") {
                                 StateMessageCard(
-                                    text = state.errorMessage.orEmpty(),
+                                    text = loadError.takeUnless { state.connectionFailed },
                                     modifier = Modifier.padding(vertical = 8.dp),
-                                    isError = true
+                                    isError = true,
+                                    actionText = "重新加载",
+                                    onAction = { vm.refresh() }
                                 )
                             }
                         }
@@ -244,7 +274,7 @@ fun ImScreen(
                         } else if (!state.loadMoreError.isNullOrBlank()) {
                             item(key = "im_load_more_error") {
                                 StateMessageCard(
-                                    text = state.loadMoreError.orEmpty(),
+                                    text = state.loadMoreError.takeUnless { state.connectionFailed },
                                     modifier = Modifier.padding(vertical = 8.dp),
                                     isError = true,
                                     actionText = "重试",
