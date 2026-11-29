@@ -5,8 +5,14 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorProducer
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import com.dhs0319.bills.core.designsystem.component.ImUnreadBadgedBox
 import com.dhs0319.bills.core.model.ImUnreadBadge
 
@@ -23,7 +29,8 @@ internal fun TopLevelNavigationIcon(
     unreadBadges: TopLevelUnreadBadges,
     modifier: Modifier = Modifier,
     contentDescription: String? = tab.label,
-    tint: Color? = null
+    tint: Color? = null,
+    animatedTint: ColorProducer? = null
 ) {
     // Keep unread-count invalidation local to the icon that displays it.
     val unreadBadge = when (tab) {
@@ -41,11 +48,29 @@ internal fun TopLevelNavigationIcon(
         modifier = modifier,
         unreadContentDescription = unreadContentDescription
     ) { iconModifier ->
+        val vector = if (selected) tab.selectedIcon else tab.icon
+        val vectorPainter = rememberVectorPainter(vector)
+        val painter = if (animatedTint == null) {
+            vectorPainter
+        } else {
+            // Apply the animated tint during the vector draw itself.
+            remember(vectorPainter, animatedTint) {
+                object : Painter() {
+                    override val intrinsicSize get() = vectorPainter.intrinsicSize
+
+                    override fun DrawScope.onDraw() {
+                        with(vectorPainter) {
+                            draw(size, colorFilter = ColorFilter.tint(animatedTint()))
+                        }
+                    }
+                }
+            }
+        }
         Icon(
             modifier = iconModifier,
-            imageVector = if (selected) tab.selectedIcon else tab.icon,
+            painter = painter,
             contentDescription = contentDescription,
-            tint = tint ?: LocalContentColor.current
+            tint = if (animatedTint == null) tint ?: LocalContentColor.current else Color.Unspecified
         )
     }
 }

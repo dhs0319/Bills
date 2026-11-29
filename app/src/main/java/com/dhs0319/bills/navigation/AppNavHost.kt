@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,7 +47,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -63,8 +63,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -160,6 +162,7 @@ import com.dhs0319.bills.feature.user.UserViewModel
 import com.dhs0319.bills.feature.video.VideoViewModel
 import com.dhs0319.bills.playback.PlaybackHost
 import com.dhs0319.bills.playback.PlaybackHostViewModel
+import kotlin.math.sqrt
 
 private const val MAIN_ROUTE = "main"
 private const val PENDING_CONVERSATION_KEY = "pending_conversation"
@@ -167,6 +170,7 @@ private val topLevelNavEdgePadding = 4.dp
 private val topLevelNavGap = 8.dp
 private val topLevelNavScrollThreshold = 72.dp
 private const val topLevelNavAnimationDurationMillis = 220
+private const val floatingNavSelectionDurationMillis = 140
 @Composable
 fun AppNavHost(
     themeConfig: ThemeConfig = ThemeConfig(),
@@ -981,12 +985,18 @@ private fun TopLevelFloatingNavigationItem(
 ) {
     val selectedColor = MaterialTheme.colorScheme.primary
     val unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant
-    // Share one animation between the indicator and foreground, and defer frame reads.
     val selectionProgress = animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
-        animationSpec = tween(durationMillis = topLevelNavAnimationDurationMillis),
+        animationSpec = tween(durationMillis = floatingNavSelectionDurationMillis),
         label = "floating nav selection"
     )
+    // Read the animation in drawing for the background, vector icon and label.
+    val contentColor = remember(selectionProgress, unselectedColor, selectedColor) {
+        val interpolatedColor = derivedStateOf {
+            lerp(unselectedColor, selectedColor, selectionProgress.value)
+        }
+        ColorProducer { interpolatedColor.value }
+    }
     Column(
         modifier = modifier
             .heightIn(min = 56.dp)
@@ -994,11 +1004,22 @@ private fun TopLevelFloatingNavigationItem(
             .drawBehind {
                 val progress = selectionProgress.value
                 if (progress > 0f) {
-                    drawRect(selectedColor.copy(alpha = 0.12f * progress))
+                    // Keep the early frames narrow and make the thin background visible.
+                    val widthProgress = progress * progress
+                    val indicatorWidth = size.width * widthProgress
+                    val cornerRadius = minOf(indicatorWidth, size.height) / 2f
+                    drawRoundRect(
+                        color = selectedColor.copy(alpha = 0.12f * sqrt(progress)),
+                        topLeft = Offset((size.width - indicatorWidth) / 2f, 0f),
+                        size = Size(indicatorWidth, size.height),
+                        cornerRadius = CornerRadius(cornerRadius)
+                    )
                 }
             }
             .selectable(
                 selected = selected,
+                interactionSource = null,
+                indication = null,
                 role = Role.Tab,
                 onClick = onClick
             )
@@ -1006,43 +1027,23 @@ private fun TopLevelFloatingNavigationItem(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        TopLevelFloatingNavigationItemContent(
+        TopLevelNavigationIcon(
             tab = tab,
             selected = selected,
             unreadBadges = unreadBadges,
-            selectionProgress = selectionProgress,
-            selectedColor = selectedColor,
-            unselectedColor = unselectedColor
+            contentDescription = null,
+            animatedTint = contentColor
+        )
+        BasicText(
+            text = tab.label,
+            color = contentColor,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
-}
-
-@Composable
-private fun TopLevelFloatingNavigationItemContent(
-    tab: TopLevelRoute,
-    selected: Boolean,
-    unreadBadges: TopLevelUnreadBadges,
-    selectionProgress: State<Float>,
-    selectedColor: Color,
-    unselectedColor: Color
-) {
-    // Foreground color changes only recompose the icon and label, not the item layout.
-    val contentColor = lerp(unselectedColor, selectedColor, selectionProgress.value)
-    TopLevelNavigationIcon(
-        tab = tab,
-        selected = selected,
-        unreadBadges = unreadBadges,
-        contentDescription = null,
-        tint = contentColor
-    )
-    Text(
-        text = tab.label,
-        color = contentColor,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis
-    )
 }
 
 @Stable
