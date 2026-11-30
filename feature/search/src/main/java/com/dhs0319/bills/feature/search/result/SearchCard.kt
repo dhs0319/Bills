@@ -176,7 +176,7 @@ internal fun SearchVideoRow(
 }
 
 @Composable
-internal fun SearchLiveRow(live: SearchLive, cardWidth: Dp, alignWithVideo: Boolean, onClick: () -> Unit) {
+internal fun SearchLiveRow(live: SearchLive, cardWidth: Dp, onClick: () -> Unit) {
     val route = live.route
     val configuration = LocalConfiguration.current
     val isTablet = configuration.smallestScreenWidthDp >= 600
@@ -189,7 +189,7 @@ internal fun SearchLiveRow(live: SearchLive, cardWidth: Dp, alignWithVideo: Bool
         cardWidth = cardWidth,
         isTablet = isTablet,
         compact = compact,
-        alignCoverToContent = alignWithVideo,
+        alignCoverToContent = true,
         coverBottomContent = {
             CoverVideoMetadata(
                 viewText = route.onlineText,
@@ -199,7 +199,7 @@ internal fun SearchLiveRow(live: SearchLive, cardWidth: Dp, alignWithVideo: Bool
                 isVideo = false,
                 isLive = live.status == LiveStatus.Living,
                 rightBadge = "未开播".takeIf { live.status == LiveStatus.Offline },
-                compact = compact && alignWithVideo
+                compact = compact
             )
         }
     ) {
@@ -219,7 +219,7 @@ internal fun SearchLiveRow(live: SearchLive, cardWidth: Dp, alignWithVideo: Bool
 }
 
 @Composable
-internal fun SearchArticleRow(article: SearchArticle, cardWidth: Dp, alignWithVideo: Boolean, onClick: () -> Unit) {
+internal fun SearchArticleRow(article: SearchArticle, cardWidth: Dp, onClick: () -> Unit) {
     val configuration = LocalConfiguration.current
     val isTablet = configuration.smallestScreenWidthDp >= 600
     HorizontalVideoCard(
@@ -230,7 +230,7 @@ internal fun SearchArticleRow(article: SearchArticle, cardWidth: Dp, alignWithVi
         cardWidth = cardWidth,
         isTablet = isTablet,
         compact = !isTablet && configuration.orientation == Configuration.ORIENTATION_LANDSCAPE,
-        alignCoverToContent = alignWithVideo,
+        alignCoverToContent = true,
         coverBottomContent = {
             CoverArticleReadCount(
                 text = compactCount(article.viewCount.toLong()),

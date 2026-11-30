@@ -263,13 +263,11 @@ private fun SearchResultList(
                 is SearchLive -> SearchLiveRow(
                     live = result,
                     cardWidth = columnWidth,
-                    alignWithVideo = mixedResults,
                     onClick = { onOpenLive(result.route) }
                 )
                 is SearchArticle -> SearchArticleRow(
                     article = result,
                     cardWidth = columnWidth,
-                    alignWithVideo = mixedResults,
                     onClick = { onOpenArticle(result.id.toString(), result.opusType) }
                 )
             }
@@ -318,7 +316,7 @@ private fun SearchResultSkeleton(
                     cardWidth = cardWidth,
                     isTablet = isTablet,
                     compact = !isTablet && isLandscape,
-                    alignCoverToContent = videoResults
+                    alignCoverToContent = true
                 )
             }
         }
