@@ -109,7 +109,8 @@ class PlaybackHostViewModel @Inject constructor(
     }
 
     fun togglePlayPause() {
-        if (sessionState.value.isPlaying) {
+        val state = sessionState.value
+        if (state.playWhenReady && state.playbackState != PlaybackState.Ended && state.playerError == null) {
             shouldResumeAfterBackgroundPause = false
             playbackSession.pause()
         } else {

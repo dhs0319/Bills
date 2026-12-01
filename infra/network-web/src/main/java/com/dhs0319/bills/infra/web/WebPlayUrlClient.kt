@@ -7,6 +7,9 @@ import com.dhs0319.bills.infra.network.executeCancellable
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -22,11 +25,15 @@ class WebPlayUrlClient @Inject constructor(
 
     @Volatile
     private var wbiKeys: WbiKeys? = null
+    private val buvidMutex = Mutex()
+    private val wbiMutex = Mutex()
 
     suspend fun fetchPlayback(request: WebPlayUrlRequest): JSONObject = withContext(Dispatchers.IO) {
         val dmParams = dmParamsFactory.create()
-        val webBuvid3 = getBuvid3()
-        val keys = getWbiKeys()
+        val buvidJob = async { getBuvid3() }
+        val keysJob = async { getWbiKeys() }
+        val webBuvid3 = buvidJob.await()
+        val keys = keysJob.await()
         val signedParams = WbiSigner.sign(
             params = buildParams(request, dmParams),
             imgKey = keys.imgKey,
@@ -77,8 +84,8 @@ class WebPlayUrlClient @Inject constructor(
         }
     }
 
-    private suspend fun getBuvid3(): String {
-        buvid3.takeIf(String::isNotBlank)?.let { return it }
+    private suspend fun getBuvid3(): String = buvidMutex.withLock {
+        buvid3.takeIf(String::isNotBlank)?.let { return@withLock it }
         val request = Request.Builder()
             .url("${BiliConstants.BASE_URL_API}$GET_BUVID_ENDPOINT")
             .get()
@@ -93,11 +100,11 @@ class WebPlayUrlClient @Inject constructor(
             .takeIf(String::isNotBlank)
             ?: error("getbuvid 缺少 buvid")
         buvid3 = value
-        return value
+        value
     }
 
-    private suspend fun getWbiKeys(): WbiKeys {
-        wbiKeys?.let { return it }
+    private suspend fun getWbiKeys(): WbiKeys = wbiMutex.withLock {
+        wbiKeys?.let { return@withLock it }
         val request = Request.Builder()
             .url("${BiliConstants.BASE_URL_API}$NAV_ENDPOINT")
             .get()
@@ -113,7 +120,7 @@ class WebPlayUrlClient @Inject constructor(
             subKey = wbiImg.optString("sub_url").extractWbiKey()
         )
         wbiKeys = keys
-        return keys
+        keys
     }
 
     private suspend fun executeJson(request: Request): JSONObject {

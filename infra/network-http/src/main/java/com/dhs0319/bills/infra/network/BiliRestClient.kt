@@ -65,11 +65,12 @@ class BiliRestClient @Inject constructor(
     suspend fun getSigned(
         url: String,
         params: Map<String, String>,
-        profile: BiliRestProfile = BiliRestProfile.APP
+        profile: BiliRestProfile = BiliRestProfile.APP,
+        cancelWithCaller: Boolean = false
     ): JSONObject {
         val signedQuery = AppSigner.sign(params, profile.appKey, profile.appSec)
         val fullUrl = "$url?$signedQuery"
-        return requireSuccess(executeJson(Request.Builder().url(fullUrl).get().withHeaders(profile).build()))
+        return requireSuccess(executeJson(Request.Builder().url(fullUrl).get().withHeaders(profile).build(), cancelWithCaller))
     }
 
     /**
@@ -101,10 +102,13 @@ class BiliRestClient @Inject constructor(
     /**
      * 在 IO 线程执行请求并解析 JSON 响应体
      */
-    private suspend fun executeJson(request: Request): JSONObject {
+    private suspend fun executeJson(request: Request, cancelWithCaller: Boolean = false): JSONObject {
         return withContext(Dispatchers.IO) {
-            val resp = okHttpClient.newCall(request).execute()
-            JSONObject(resp.body?.string() ?: throw BiliApiException(-1, "Empty response"))
+            val call = okHttpClient.newCall(request)
+            val read: (okhttp3.Response) -> JSONObject = { response ->
+                JSONObject(response.body?.string() ?: throw BiliApiException(-1, "Empty response"))
+            }
+            if (cancelWithCaller) call.executeCancellable(read) else call.execute().use(read)
         }
     }
 

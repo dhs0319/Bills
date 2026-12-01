@@ -1,6 +1,5 @@
 package com.dhs0319.bills.core.playback.repository
 
-import com.dhs0319.bills.core.settings.AppSettings
 import com.dhs0319.bills.core.model.PlaybackAudio
 import com.dhs0319.bills.core.model.PlaybackRequest
 import com.dhs0319.bills.core.model.PlaybackSource
@@ -10,18 +9,18 @@ import com.dhs0319.bills.infra.web.WebPlayUrlClient
 import com.dhs0319.bills.infra.web.WebPlayUrlRequest
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
 @Singleton
 class VideoWebPlaybackResolver @Inject constructor(
-    private val appSettings: AppSettings,
     private val webPlayUrlClient: WebPlayUrlClient
 ) {
-    suspend fun fetchPlaybackSource(request: PlaybackRequest): PlaybackSource {
+    suspend fun fetchPlaybackSource(request: PlaybackRequest, preferredCodec: Int): PlaybackSource {
         val ids = request.ids
-        val preferredCodecId = appSettings.preferredCodec.first().toVideoCodecId()
+        val preferredCodecId = preferredCodec.toVideoCodecId()
         val json = webPlayUrlClient.fetchPlayback(
             WebPlayUrlRequest(
                 aid = ids.aid,
@@ -29,7 +28,7 @@ class VideoWebPlaybackResolver @Inject constructor(
                 cid = ids.cid
             )
         )
-        return mapPlaybackSource(request, json, preferredCodecId)
+        return withContext(Dispatchers.Default) { mapPlaybackSource(request, json, preferredCodecId) }
     }
 
     private fun mapPlaybackSource(

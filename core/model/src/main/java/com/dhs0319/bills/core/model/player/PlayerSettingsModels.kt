@@ -14,21 +14,21 @@ enum class PlayerBufferProfile(
         minBufferMs = 2_000,
         maxBufferMs = 15_000,
         playBufferMs = 250,
-        rebufferMs = 500,
+        rebufferMs = 1_500,
         backBufferMs = 2_000
     ),
     Balanced(
         minBufferMs = 5_000,
         maxBufferMs = 20_000,
         playBufferMs = 500,
-        rebufferMs = 1_000,
+        rebufferMs = 2_000,
         backBufferMs = 5_000
     ),
     Stable(
         minBufferMs = 10_000,
         maxBufferMs = 30_000,
         playBufferMs = 750,
-        rebufferMs = 1_500,
+        rebufferMs = 3_000,
         backBufferMs = 5_000
     )
 }

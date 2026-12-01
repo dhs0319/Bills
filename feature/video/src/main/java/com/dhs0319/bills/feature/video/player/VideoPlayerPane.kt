@@ -1,8 +1,6 @@
 package com.dhs0319.bills.feature.video.player
 
-import android.media.AudioManager
 import android.os.BatteryManager
-import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -28,13 +26,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -56,7 +51,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
@@ -85,7 +79,10 @@ import com.dhs0319.bills.core.designsystem.component.rememberBiliImageRequest
 import com.dhs0319.bills.core.designsystem.R as DesignSystemR
 import com.dhs0319.bills.infra.player.danmaku.DanmakuLayer
 import com.dhs0319.bills.infra.player.danmaku.rememberDanmakuOverlayState
-import com.dhs0319.bills.infra.player.PlayerViewTargetBinder
+import com.dhs0319.bills.infra.player.BindPlayerView
+import com.dhs0319.bills.core.designsystem.component.PlayerGestureLayer
+import com.dhs0319.bills.core.designsystem.component.PlayerGestureState
+import com.dhs0319.bills.core.designsystem.component.DragType
 import com.dhs0319.bills.core.model.DanmakuConfig
 import com.dhs0319.bills.core.model.PlaybackState
 import com.dhs0319.bills.core.model.PlayerOverlayPrefs
@@ -99,8 +96,6 @@ import com.dhs0319.bills.feature.video.getAudioName
 import com.dhs0319.bills.feature.video.getQualityName
 import com.dhs0319.bills.core.model.playbackSpeedOptions
 import kotlinx.coroutines.delay
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
 internal enum class PlayerVideoResizeMode {
     Fit,
@@ -598,7 +593,6 @@ private fun VideoPlaybackSurface(
     resizeMode: Int
 ) {
     val context = LocalContext.current
-    val owner = LocalLifecycleOwner.current
     val playerView = remember(context) {
         PlayerView(context).apply {
             useController = false
@@ -616,23 +610,8 @@ private fun VideoPlaybackSurface(
         val height = state.currentStream?.height?.takeIf { it > 0 } ?: return@remember null
         width.toFloat() / height.toFloat()
     }
-    val keepScreenOn = state.playWhenReady
-
-    DisposableEffect(owner, playerView, player) {
-        val lifecycle = owner.lifecycle
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_START -> PlayerViewTargetBinder.bind(playerView, player)
-                Lifecycle.Event.ON_STOP -> PlayerViewTargetBinder.unbind(playerView)
-                else -> Unit
-            }
-        }
-        lifecycle.addObserver(observer)
-        onDispose {
-            lifecycle.removeObserver(observer)
-            PlayerViewTargetBinder.unbind(playerView)
-        }
-    }
+    val keepScreenOn = state.playWhenReady && state.playbackState != PlaybackState.Ended && state.playerError == null
+    BindPlayerView(playerView, player)
 
     AndroidView(
         factory = { playerView },
@@ -704,19 +683,11 @@ private fun VideoPlayerOverlay(
     onShowOption: (PlayerDialog) -> Unit,
     onToggleFull: () -> Unit
 ) {
-    val context = LocalContext.current
-    val gestureState = remember { VideoGestureState() }
+    val gestureState = remember(state.ids) { PlayerGestureState() }
     var dragMs by remember { mutableStateOf<Long?>(null) }
     val isScrubbing by remember { derivedStateOf { dragMs != null } }
-    var dragStartBrightness by remember { mutableFloatStateOf(0.5f) }
-    var dragMaxVolume by remember { mutableIntStateOf(0) }
-    var dragStartVolumeFrac by remember { mutableFloatStateOf(0f) }
-    var speedBeforeGesture by remember { mutableFloatStateOf(1f) }
-    var lastGestureBrightness by remember { mutableFloatStateOf(Float.NaN) }
-    var lastGestureVolumeFrac by remember { mutableFloatStateOf(Float.NaN) }
-    val audioManager = remember(context) { context.getSystemService(AudioManager::class.java) }
-    val act = LocalActivity.current
     val sourceDurationMs = state.playbackSource?.durationMs
+    val playRequested = state.playWhenReady && state.playbackState != PlaybackState.Ended && state.playerError == null
 
     if (
         showCtrl &&
@@ -734,80 +705,23 @@ private fun VideoPlayerOverlay(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .videoGestures(
-                    state = gestureState,
-                    interaction = settingsState.interaction,
-                    onToggleControls = { onShowCtrlChange(!showCtrl) },
-                    onTogglePlay = viewModel::togglePlayPause,
-                    onSeekTo = viewModel::seekTo,
-                    onStartSpeedUp = {
-                        speedBeforeGesture = state.speed
-                        val speed = settingsState.playback.gestureSpeed
-                        viewModel.setSpeed(speed)
-                        formatSpeed(speed)
-                    },
-                    onStopSpeedUp = { viewModel.setSpeed(speedBeforeGesture) },
-                    onBrightnessDelta = { deltaFrac ->
-                        val next = (dragStartBrightness + deltaFrac).coerceIn(0.01f, 1f)
-                        if (abs(next - lastGestureBrightness) >= 0.02f || lastGestureBrightness.isNaN()) {
-                            adjustWindowBrightness(act, next)
-                            lastGestureBrightness = next
-                        }
-                        next
-                    },
-                    onVolumeDelta = { deltaFrac ->
-                        val maxVol = dragMaxVolume
-                        if (maxVol <= 0) {
-                            0f
-                        } else {
-                            val next = (dragStartVolumeFrac + deltaFrac).coerceIn(0f, 1f)
-                            if (abs(next - lastGestureVolumeFrac) >= (1f / maxVol.toFloat()) || lastGestureVolumeFrac.isNaN()) {
-                                val newVol = (next * maxVol).roundToInt()
-                                adjustStreamVolume(audioManager, newVol)
-                                lastGestureVolumeFrac = next
-                            }
-                            next
-                        }
-                    },
-                    onDragStart = { dragType ->
-                        when (dragType) {
-                            DragType.Brightness -> {
-                                dragStartBrightness = act?.window?.attributes?.screenBrightness
-                                    ?.takeIf { it in 0f..1f }
-                                    ?.coerceIn(0.01f, 1f)
-                                    ?: 0.5f
-                                lastGestureBrightness = Float.NaN
-                            }
-                            DragType.Volume -> {
-                                val maxVol = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 0
-                                dragMaxVolume = maxVol
-                                val curVol = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
-                                dragStartVolumeFrac = if (maxVol > 0) {
-                                    curVol.toFloat() / maxVol.toFloat()
-                                } else {
-                                    0f
-                                }
-                                lastGestureVolumeFrac = Float.NaN
-                            }
-                            else -> Unit
-                        }
-                    },
-                    isPlaying = { state.isPlaying },
-                    positionMs = {
-                        dragMs ?: gestureState.dragSeekPosMs ?: viewModel.playbackProgress.value.positionMs
-                    },
-                    durationMs = {
-                        resolvePlaybackDurationMs(player, viewModel.playbackProgress.value.durationMs, sourceDurationMs)
-                    }
-                )
-        )
-
-        VideoGestureFeedback(
+        PlayerGestureLayer(
             state = gestureState,
-            isFull = isFull
+            interaction = settingsState.interaction,
+            gestureSpeed = settingsState.playback.gestureSpeed,
+            isFull = isFull,
+            onToggleControls = { onShowCtrlChange(!showCtrl) },
+            onTogglePlay = viewModel::togglePlayPause,
+            onSeekTo = viewModel::seekTo,
+            onSetSpeed = viewModel::setSpeed,
+            playbackSpeed = { player?.playbackParameters?.speed ?: state.speed },
+            isPlayRequested = { playRequested },
+            positionMs = {
+                dragMs ?: gestureState.dragSeekPosMs ?: player?.currentPosition ?: viewModel.playbackProgress.value.positionMs
+            },
+            durationMs = {
+                resolvePlaybackDurationMs(player, viewModel.playbackProgress.value.durationMs, sourceDurationMs)
+            }
         )
 
         if (showCtrl) {
@@ -846,6 +760,7 @@ private fun PlayerCtrlBarHost(
     modifier: Modifier = Modifier
 ) {
     val progress by viewModel.playbackProgress.collectAsStateWithLifecycle()
+    val playRequested = state.playWhenReady && state.playbackState != PlaybackState.Ended && state.playerError == null
     val durationMs = resolvePlaybackDurationMs(player, progress.durationMs, state.playbackSource?.durationMs)
     val dragSeekMs = dragMs()
     val barMs = (dragSeekMs ?: gestureSeekMs() ?: progress.positionMs)
@@ -865,8 +780,8 @@ private fun PlayerCtrlBarHost(
     }
 
     PlayerBottomControls(
-        isPlaying = state.isPlaying,
-        playContentDescription = if (state.isPlaying) "暂停" else "播放",
+        isPlaying = playRequested,
+        playContentDescription = if (playRequested) "暂停" else "播放",
         timeText = remember(barMs / 1000, durationMs / 1000) { formatPlaybackTime(barMs, durationMs) },
         progressValue = sliderVal,
         bufferedProgressValue = bufferedSliderVal,

@@ -30,7 +30,8 @@ class LiveRepository @Inject constructor(
         val json = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_LIVE_API}$ROOM_PLAY_INFO_ENDPOINT",
             params = buildParams(roomId, qn),
-            profile = BiliRestProfile.APP
+            profile = BiliRestProfile.APP,
+            cancelWithCaller = true
         )
         return parsePlaybackSource(roomId, json)
     }

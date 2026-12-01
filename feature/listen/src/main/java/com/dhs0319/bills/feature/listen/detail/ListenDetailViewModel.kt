@@ -10,6 +10,10 @@ import com.dhs0319.bills.infra.player.EngineSource
 import com.dhs0319.bills.infra.player.PlayerEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +38,8 @@ class ListenDetailViewModel @Inject constructor(
     private var currentOid = -1L
     private var currentItemType = -1
     private var currentSubId = -1L
+    private var loadJob: Job? = null
+    private var activeSource: EngineSource? = null
 
     init {
         viewModelScope.launch {
@@ -55,8 +61,8 @@ class ListenDetailViewModel @Inject constructor(
                         isPreparing = state.playbackState == PlaybackState.Buffering,
                         positionMs = progress.positionMs,
                         durationMs = if (progress.durationMs > 0L) progress.durationMs else it.durationMs,
-                        isPlaying = state.isPlaying,
-                        errorMessage = state.errorMessage ?: it.errorMessage
+                        playWhenReady = state.playWhenReady && state.playbackState != PlaybackState.Ended && state.errorMessage == null,
+                        errorMessage = state.errorMessage
                     )
                 }
             }
@@ -74,10 +80,12 @@ class ListenDetailViewModel @Inject constructor(
         currentOid = oid
         currentItemType = itemType
         currentSubId = subId
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             try {
                 _uiState.value = ListenDetailUiState(isLoading = true)
                 val info = listenRepo.fetchPlayUrl(oid, itemType, subId)
+                currentCoroutineContext().ensureActive()
                 val audioUrl = info.audioUrl
                 if (audioUrl.isNullOrEmpty()) {
                     _uiState.update {
@@ -93,16 +101,18 @@ class ListenDetailViewModel @Inject constructor(
                     it.copy(
                         isLoading = false,
                         isPreparing = true,
+                        playWhenReady = true,
                         audioUrl = audioUrl,
                         durationMs = info.durationMs,
                         positionMs = 0L,
                         errorMessage = null
                     )
                 }
+                val source = EngineSource.Progressive(
+                    segments = listOf(EngineSource.ProgressiveSegment(audioUrl, info.durationMs, info.audioBackupUrls))
+                )
                 playerEngine.setSource(
-                    source = EngineSource.Progressive(
-                        segments = listOf(EngineSource.ProgressiveSegment(audioUrl, info.durationMs))
-                    ),
+                    source = source,
                     startPositionMs = 0L,
                     playWhenReady = true,
                     metadata = MediaMetadata.Builder()
@@ -110,12 +120,16 @@ class ListenDetailViewModel @Inject constructor(
                         .setArtist(author.takeIf(String::isNotBlank))
                         .build()
                 )
+                activeSource = playerEngine.currentSource.value
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Logger.e(TAG, e) { "获取播放地址失败" }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         isPreparing = false,
+                        playWhenReady = false,
                         errorMessage = e.message ?: "加载失败"
                     )
                 }
@@ -124,7 +138,7 @@ class ListenDetailViewModel @Inject constructor(
     }
 
     fun togglePlayPause() {
-        if (_uiState.value.isPlaying) {
+        if (_uiState.value.playWhenReady) {
             playerEngine.pause()
         } else {
             playerEngine.play()
@@ -136,13 +150,8 @@ class ListenDetailViewModel @Inject constructor(
     }
 
     override fun onCleared() {
-        val audioUrl = _uiState.value.audioUrl
-        val isListenSource = audioUrl != null &&
-            (playerEngine.currentSource.value as? EngineSource.Progressive)
-                ?.segments
-                ?.any { it.url == audioUrl } == true
-        if (isListenSource) {
-            playerEngine.stopForReuse(resetPosition = true)
+        if (activeSource != null && playerEngine.currentSource.value === activeSource) {
+            playerEngine.stopForReuse()
         }
         super.onCleared()
     }
@@ -154,6 +163,6 @@ data class ListenDetailUiState(
     val audioUrl: String? = null,
     val durationMs: Long = 0L,
     val positionMs: Long = 0L,
-    val isPlaying: Boolean = false,
+    val playWhenReady: Boolean = false,
     val errorMessage: String? = null
 )

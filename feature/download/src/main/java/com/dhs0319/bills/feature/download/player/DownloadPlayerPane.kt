@@ -1,8 +1,6 @@
 package com.dhs0319.bills.feature.download.player
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,8 +20,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,14 +48,19 @@ import com.dhs0319.bills.core.designsystem.component.PlaybackSettingsPanel
 import com.dhs0319.bills.core.designsystem.component.shouldShowPlaybackSidebar
 import com.dhs0319.bills.core.designsystem.component.PlayerBottomControls
 import com.dhs0319.bills.core.designsystem.component.PlayerControlTextButton
+import com.dhs0319.bills.core.designsystem.component.PlayerGestureLayer
+import com.dhs0319.bills.core.designsystem.component.PlayerGestureState
+import com.dhs0319.bills.core.designsystem.component.DragType
+import com.dhs0319.bills.infra.player.BindPlayerView
 import com.dhs0319.bills.infra.player.danmaku.DanmakuLayer
 import com.dhs0319.bills.infra.player.danmaku.rememberDanmakuOverlayState
 import com.dhs0319.bills.core.model.DanmakuConfig
 import com.dhs0319.bills.core.model.PlayerSettingsState
+import com.dhs0319.bills.core.model.DownloadPlaybackState
+import com.dhs0319.bills.core.model.DownloadPlaybackStatus
+import com.dhs0319.bills.core.model.playbackSpeedOptions
 import kotlinx.coroutines.delay
 import java.util.Locale
-
-private val downloadSpeedOptions = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f)
 
 @Suppress("UnsafeOptInUsageError")
 @UnstableApi
@@ -73,30 +76,25 @@ internal fun DownloadPlayerPane(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val player by viewModel.player.collectAsStateWithLifecycle()
     val settingsState by viewModel.settingsState.collectAsStateWithLifecycle(initialValue = PlayerSettingsState())
-    val danmakuState by viewModel.danmakuState.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val useSidebar = shouldShowPlaybackSidebar(isFull)
-    val tapSource = remember { MutableInteractionSource() }
     var showControls by remember { mutableStateOf(true) }
     var showSpeedDialog by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var dragPositionMs by remember { mutableStateOf<Long?>(null) }
+    val isScrubbing by remember { derivedStateOf { dragPositionMs != null } }
+    val gestureState = remember(state.taskId) { PlayerGestureState() }
+    val playRequested = state.playWhenReady && state.playbackStatus != DownloadPlaybackStatus.ENDED && state.error == null
 
-    LaunchedEffect(showControls, state.isPlaying, dragPositionMs, showSpeedDialog, showSettingsSheet) {
-        if (showControls && state.isPlaying && dragPositionMs == null && !showSpeedDialog && !showSettingsSheet) {
+    LaunchedEffect(showControls, state.isPlaying, isScrubbing, gestureState.dragType, gestureState.showSpeedBadge, showSpeedDialog, showSettingsSheet) {
+        if (showControls && state.isPlaying && !isScrubbing && gestureState.dragType == DragType.None &&
+            !gestureState.showSpeedBadge && !showSpeedDialog && !showSettingsSheet) {
             delay(3_000)
             showControls = false
         }
     }
 
-    val durationMs = player?.duration?.takeIf { it > 0L } ?: state.durationMs.coerceAtLeast(0L)
-    val barPositionMs = dragPositionMs ?: state.positionMs.coerceAtLeast(0L)
-    val sliderValue = if (durationMs > 0L) {
-        (barPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
     val danmakuConfig = settingsState.danmaku
     val playerView = remember(context) {
         PlayerView(context).apply {
@@ -105,58 +103,34 @@ internal fun DownloadPlayerPane(
             setEnableComposeSurfaceSyncWorkaround(true)
         }
     }
-    val danmakuOverlayState = if (danmakuConfig.enabled) {
-        rememberDanmakuOverlayState(
-            initialConfig = danmakuConfig,
-            initialPositionMs = state.positionMs,
-            initialIsPlaying = state.isPlaying,
-            initialSpeed = state.speed
-        )
-    } else {
-        null
-    }
-
-    DisposableEffect(playerView) {
-        onDispose {
-            playerView.player = null
-        }
-    }
+    BindPlayerView(playerView, player)
 
     Box(modifier = modifier.background(Color.Black)) {
         AndroidView(
             factory = { playerView },
             update = { view ->
-                if (view.player !== player) {
-                    view.player = player
-                }
-                view.keepScreenOn = state.playWhenReady
+                view.keepScreenOn = playRequested && state.error == null
             },
             modifier = Modifier.fillMaxSize()
         )
 
-        if (danmakuOverlayState != null) {
-            DanmakuLayer(
-                playerView = playerView,
-                overlayState = danmakuOverlayState,
-                danmakuState = danmakuState,
-                danmakuConfig = danmakuConfig,
-                positionMs = state.positionMs,
-                isPlaying = state.isPlaying,
-                speed = state.speed,
-                seekEventId = state.seekEventId,
-                hasSource = state.taskId != null
-            )
+        if (danmakuConfig.enabled) {
+            DownloadDanmakuLayer(viewModel, state, danmakuConfig, playerView)
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clickable(
-                    interactionSource = tapSource,
-                    indication = null
-                ) {
-                    showControls = !showControls
-                }
+        PlayerGestureLayer(
+            state = gestureState,
+            interaction = settingsState.interaction,
+            gestureSpeed = settingsState.playback.gestureSpeed,
+            isFull = isFull,
+            onToggleControls = { showControls = !showControls },
+            onTogglePlay = viewModel::togglePlayPause,
+            onSeekTo = viewModel::seekTo,
+            onSetSpeed = viewModel::setSpeed,
+            playbackSpeed = { player?.playbackParameters?.speed ?: state.speed },
+            isPlayRequested = { playRequested },
+            positionMs = { player?.currentPosition ?: viewModel.playbackProgress.value.positionMs },
+            durationMs = { player?.duration?.takeIf { it > 0L } ?: state.durationMs }
         )
 
         if (showControls) {
@@ -225,39 +199,23 @@ internal fun DownloadPlayerPane(
         }
 
         if (showControls) {
-            PlayerBottomControls(
-                isPlaying = state.isPlaying,
-                playContentDescription = if (state.isPlaying) "暂停" else "播放",
-                timeText = formatDownloadPlaybackTime(barPositionMs, durationMs),
-                progressValue = sliderValue,
-                progressEnabled = durationMs > 0L,
-                isFullscreen = isFull,
-                fullscreenContentDescription = if (isFull) "还原" else "全屏",
-                onTogglePlay = viewModel::togglePlayPause,
+            DownloadPlayerControls(
+                viewModel = viewModel,
+                state = state,
+                isFull = isFull,
+                dragPositionMs = { dragPositionMs },
+                gestureSeekMs = { gestureState.dragSeekPosMs },
+                onDragPositionChange = { dragPositionMs = it },
+                onShowControls = { showControls = true },
                 onToggleFullscreen = {
                     showControls = true
                     onToggleFull()
                 },
-                onProgressChange = { fraction ->
-                    showControls = true
-                    dragPositionMs = (durationMs * fraction).toLong()
-                },
-                onProgressChangeFinished = {
-                    val next = dragPositionMs ?: return@PlayerBottomControls
-                    viewModel.seekTo(next)
-                    dragPositionMs = null
-                },
                 modifier = Modifier.align(Alignment.BottomCenter),
-                optionActions = {
-                    PlayerControlTextButton(
-                        label = "倍速",
-                        text = formatDownloadSpeed(state.speed),
-                        onClick = {
-                            showControls = true
-                            showSpeedDialog = true
-                            showSettingsSheet = false
-                        }
-                    )
+                onOpenSpeedDialog = {
+                    showControls = true
+                    showSpeedDialog = true
+                    showSettingsSheet = false
                 }
             )
         }
@@ -276,7 +234,7 @@ internal fun DownloadPlayerPane(
             PlaybackOptionSidebar(
                 embedded = true,
                 title = "播放速度",
-                options = downloadSpeedOptions.map { speed ->
+                options = playbackSpeedOptions.map { speed ->
                     PlaybackOption(
                         id = speed.toString(),
                         label = formatDownloadSpeed(speed),
@@ -296,7 +254,7 @@ internal fun DownloadPlayerPane(
     if (showSpeedDialog && !useSidebar) {
         PlaybackOptionBottomSheet(
             title = "播放速度",
-            options = downloadSpeedOptions.map { speed ->
+            options = playbackSpeedOptions.map { speed ->
                 PlaybackOption(
                     id = speed.toString(),
                     label = formatDownloadSpeed(speed),
@@ -319,6 +277,64 @@ internal fun DownloadPlayerPane(
             onBackgroundPlaybackChange = viewModel::updateBackgroundPlayback
         )
     }
+}
+
+@UnstableApi
+@Composable
+private fun DownloadDanmakuLayer(
+    viewModel: DownloadPlayerViewModel,
+    state: DownloadPlaybackState,
+    config: DanmakuConfig,
+    playerView: PlayerView
+) {
+    val danmakuState by viewModel.danmakuState.collectAsStateWithLifecycle()
+    val positionMs = viewModel.playbackProgress.value.positionMs
+    val overlay = rememberDanmakuOverlayState(config, positionMs, state.isPlaying, state.speed)
+    DanmakuLayer(playerView, overlay, danmakuState, config, positionMs, state.isPlaying,
+        state.speed, state.seekEventId, state.taskId != null)
+}
+
+@Composable
+private fun DownloadPlayerControls(
+    viewModel: DownloadPlayerViewModel,
+    state: DownloadPlaybackState,
+    isFull: Boolean,
+    dragPositionMs: () -> Long?,
+    gestureSeekMs: () -> Long?,
+    onDragPositionChange: (Long?) -> Unit,
+    onShowControls: () -> Unit,
+    onToggleFullscreen: () -> Unit,
+    onOpenSpeedDialog: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val progress by viewModel.playbackProgress.collectAsStateWithLifecycle()
+    val durationMs = progress.durationMs.takeIf { it > 0L } ?: state.durationMs.coerceAtLeast(0L)
+    val positionMs = (dragPositionMs() ?: gestureSeekMs() ?: progress.positionMs).coerceIn(0L, durationMs)
+    val playRequested = state.playWhenReady && state.playbackStatus != DownloadPlaybackStatus.ENDED && state.error == null
+    PlayerBottomControls(
+        isPlaying = playRequested,
+        playContentDescription = if (playRequested) "暂停" else "播放",
+        timeText = remember(positionMs / 1_000L, durationMs / 1_000L) { formatDownloadPlaybackTime(positionMs, durationMs) },
+        progressValue = if (durationMs > 0L) positionMs.toFloat() / durationMs else 0f,
+        bufferedProgressValue = if (durationMs > 0L) progress.bufferedPositionMs.toFloat() / durationMs else 0f,
+        progressEnabled = durationMs > 0L,
+        isFullscreen = isFull,
+        fullscreenContentDescription = if (isFull) "还原" else "全屏",
+        onTogglePlay = viewModel::togglePlayPause,
+        onToggleFullscreen = onToggleFullscreen,
+        onProgressChange = { fraction ->
+            onShowControls()
+            onDragPositionChange((durationMs * fraction).toLong())
+        },
+        onProgressChangeFinished = {
+            dragPositionMs()?.let(viewModel::seekTo)
+            onDragPositionChange(null)
+        },
+        modifier = modifier,
+        optionActions = {
+            PlayerControlTextButton(label = "倍速", text = formatDownloadSpeed(state.speed), onClick = onOpenSpeedDialog)
+        }
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

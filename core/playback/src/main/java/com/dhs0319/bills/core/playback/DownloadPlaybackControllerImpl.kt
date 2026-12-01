@@ -4,10 +4,11 @@ import android.net.Uri
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import com.dhs0319.bills.core.download.VideoDownloadRepository
-import com.dhs0319.bills.core.playback.DownloadPlaybackController
 import com.dhs0319.bills.core.model.DownloadPlaybackState
 import com.dhs0319.bills.core.model.DownloadPlaybackStatus
 import com.dhs0319.bills.core.model.PlaybackState
+import com.dhs0319.bills.core.model.PlaybackProgress
+import com.dhs0319.bills.core.settings.AppSettings
 import com.dhs0319.bills.core.model.VideoDownloadTask
 import com.dhs0319.bills.core.model.summaryLabel
 import com.dhs0319.bills.infra.player.EngineSource
@@ -22,58 +23,55 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @Singleton
 class DownloadPlaybackControllerImpl @Inject constructor(
     private val downloadRepository: VideoDownloadRepository,
+    private val playerSettings: AppSettings,
     private val playerEngine: PlayerEngine
 ) : DownloadPlaybackController {
 
     override val player: StateFlow<Player?> = playerEngine.player
+    override val playbackProgress: StateFlow<PlaybackProgress> = playerEngine.playbackProgress
 
     private val runtimeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val session = MutableStateFlow(DownloadPlaybackSession())
     private val _state = MutableStateFlow(DownloadPlaybackState())
     override val state: StateFlow<DownloadPlaybackState> = _state.asStateFlow()
+    private var openGeneration = 0L
 
     init {
         runtimeScope.launch {
-            combine(session, playerEngine.playbackState, playerEngine.playbackProgress) { session, state, progress ->
-                Triple(session, state, progress)
-            }.distinctUntilChanged { old, new ->
-                old.first === new.first && old.second == new.second && old.third == new.third
-            }.collect { (session, state, progress) ->
+            combine(session, playerEngine.playbackState) { session, state ->
                 val task = session.task
-                _state.value = DownloadPlaybackState(
-                    taskId = task?.id,
-                    title = task?.title.orEmpty(),
-                    subtitle = task?.summaryLabel(),
+                    ?: return@combine DownloadPlaybackState(error = session.error)
+                DownloadPlaybackState(
+                    taskId = task.id,
+                    title = task.title,
+                    subtitle = task.summaryLabel(),
                     isPreparing = session.isPreparing,
                     isPlaying = state.isPlaying,
                     playWhenReady = state.playWhenReady,
                     playbackStatus = state.playbackState.toModel(),
-                    positionMs = progress.positionMs,
-                    durationMs = if (progress.durationMs > 0L) {
-                        progress.durationMs
-                    } else {
-                        task?.durationMs ?: 0L
-                    },
+                    durationMs = task.durationMs,
                     speed = state.speed,
                     seekEventId = state.seekEventSeq,
-                    error = session.error
+                    error = session.error ?: state.errorMessage
                 )
-            }
+            }.collect { _state.value = it }
         }
     }
 
     override suspend fun open(taskId: Long) {
+        val generation = ++openGeneration
         if (taskId <= 0L) {
             session.value = DownloadPlaybackSession(error = "缓存任务无效")
             return
         }
         val task = downloadRepository.getTask(taskId)
+        if (generation != openGeneration) return
         if (task == null) {
             session.value = DownloadPlaybackSession(error = "缓存不存在")
             return
@@ -84,6 +82,9 @@ class DownloadPlaybackControllerImpl @Inject constructor(
         }
         session.value = DownloadPlaybackSession(task = task, isPreparing = true)
         try {
+            val config = playerSettings.state.first().toPlayerConfig()
+            if (generation != openGeneration) return
+            playerEngine.updateConfig(config)
             playerEngine.setSource(
                 source = task.toEngineSource(),
                 startPositionMs = 0L,
@@ -93,10 +94,11 @@ class DownloadPlaybackControllerImpl @Inject constructor(
                     .setArtist(task.summaryLabel().takeIf(String::isNotBlank))
                     .build()
             )
-            session.value = DownloadPlaybackSession(task = task)
+            if (generation == openGeneration) session.value = DownloadPlaybackSession(task = task)
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
+            if (generation != openGeneration) return
             session.value = DownloadPlaybackSession(
                 task = task,
                 error = t.message ?: "打开缓存失败"
@@ -121,6 +123,7 @@ class DownloadPlaybackControllerImpl @Inject constructor(
     }
 
     override fun release() {
+        openGeneration++
         session.value = DownloadPlaybackSession()
         playerEngine.release()
     }

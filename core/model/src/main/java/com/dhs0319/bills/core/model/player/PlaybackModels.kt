@@ -184,7 +184,8 @@ data class QualityOption(
 @Immutable
 data class ProgressiveSegment(
     val url: String,
-    val durationMs: Long?
+    val durationMs: Long?,
+    val backupUrls: List<String> = emptyList()
 )
 
 @Immutable

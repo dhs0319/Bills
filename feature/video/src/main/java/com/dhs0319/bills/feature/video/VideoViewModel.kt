@@ -14,6 +14,7 @@ import com.dhs0319.bills.core.model.CommentSubjectTool
 import com.dhs0319.bills.core.model.DanmakuConfig
 import com.dhs0319.bills.core.model.PlayBiz
 import com.dhs0319.bills.core.model.PlaybackProgress
+import com.dhs0319.bills.core.model.PlaybackState
 import com.dhs0319.bills.core.model.PlayerBufferProfile
 import com.dhs0319.bills.core.model.StreamPlaybackTarget
 import com.dhs0319.bills.core.model.VideoCdnMode
@@ -119,7 +120,8 @@ class VideoViewModel @Inject constructor(
     }
 
     fun togglePlayPause() {
-        if (videoState.value.isPlaying) {
+        val state = videoState.value
+        if (state.playWhenReady && state.playbackState != PlaybackState.Ended && state.playerError == null) {
             playbackController.pause()
         } else {
             playbackController.play()
@@ -215,7 +217,7 @@ class VideoViewModel @Inject constructor(
     }
 
     fun pause(): Boolean {
-        val wasPlaying = videoState.value.isPlaying
+        val wasPlaying = videoState.value.playWhenReady
         if (wasPlaying) {
             playbackController.pause()
         }

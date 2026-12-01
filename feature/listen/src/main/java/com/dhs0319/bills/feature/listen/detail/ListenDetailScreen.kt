@@ -151,7 +151,7 @@ fun ListenDetailScreen(
 
                 Button(
                     onClick = viewModel::togglePlayPause,
-                    enabled = state.audioUrl != null && !state.isPreparing,
+                    enabled = state.audioUrl != null,
                     shape = MaterialTheme.shapes.extraLarge,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -163,13 +163,13 @@ fun ListenDetailScreen(
                         CircularProgressIndicator(modifier = Modifier.size(20.dp))
                     } else {
                         Icon(
-                            imageVector = if (state.isPlaying) AppIcons.Pause else MaterialSymbols.OutlinedFilled.Play_arrow,
-                            contentDescription = if (state.isPlaying) "暂停" else "播放",
+                            imageVector = if (state.playWhenReady) AppIcons.Pause else MaterialSymbols.OutlinedFilled.Play_arrow,
+                            contentDescription = if (state.playWhenReady) "暂停" else "播放",
                             modifier = Modifier.size(24.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (state.isPlaying) "暂停" else "播放",
+                            text = if (state.playWhenReady) "暂停" else "播放",
                             style = MaterialTheme.typography.titleSmall
                         )
                     }

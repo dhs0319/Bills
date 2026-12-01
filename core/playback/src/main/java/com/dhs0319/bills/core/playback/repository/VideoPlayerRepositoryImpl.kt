@@ -14,6 +14,7 @@ import com.bapis.bilibili.playershared.VideoVod
 import com.dhs0319.bills.core.common.AuthProvider
 import com.dhs0319.bills.core.common.log.Logger
 import com.dhs0319.bills.core.settings.AppSettings
+import com.dhs0319.bills.core.settings.PlaybackApiSettings
 import com.dhs0319.bills.core.playback.VideoPlayerRepository
 import com.dhs0319.bills.core.model.PlaybackAudio
 import com.dhs0319.bills.core.model.PlaybackControlMode
@@ -40,11 +41,12 @@ class VideoPlayerRepositoryImpl @Inject constructor(
 ) : VideoPlayerRepository {
 
     override suspend fun fetchPlaybackSource(request: PlaybackRequest): PlaybackSource {
-        if (shouldUseWebPlayback(request)) {
-            return webPlaybackResolver.fetchPlaybackSource(request)
+        val settings = appSettings.playbackApiSettings.first()
+        if (shouldUseWebPlayback(request, settings)) {
+            return webPlaybackResolver.fetchPlaybackSource(request, settings.preferredCodec)
         }
         val reply = withContext(Dispatchers.IO) {
-            val req = buildRequest(request)
+            val req = buildRequest(request, settings)
             grpcClient.call(
                 endpoint = ENDPOINT,
                 requestBytes = req.toByteArray(),
@@ -55,23 +57,19 @@ class VideoPlayerRepositoryImpl @Inject constructor(
         return withContext(Dispatchers.Default) { mapReply(request, reply) }
     }
 
-    private suspend fun shouldUseWebPlayback(request: PlaybackRequest): Boolean {
+    private fun shouldUseWebPlayback(request: PlaybackRequest, settings: PlaybackApiSettings): Boolean {
         return authProvider.accessToken.isBlank() &&
-            appSettings.enableWebPlayback.first() &&
+            settings.enableWebPlayback &&
             request.ids.aid > 0L &&
             request.ids.cid > 0L
     }
 
-    private suspend fun buildRequest(request: PlaybackRequest): PlayViewUniteReq {
+    private fun buildRequest(request: PlaybackRequest, settings: PlaybackApiSettings): PlayViewUniteReq {
         val playable = request.playable
         val ids = playable.ids
-        val enableHdrAnd8k = appSettings.enableHdrAnd8k.first()
-        val needTrial = appSettings.needTrial.first()
-        val preferredCodec = appSettings.preferredCodec.first()
-        val forceHost = appSettings.forceHost.first()
-        val fnval = if (enableHdrAnd8k) 4048 else 272
+        val fnval = if (settings.enableHdrAnd8k) 4048 else 272
 
-        val codecType = when (preferredCodec) {
+        val codecType = when (settings.preferredCodec) {
             2 -> CodeType.CODE265
             3 -> CodeType.CODEAV1
             else -> CodeType.CODE264
@@ -85,8 +83,8 @@ class VideoPlayerRepositoryImpl @Inject constructor(
             .setFnver(0)
             .setDownload(0)
             .setPreferCodecType(codecType)
-            .setIsNeedTrial(needTrial)
-            .setForceHost(forceHost)
+            .setIsNeedTrial(settings.needTrial)
+            .setForceHost(settings.forceHost)
             .build()
 
         val playCtrl = when (request.controlMode) {
@@ -254,7 +252,8 @@ class VideoPlayerRepositoryImpl @Inject constructor(
         val url = item.url.takeIf(String::isNotBlank) ?: return null
         return ProgressiveSegment(
             url = url,
-            durationMs = item.length.takeIf { it > 0 }
+            durationMs = item.length.takeIf { it > 0 },
+            backupUrls = item.backupUrlList.filter { it.isNotBlank() && it != url }.distinct()
         )
     }
 

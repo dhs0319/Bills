@@ -1,11 +1,13 @@
-package com.dhs0319.bills.feature.video.player
+package com.dhs0319.bills.core.designsystem.component
 
 import android.app.Activity
 import android.media.AudioManager
-import android.os.SystemClock
+import android.provider.Settings
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,6 +53,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlinedfilled.Brightness_6
@@ -63,15 +67,14 @@ import com.dhs0319.bills.core.model.PlayerInteractionPrefs
 import kotlin.math.abs
 import kotlin.math.roundToLong
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeoutOrNull
 
 @Stable
-class VideoGestureState {
+class PlayerGestureState {
     var dragType by mutableStateOf(DragType.None)
         internal set
     var dragFraction by mutableFloatStateOf(0f)
         internal set
-    internal var seekPreview by mutableStateOf<VideoSeekPreview?>(null)
+    internal var seekPreview by mutableStateOf<PlayerSeekPreview?>(null)
     val dragSeekPosMs: Long? get() = seekPreview?.positionMs
 
     var showSpeedBadge by mutableStateOf(false)
@@ -99,7 +102,7 @@ class VideoGestureState {
     }
 }
 
-internal data class VideoSeekPreview(val positionMs: Long, val durationMs: Long)
+internal data class PlayerSeekPreview(val positionMs: Long, val durationMs: Long)
 
 enum class DragType { None, Seek, Brightness, Volume }
 
@@ -114,8 +117,8 @@ private val TopGestureFeedbackPadding = 72.dp
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun Modifier.videoGestures(
-    state: VideoGestureState,
+fun Modifier.playerGestures(
+    state: PlayerGestureState,
     interaction: PlayerInteractionPrefs,
     onToggleControls: () -> Unit,
     onTogglePlay: () -> Unit,
@@ -126,7 +129,7 @@ fun Modifier.videoGestures(
     onVolumeDelta: (Float) -> Float,
     onDragStart: (DragType) -> Unit = {},
     onDragEnd: () -> Unit = {},
-    isPlaying: () -> Boolean,
+    isPlayRequested: () -> Boolean,
     positionMs: () -> Long,
     durationMs: () -> Long
 ): Modifier {
@@ -140,7 +143,7 @@ fun Modifier.videoGestures(
     val curVolumeDelta by rememberUpdatedState(onVolumeDelta)
     val curDragStart by rememberUpdatedState(onDragStart)
     val curDragEnd by rememberUpdatedState(onDragEnd)
-    val curIsPlaying by rememberUpdatedState(isPlaying)
+    val curIsPlayRequested by rememberUpdatedState(isPlayRequested)
     val curPositionMs by rememberUpdatedState(positionMs)
     val curDurationMs by rememberUpdatedState(durationMs)
     val visibleStatusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -152,30 +155,33 @@ fun Modifier.videoGestures(
         0.dp
     }
 
-    return this.pointerInput(topVerticalDragBlockHeight) {
+    return this.pointerInput(state, topVerticalDragBlockHeight) {
         val slop = viewConfiguration.touchSlop
         val longPressTimeout = viewConfiguration.longPressTimeoutMillis
         val doubleTapTimeout = viewConfiguration.doubleTapTimeoutMillis
         val topVerticalDragBlockPx = topVerticalDragBlockHeight.toPx()
 
-        awaitPointerEventScope {
-            while (true) {
-                val down = awaitFirstDown()
-                val downTime = down.uptimeMillis
-                val downPos = down.position
-                val w = size.width
-                val h = size.height
-                if (w <= 0f || h <= 0f) continue
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            val downPos = down.position
+            val w = size.width
+            val h = size.height
+            if (w <= 0 || h <= 0) return@awaitEachGesture
 
-                val zoneX = downPos.x / w
+            val zoneX = downPos.x / w
 
-                var phase = Phase.Press
-                var totalDelta = Offset.Zero
-                var lastPos = downPos
+            var phase = Phase.Press
+            var totalDelta = Offset.Zero
+            var lastPos = downPos
+            var lastEventTime = down.uptimeMillis
+            var dragDurationMs = 0L
+            var dragStarted = false
+            var speedUpStarted = false
 
+            try {
                 while (true) {
                     val event = if (phase == Phase.Press) {
-                        val remaining = (longPressTimeout - (SystemClock.uptimeMillis() - downTime))
+                        val remaining = (longPressTimeout - (lastEventTime - down.uptimeMillis))
                             .coerceAtLeast(0L)
                         withTimeoutOrNull(remaining) {
                             awaitPointerEvent(PointerEventPass.Main)
@@ -186,21 +192,43 @@ fun Modifier.videoGestures(
                     if (event == null) {
                         phase = Phase.LongPress
                         if (curInteraction.longPressSpeedEnabled) {
+                            speedUpStarted = true
                             state.speedBadgeText = curStartSpeedUp()
                             state.showSpeedBadge = true
                         }
                         continue
                     }
-                    val change = event.changes.firstOrNull() ?: break
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (change.isConsumed || event.changes.any { it.id != down.id && it.pressed }) break
+                    lastEventTime = change.uptimeMillis
 
                     if (!change.pressed) {
                         when (phase) {
                             Phase.Press -> {
+                                change.consume()
+                                val canDoubleTap = if (zoneX < SIDE_GESTURE_ZONE || zoneX > RIGHT_GESTURE_ZONE_START) {
+                                    curInteraction.doubleTapSeek
+                                } else {
+                                    curInteraction.doubleTapPlayPause
+                                }
+                                if (!canDoubleTap) {
+                                    curToggleControls()
+                                    break
+                                }
                                 val second = withTimeoutOrNull(doubleTapTimeout) {
                                     awaitFirstDown()
                                 }
                                 if (second != null) {
                                     val sndX = second.position.x / w
+                                    val sameZone = gestureZone(zoneX) == gestureZone(sndX)
+                                    val validTiming = second.uptimeMillis - change.uptimeMillis >=
+                                        viewConfiguration.doubleTapMinTimeMillis
+                                    second.consume()
+                                    if (!awaitTapUp(second, slop)) break
+                                    if (!sameZone || !validTiming) {
+                                        curToggleControls()
+                                        break
+                                    }
                                     val seekSeconds = curInteraction.doubleTapSeekSeconds.coerceIn(
                                         PlayerInteractionPrefs.MIN_SEEK_SECONDS,
                                         PlayerInteractionPrefs.MAX_SEEK_SECONDS
@@ -225,7 +253,7 @@ fun Modifier.videoGestures(
                                         }
                                         sndX in SIDE_GESTURE_ZONE..RIGHT_GESTURE_ZONE_START &&
                                             curInteraction.doubleTapPlayPause -> {
-                                            val wasPlaying = curIsPlaying()
+                                            val wasPlaying = curIsPlayRequested()
                                             curTogglePlay()
                                             state.showDoubleTap(
                                                 if (wasPlaying) DoubleTapHint.Pause
@@ -234,25 +262,18 @@ fun Modifier.videoGestures(
                                         }
                                         else -> curToggleControls()
                                     }
-                                    waitForAllUp()
                                 } else {
                                     curToggleControls()
                                 }
                             }
                             Phase.Drag -> {
                                 if (state.dragType == DragType.Seek) {
-                                    curSeekTo(state.dragSeekPosMs ?: state.dragStartPosMs)
-                                }
-                                state.resetDrag()
-                                curDragEnd()
-                            }
-                            Phase.LongPress -> {
-                                if (state.showSpeedBadge) {
-                                    curStopSpeedUp()
-                                    state.showSpeedBadge = false
+                                    state.dragSeekPosMs?.takeIf { it != state.dragStartPosMs }?.let(curSeekTo)
                                 }
                             }
+                            Phase.LongPress -> Unit
                         }
+                        change.consume()
                         break
                     }
 
@@ -266,7 +287,7 @@ fun Modifier.videoGestures(
                                 val isHorizontal = abs(totalDelta.x) > abs(totalDelta.y)
                                 phase = Phase.Drag
                                 val dragType = when {
-                                    isHorizontal -> DragType.Seek
+                                    isHorizontal -> if (curDurationMs() > 0L) DragType.Seek else DragType.None
                                     downPos.y <= topVerticalDragBlockPx -> DragType.None
                                     zoneX < SIDE_GESTURE_ZONE &&
                                         curInteraction.brightnessGestureEnabled -> DragType.Brightness
@@ -274,10 +295,13 @@ fun Modifier.videoGestures(
                                         curInteraction.volumeGestureEnabled -> DragType.Volume
                                     else -> DragType.None
                                 }
+                                if (dragType == DragType.None) break
                                 if (dragType == DragType.Seek) {
                                     state.dragStartPosMs = curPositionMs()
+                                    dragDurationMs = curDurationMs().coerceAtLeast(0L)
                                 }
                                 state.dragType = dragType
+                                dragStarted = true
                                 curDragStart(dragType)
                                 when (dragType) {
                                     DragType.Brightness -> state.dragFraction = curBrightnessDelta(0f)
@@ -286,33 +310,40 @@ fun Modifier.videoGestures(
                                 }
                             }
                         }
-                        Phase.Drag -> {
-                            when (state.dragType) {
-                                DragType.Seek -> {
-                                    val frac = totalDelta.x / (w * DRAG_SENSITIVITY)
-                                    val deltaMs = (frac * SEEK_MAX_MS).roundToLong()
-                                    val durationMs = curDurationMs()
-                                    state.seekPreview = VideoSeekPreview(
-                                        positionMs = (state.dragStartPosMs + deltaMs).coerceIn(0L, durationMs),
-                                        durationMs = durationMs
-                                    )
-                                }
-                                DragType.Brightness -> {
-                                    val deltaFrac = (-totalDelta.y / (h * DRAG_SENSITIVITY)).coerceIn(-1f, 1f)
-                                    state.dragFraction = curBrightnessDelta(deltaFrac)
-                                }
-                                DragType.Volume -> {
-                                    val deltaFrac = (-totalDelta.y / (h * DRAG_SENSITIVITY)).coerceIn(-1f, 1f)
-                                    state.dragFraction = curVolumeDelta(deltaFrac)
-                                }
-                                DragType.None -> {}
+                        else -> Unit
+                    }
+                    if (phase == Phase.Drag) {
+                        when (state.dragType) {
+                            DragType.Seek -> {
+                                val frac = totalDelta.x / (w * DRAG_SENSITIVITY)
+                                val deltaMs = (frac * SEEK_MAX_MS).roundToLong()
+                                state.seekPreview = PlayerSeekPreview(
+                                    positionMs = (state.dragStartPosMs + deltaMs).coerceIn(0L, dragDurationMs),
+                                    durationMs = dragDurationMs
+                                )
                             }
-                        }
-                        Phase.LongPress -> {
+                            DragType.Brightness -> {
+                                val deltaFrac = (-totalDelta.y / (h * DRAG_SENSITIVITY)).coerceIn(-1f, 1f)
+                                state.dragFraction = curBrightnessDelta(deltaFrac)
+                            }
+                            DragType.Volume -> {
+                                val deltaFrac = (-totalDelta.y / (h * DRAG_SENSITIVITY)).coerceIn(-1f, 1f)
+                                state.dragFraction = curVolumeDelta(deltaFrac)
+                            }
+                            DragType.None -> Unit
                         }
                     }
 
-                    change.consume()
+                    if (phase != Phase.Press) change.consume()
+                }
+            } finally {
+                if (speedUpStarted) {
+                    curStopSpeedUp()
+                    state.showSpeedBadge = false
+                }
+                if (dragStarted) {
+                    state.resetDrag()
+                    curDragEnd()
                 }
             }
         }
@@ -320,8 +351,8 @@ fun Modifier.videoGestures(
 }
 
 @Composable
-fun VideoGestureFeedback(
-    state: VideoGestureState,
+fun PlayerGestureFeedback(
+    state: PlayerGestureState,
     isFull: Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -507,7 +538,7 @@ private data class SeekTime(
 )
 
 @Composable
-private fun SeekGestureTime(state: VideoGestureState) {
+private fun SeekGestureTime(state: PlayerGestureState) {
     val time by remember(state) {
         derivedStateOf(structuralEqualityPolicy()) {
             state.seekPreview?.let { preview ->
@@ -547,22 +578,108 @@ private fun formatGestureTime(totalSeconds: Long): String {
 
 private enum class Phase { Press, Drag, LongPress }
 
-private suspend fun AwaitPointerEventScope.waitForAllUp() {
+private fun gestureZone(x: Float): Int = when {
+    x < SIDE_GESTURE_ZONE -> 0
+    x > RIGHT_GESTURE_ZONE_START -> 2
+    else -> 1
+}
+
+private suspend fun AwaitPointerEventScope.awaitTapUp(down: PointerInputChange, slop: Float): Boolean {
     while (true) {
         val event = awaitPointerEvent(PointerEventPass.Main)
-        if (event.changes.all { !it.pressed }) return
+        val change = event.changes.firstOrNull { it.id == down.id } ?: return false
+        if (change.isConsumed || event.changes.any { it.id != down.id && it.pressed } ||
+            (change.position - down.position).getDistance() > slop) return false
+        change.consume()
+        if (!change.pressed) return true
     }
 }
 
-internal fun adjustWindowBrightness(activity: Activity?, fraction: Float) {
-    val win = activity?.window ?: return
-    win.attributes = win.attributes.apply {
-        screenBrightness = fraction.coerceIn(0.01f, 1f)
+/** Shared by streaming and downloaded video; system calls only happen when a value changes. */
+@Composable
+fun PlayerGestureLayer(
+    state: PlayerGestureState,
+    interaction: PlayerInteractionPrefs,
+    gestureSpeed: Float,
+    isFull: Boolean,
+    onToggleControls: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onSetSpeed: (Float) -> Unit,
+    playbackSpeed: () -> Float,
+    isPlayRequested: () -> Boolean,
+    positionMs: () -> Long,
+    durationMs: () -> Long
+) {
+    val context = LocalContext.current
+    val activity = LocalActivity.current
+    val adjustment = remember(context, activity) {
+        SystemGestureAdjustment(activity, context.getSystemService(AudioManager::class.java))
     }
+    Box(Modifier.fillMaxSize().playerGestures(
+        state = state,
+        interaction = interaction,
+        onToggleControls = onToggleControls,
+        onTogglePlay = onTogglePlay,
+        onSeekTo = onSeekTo,
+        onStartSpeedUp = {
+            adjustment.previousSpeed = playbackSpeed()
+            onSetSpeed(gestureSpeed)
+            "${gestureSpeed.toString().removeSuffix(".0")}x"
+        },
+        onStopSpeedUp = { onSetSpeed(adjustment.previousSpeed) },
+        onBrightnessDelta = adjustment::brightness,
+        onVolumeDelta = adjustment::volume,
+        onDragStart = adjustment::start,
+        isPlayRequested = isPlayRequested,
+        positionMs = positionMs,
+        durationMs = durationMs
+    ))
+    PlayerGestureFeedback(state, isFull)
 }
 
-internal fun adjustStreamVolume(audioManager: AudioManager?, volume: Int) {
-    val am = audioManager ?: return
-    val maxVolume = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-    am.setStreamVolume(AudioManager.STREAM_MUSIC, volume.coerceIn(0, maxVolume), 0)
+private class SystemGestureAdjustment(private val activity: Activity?, private val audio: AudioManager?) {
+    var previousSpeed = 1f
+    private var startBrightness = 0.5f
+    private var lastBrightness = 0.5f
+    private var maxVolume = 0
+    private var startVolume = 0
+    private var lastVolume = 0
+
+    fun start(type: DragType) {
+        when (type) {
+            DragType.Brightness -> {
+                startBrightness = activity?.window?.attributes?.screenBrightness?.takeIf { it in 0f..1f }
+                    ?: activity?.let { Settings.System.getInt(it.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f }
+                    ?: 0.5f
+                lastBrightness = startBrightness
+            }
+            DragType.Volume -> {
+                maxVolume = audio?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 0
+                startVolume = audio?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
+                lastVolume = startVolume
+            }
+            else -> Unit
+        }
+    }
+
+    fun brightness(delta: Float): Float {
+        val next = (startBrightness + delta).coerceIn(0.01f, 1f)
+        if (abs(next - lastBrightness) >= 0.02f) {
+            activity?.window?.let { window -> window.attributes = window.attributes.apply { screenBrightness = next } }
+            lastBrightness = next
+        }
+        return next
+    }
+
+    fun volume(delta: Float): Float {
+        if (maxVolume <= 0) return 0f
+        val next = (startVolume.toFloat() / maxVolume + delta).coerceIn(0f, 1f)
+        val volume = (next * maxVolume).roundToLong().toInt()
+        if (volume != lastVolume) {
+            audio?.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0)
+            lastVolume = volume
+        }
+        return next
+    }
 }

@@ -11,6 +11,7 @@ import com.dhs0319.bills.core.model.LiveRoomPanelState
 import com.dhs0319.bills.core.model.LiveRoute
 import com.dhs0319.bills.core.model.LiveRouteTool
 import com.dhs0319.bills.core.model.LiveRoomSessionState
+import com.dhs0319.bills.core.model.PlaybackState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Job
@@ -107,7 +108,8 @@ class LiveViewModel @Inject constructor(
     }
 
     fun togglePlayPause() {
-        if (playbackState.value.isPlaying) {
+        val state = playbackState.value
+        if (state.playWhenReady && state.playbackState != PlaybackState.Ended && state.playerError == null) {
             playbackController.pause()
         } else {
             playbackController.play()

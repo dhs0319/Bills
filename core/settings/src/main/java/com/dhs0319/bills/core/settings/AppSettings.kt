@@ -278,6 +278,15 @@ class AppSettings @Inject constructor(
     val needTrial: Flow<Boolean> = context.appSettingsDataStore.data.map { it[needTrialKey] ?: false }
     val preferredCodec: Flow<Int> = context.appSettingsDataStore.data.map { it[preferredCodecKey] ?: 2 }
     val enableWebPlayback: Flow<Boolean> = context.appSettingsDataStore.data.map { it[enableWebPlaybackKey] ?: false }
+    val playbackApiSettings: Flow<PlaybackApiSettings> = context.appSettingsDataStore.data.map { prefs ->
+        PlaybackApiSettings(
+            enableHdrAnd8k = prefs[enableHdrAnd8kKey] ?: false,
+            needTrial = prefs[needTrialKey] ?: false,
+            preferredCodec = prefs[preferredCodecKey] ?: 2,
+            forceHost = prefs[forceHostKey] ?: 0,
+            enableWebPlayback = prefs[enableWebPlaybackKey] ?: false
+        )
+    }
     // 播放偏好和外观 推荐等设置一样都属于持久偏好，不在这里做会话态缓存
     val state: Flow<PlayerSettingsState> = context.appSettingsDataStore.data.map { prefs ->
         PlayerSettingsState(

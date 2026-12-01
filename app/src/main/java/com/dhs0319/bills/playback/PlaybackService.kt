@@ -16,6 +16,8 @@ import androidx.media3.session.MediaSession
 import androidx.media3.ui.PlayerNotificationManager
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
+import coil3.request.Disposable
+import coil3.request.allowHardware
 import coil3.toBitmap
 import com.dhs0319.bills.MainActivity
 import com.dhs0319.bills.R
@@ -46,6 +48,10 @@ class PlaybackService : Service() {
     private var mediaSession: MediaSession? = null
     private var notificationManager: PlayerNotificationManager? = null
     private var isForeground = false
+    private var artworkUrl: String? = null
+    private var artworkBitmap: Bitmap? = null
+    private var artworkRequest: Disposable? = null
+    private var artworkCallback: PlayerNotificationManager.BitmapCallback? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -87,6 +93,11 @@ class PlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        artworkRequest?.dispose()
+        artworkRequest = null
+        artworkBitmap = null
+        artworkUrl = null
+        artworkCallback = null
         notificationManager?.setPlayer(null)
         notificationManager = null
         mediaSession?.release()
@@ -155,15 +166,6 @@ class PlaybackService : Service() {
         override fun createCurrentContentIntent(player: Player) = createContentIntent()
 
         override fun getCurrentContentText(player: Player): CharSequence? {
-            if (isLivePlayback()) {
-                val subtitle = playbackSession.sessionState.value.subtitle
-                subtitle?.takeIf(String::isNotBlank)?.let { return it }
-                return player.currentMediaItem
-                    ?.mediaMetadata
-                    ?.artist
-                    ?.toString()
-                    ?.takeIf(String::isNotBlank)
-            }
             val subtitle = playbackSession.sessionState.value.subtitle
             subtitle?.takeIf(String::isNotBlank)?.let { return it }
             return player.currentMediaItem
@@ -181,14 +183,29 @@ class PlaybackService : Service() {
             player: Player,
             callback: PlayerNotificationManager.BitmapCallback
         ): Bitmap? {
-            val coverUrl = currentLargeIconUrl() ?: return null
-            SingletonImageLoader.get(this@PlaybackService).enqueue(
+            val coverUrl = currentLargeIconUrl()
+            artworkCallback = callback
+            if (coverUrl == artworkUrl) return artworkBitmap
+            artworkRequest?.dispose()
+            artworkRequest = null
+            artworkUrl = coverUrl
+            artworkBitmap = null
+            if (coverUrl == null) return null
+            artworkRequest = SingletonImageLoader.get(this@PlaybackService).enqueue(
                 ImageRequest.Builder(this@PlaybackService)
                     .data(coverUrl)
+                    .size(256)
+                    .allowHardware(false)
                     .listener(
                         onSuccess = { _, result ->
-                            callback.onBitmap(result.image.toBitmap())
+                            if (artworkUrl == coverUrl) {
+                                val bitmap = result.image.toBitmap()
+                                artworkBitmap = bitmap
+                                artworkCallback?.onBitmap(bitmap)
+                                artworkCallback = null
+                            }
                         },
+                        onError = { _, _ -> if (artworkUrl == coverUrl) artworkUrl = null },
                     )
                     .build()
             )

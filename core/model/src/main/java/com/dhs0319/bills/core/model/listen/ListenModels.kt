@@ -35,5 +35,6 @@ data class ListenRcmdResult(
 data class ListenPlayInfo(
     val playable: Boolean,
     val audioUrl: String?,
-    val durationMs: Long
+    val durationMs: Long,
+    val audioBackupUrls: List<String> = emptyList()
 )
