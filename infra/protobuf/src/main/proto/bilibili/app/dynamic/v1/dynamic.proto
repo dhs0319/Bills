@@ -20,9 +20,25 @@ message TabOffset {
 }
 
 message DynRedReply {
+  string red_type = 1;
   DynRedItem dyn_red_item = 2;
+  string default_tab = 3;
+  DynRedStyle red_style = 4;
 }
 
 message DynRedItem {
   uint64 count = 1;
+}
+
+message DynRedStyle {
+  int32 corner_type = 2;
+  string corner_mark = 4;
+  // Current responses carry the unread indicator here instead of dyn_red_item.
+  DynRedBadge badge = 7;
+}
+
+message DynRedBadge {
+  int32 type = 1;
+  string text = 2;
+  int64 number = 6;
 }

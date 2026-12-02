@@ -44,6 +44,7 @@ import com.dhs0319.bills.core.model.DynamicRefresh
 import com.dhs0319.bills.core.model.DynamicStats
 import com.dhs0319.bills.core.model.DynamicUpItem
 import com.dhs0319.bills.core.model.DynamicUpList
+import com.dhs0319.bills.core.model.ImUnreadBadge
 import com.dhs0319.bills.core.model.LiveRoute
 import com.dhs0319.bills.core.model.LiveRouteTool
 import com.dhs0319.bills.core.model.SpaceRoute
@@ -62,7 +63,7 @@ class DynamicRepository @Inject constructor(
     private val grpcClient: BiliGrpcClient
 ) {
 
-    suspend fun fetchUnreadCount(): Long = withContext(Dispatchers.IO) {
+    suspend fun fetchUnreadBadge(): ImUnreadBadge = withContext(Dispatchers.IO) {
         val request = DynRedReq.newBuilder()
             .addTabOffset(TabOffset.newBuilder().setTab(ALL_DYNAMICS_TAB))
             .build()
@@ -72,7 +73,7 @@ class DynamicRepository @Inject constructor(
             parser = DynRedReply.parser(),
             cancelWithCaller = true
         )
-        reply.dynRedItem.count.coerceAtLeast(0L)
+        reply.toDynamicUnreadBadge()
     }
 
     suspend fun fetchAll(
