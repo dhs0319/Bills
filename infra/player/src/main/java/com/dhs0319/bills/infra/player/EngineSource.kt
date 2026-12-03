@@ -2,6 +2,9 @@ package com.dhs0319.bills.infra.player
 
 sealed interface EngineSource {
 
+    // Audio features opt in explicitly; a video's audio track is still video playback.
+    val isAudioOnly: Boolean get() = false
+
     data class LiveFlv(val url: String, val backupUrls: List<String> = emptyList()) : EngineSource
 
     data class LocalMerged(
@@ -25,5 +28,8 @@ sealed interface EngineSource {
         val backupUrls: List<String> = emptyList()
     )
 
-    data class Progressive(val segments: List<ProgressiveSegment>) : EngineSource
+    data class Progressive(
+        val segments: List<ProgressiveSegment>,
+        override val isAudioOnly: Boolean = false
+    ) : EngineSource
 }

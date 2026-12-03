@@ -1,6 +1,7 @@
 package com.dhs0319.bills.navigation
 
 import android.net.Uri
+import androidx.annotation.OptIn
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -13,6 +14,7 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.util.UnstableApi
 import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.StreamPlaybackTarget
 import com.dhs0319.bills.core.model.VideoDownloadRequest
@@ -70,6 +72,7 @@ fun NavController.navigateToVideo(target: VideoTarget) {
     navigate(target.toRoute())
 }
 
+@OptIn(UnstableApi::class)
 fun NavGraphBuilder.videoScreen(
     videoViewModel: VideoViewModel,
     playbackHostViewModel: PlaybackHostViewModel,

@@ -89,8 +89,10 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlinedfilled.Search
@@ -142,7 +144,9 @@ import com.dhs0319.bills.feature.im.navigation.navigateToMsgFeed
 import com.dhs0319.bills.feature.im.navigation.navigateToNewFollowers
 import com.dhs0319.bills.feature.im.navigation.navigateToReceivedLikes
 import com.dhs0319.bills.feature.listen.navigation.listenDetailScreen
+import com.dhs0319.bills.feature.listen.navigation.LISTEN_DETAIL_ROUTE
 import com.dhs0319.bills.feature.listen.navigation.navigateToListenDetail
+import com.dhs0319.bills.feature.listen.playback.ListenPlaybackTarget
 import com.dhs0319.bills.feature.live.LiveViewModel
 import com.dhs0319.bills.feature.search.navigation.navigateToSearch
 import com.dhs0319.bills.feature.search.navigation.searchScreen
@@ -162,6 +166,9 @@ import com.dhs0319.bills.feature.user.UserViewModel
 import com.dhs0319.bills.feature.video.VideoViewModel
 import com.dhs0319.bills.playback.PlaybackHost
 import com.dhs0319.bills.playback.PlaybackHostViewModel
+import com.dhs0319.bills.playback.PlaybackHostMode
+import com.dhs0319.bills.playback.AudioPlaybackHost
+import kotlinx.coroutines.flow.Flow
 import kotlin.math.sqrt
 
 private const val MAIN_ROUTE = "main"
@@ -529,7 +536,38 @@ fun AppNavHost(
             onDismissExpanded = dismissPlaybackHost,
             liveViewModel = liveViewModel
         )
+        AudioPlaybackOverlay(
+            navController = rootNavController,
+            backgroundAudioPlaybackEnabled = navigationViewModel.backgroundAudioPlaybackEnabled,
+            hostMode = hostMode,
+            modifier = Modifier.padding(roundSafePadding)
+        )
     }
+}
+
+@Composable
+private fun AudioPlaybackOverlay(
+    navController: NavHostController,
+    backgroundAudioPlaybackEnabled: Flow<Boolean>,
+    hostMode: PlaybackHostMode,
+    modifier: Modifier = Modifier
+) {
+    if (hostMode == PlaybackHostMode.Expanded) return
+    val enabled by backgroundAudioPlaybackEnabled.collectAsStateWithLifecycle(initialValue = false)
+    if (!enabled) return
+    val currentEntry by navController.currentBackStackEntryAsState()
+    if (currentEntry?.destination?.route?.startsWith("$LISTEN_DETAIL_ROUTE/") == true) return
+    AudioPlaybackHost(
+        viewModel = hiltViewModel(),
+        modifier = modifier,
+        onOpenDetails = { metadata ->
+            ListenPlaybackTarget.from(metadata)?.let { target ->
+                navController.navigateToListenDetail(
+                    target.oid, target.itemType, target.subId, target.title, target.author, target.cover
+                )
+            }
+        }
+    )
 }
 
 @Composable

@@ -284,6 +284,10 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { appSettings.setBackgroundPlayback(enabled) }
     }
 
+    fun updateBackgroundAudioPlayback(enabled: Boolean) {
+        viewModelScope.launch { appSettings.setBackgroundAudioPlayback(enabled) }
+    }
+
     fun updateInAppMiniPlayer(enabled: Boolean) {
         viewModelScope.launch { appSettings.setInAppMiniPlayer(enabled) }
     }

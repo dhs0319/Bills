@@ -97,7 +97,8 @@ enum class VideoCdnMode(
 data class PlayerPlaybackPrefs(
     val autoPlay: Boolean = false,
     val autoPlayNextPart: Boolean = false,
-    val backgroundPlayback: Boolean = true,
+    val backgroundPlayback: Boolean = false,
+    val backgroundAudioPlayback: Boolean = false,
     val inAppMiniPlayer: Boolean = true,
     val reportPlayback: Boolean = true,
     val preferSoftwareDecode: Boolean = false,

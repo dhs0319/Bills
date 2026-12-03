@@ -52,12 +52,28 @@ class PlaybackService : Service() {
     private var artworkBitmap: Bitmap? = null
     private var artworkRequest: Disposable? = null
     private var artworkCallback: PlayerNotificationManager.BitmapCallback? = null
+    private val contentIntent: PendingIntent by lazy {
+        PendingIntent.getActivity(
+            this,
+            CONTENT_REQ_OPEN,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
 
     override fun onCreate() {
         super.onCreate()
         notificationManager = buildNotificationManager()
         scope.launch {
             playerEngine.player.collect(::bindPlayer)
+        }
+        scope.launch {
+            playerEngine.currentSource.collect {
+                updateActionMode()
+                notificationManager?.invalidate()
+            }
         }
         scope.launch {
             playbackSession.sessionState
@@ -69,7 +85,6 @@ class PlaybackService : Service() {
                         old.isPlaying == new.isPlaying
                 }
                 .collect {
-                    mediaSession?.setSessionActivity(createContentIntent())
                     updateActionMode()
                     notificationManager?.invalidate()
                 }
@@ -88,8 +103,16 @@ class PlaybackService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        playbackSession.close()
+        stopPlayback()
         stopSelf()
+    }
+
+    private fun stopPlayback() {
+        if (playerEngine.currentSource.value?.isAudioOnly == true) {
+            playerEngine.stopForReuse()
+        } else {
+            playbackSession.close()
+        }
     }
 
     override fun onDestroy() {
@@ -120,13 +143,10 @@ class PlaybackService : Service() {
             return
         }
         val currentSession = mediaSession
-        val contentIntent = createContentIntent()
         if (currentSession == null) {
-            val builder = MediaSession.Builder(this, player)
-            if (contentIntent != null) {
-                builder.setSessionActivity(contentIntent)
-            }
-            mediaSession = builder.build()
+            mediaSession = MediaSession.Builder(this, player)
+                .setSessionActivity(contentIntent)
+                .build()
         } else {
             currentSession.setPlayer(player)
             currentSession.setSessionActivity(contentIntent)
@@ -163,11 +183,13 @@ class PlaybackService : Service() {
             return currentTitle()
         }
 
-        override fun createCurrentContentIntent(player: Player) = createContentIntent()
+        override fun createCurrentContentIntent(player: Player) = contentIntent
 
         override fun getCurrentContentText(player: Player): CharSequence? {
-            val subtitle = playbackSession.sessionState.value.subtitle
-            subtitle?.takeIf(String::isNotBlank)?.let { return it }
+            if (playerEngine.currentSource.value?.isAudioOnly != true) {
+                val subtitle = playbackSession.sessionState.value.subtitle
+                subtitle?.takeIf(String::isNotBlank)?.let { return it }
+            }
             return player.currentMediaItem
                 ?.mediaMetadata
                 ?.artist
@@ -237,24 +259,17 @@ class PlaybackService : Service() {
                 isForeground = false
             }
             if (dismissedByUser) {
-                playbackSession.close()
+                stopPlayback()
             }
             stopSelf()
         }
     }
 
-    private fun createContentIntent(): PendingIntent? {
-        return PendingIntent.getActivity(
-            this,
-            CONTENT_REQ_OPEN,
-            Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-    }
-
     private fun currentTitle(): String {
+        if (playerEngine.currentSource.value?.isAudioOnly == true) {
+            return playerEngine.player.value?.currentMediaItem?.mediaMetadata?.title
+                ?.toString()?.takeIf(String::isNotBlank) ?: "音频播放"
+        }
         val liveTarget = playbackSession.sessionState.value.target as? StreamPlaybackTarget.Live
         if (liveTarget != null) {
             return liveTarget.route.title?.takeIf(String::isNotBlank)
@@ -289,6 +304,9 @@ class PlaybackService : Service() {
     }
 
     private fun currentLargeIconUrl(): String? {
+        if (playerEngine.currentSource.value?.isAudioOnly == true) {
+            return coverThumbnailUrl(playerEngine.player.value?.currentMediaItem?.mediaMetadata?.artworkUri?.toString())
+        }
         return when (val target = playbackSession.sessionState.value.target) {
             is StreamPlaybackTarget.Live -> coverThumbnailUrl(target.route.cover)
             is StreamPlaybackTarget.Video -> coverThumbnailUrl(playbackSession.sessionState.value.cover)
@@ -297,6 +315,7 @@ class PlaybackService : Service() {
     }
 
     private fun isLivePlayback(): Boolean {
+        if (playerEngine.currentSource.value?.isAudioOnly == true) return false
         return playbackSession.sessionState.value.target is StreamPlaybackTarget.Live ||
             playerEngine.currentSource.value is EngineSource.LiveFlv
     }

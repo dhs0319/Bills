@@ -261,6 +261,7 @@ class Media3PlayerEngine @Inject constructor(
             metrics?.onSourceBuilt(buildStartedAtMs)
             activeMetrics = metrics
             _currentSource.value = source
+            player.setWakeMode(if (source.isAudioOnly) C.WAKE_MODE_LOCAL else C.WAKE_MODE_NONE)
             resetDownloadSpeed()
             player.setMediaSource(mediaSource, startPositionMs?.coerceAtLeast(0L) ?: C.TIME_UNSET)
             // A pause/play command during index loading takes precedence over the request.
