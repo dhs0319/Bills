@@ -1,7 +1,6 @@
 package com.dhs0319.bills.feature.home.video
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,7 +48,6 @@ import com.dhs0319.bills.core.designsystem.component.ProvideSharedLiveBadgeAnima
 import com.dhs0319.bills.core.designsystem.component.UploaderBadge
 import com.dhs0319.bills.core.model.FeedItem
 import com.dhs0319.bills.core.model.LiveRoute
-import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.ThreePointItem
 import com.dhs0319.bills.core.model.ThreePointReason
 import com.dhs0319.bills.core.model.VideoTarget
@@ -70,7 +68,6 @@ fun HomeVideoPage(
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
     onOpenVideo: (VideoTarget) -> Unit,
-    onOpenSpace: (SpaceRoute) -> Unit,
     onOpenLive: (LiveRoute) -> Unit,
     onOpenDynamic: (String) -> Unit,
     onDislike: (FeedItem, ThreePointReason) -> Unit,
@@ -122,7 +119,6 @@ fun HomeVideoPage(
         ) { item ->
             FeedCard(
                 item = item,
-                onOpenSpace = onOpenSpace,
                 dislikedReason = dislikedReasons[item.actionKey],
                 onDislike = onDislike,
                 onCancelDislike = onCancelDislike,
@@ -165,7 +161,6 @@ private fun LastSeenBoundaryCard(enabled: Boolean, onClick: () -> Unit) {
 @Composable
 private fun FeedCard(
     item: FeedItem,
-    onOpenSpace: (SpaceRoute) -> Unit,
     dislikedReason: String?,
     onDislike: (FeedItem, ThreePointReason) -> Unit,
     onCancelDislike: (FeedItem) -> Unit,
@@ -202,7 +197,6 @@ private fun FeedCard(
                 val threePoint = item.threePointV2
                 val hasMoreMenu = !isDisliked && !threePoint.isNullOrEmpty()
                 val recommendationReason = item.rcmdReason?.takeIf { it.text.isNotEmpty() }
-                val spaceRoute = item.spaceRoute
                 Text(
                     text = item.title,
                     maxLines = 2,
@@ -219,12 +213,7 @@ private fun FeedCard(
                     val upName = item.descButton?.text ?: item.args?.upName ?: ""
                     if (upName.isNotBlank()) {
                         Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .then(
-                                    if (spaceRoute == null || isDisliked) Modifier
-                                    else Modifier.clickable { onOpenSpace(spaceRoute) }
-                                ),
+                            modifier = Modifier.weight(1f),
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {

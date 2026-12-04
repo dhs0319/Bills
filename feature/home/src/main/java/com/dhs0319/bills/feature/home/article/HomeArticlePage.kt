@@ -1,9 +1,7 @@
 package com.dhs0319.bills.feature.home.article
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,7 +26,6 @@ import com.dhs0319.bills.feature.home.paging.HomeMediaGrid
 import com.dhs0319.bills.core.designsystem.component.AvatarImage
 import com.dhs0319.bills.core.designsystem.component.CoverImage
 import com.dhs0319.bills.core.designsystem.component.VideoGridCardSkeletonStyle
-import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.article.ArticleRecommendItem
 
 @Composable
@@ -36,7 +33,6 @@ fun HomeArticlePage(
     isActive: Boolean,
     refreshRequest: Int,
     onOpenArticle: (String, Int) -> Unit,
-    onOpenSpace: (SpaceRoute) -> Unit,
     gridState: LazyStaggeredGridState = rememberLazyStaggeredGridState(),
     viewModel: HomeArticleViewModel = hiltViewModel()
 ) {
@@ -59,8 +55,7 @@ fun HomeArticlePage(
     ) { item ->
         ArticleRecommendCard(
             item = item,
-            onClick = { onOpenArticle(item.id.toString(), 1) },
-            onOpenSpace = onOpenSpace
+            onClick = { onOpenArticle(item.id.toString(), 1) }
         )
     }
 }
@@ -68,8 +63,7 @@ fun HomeArticlePage(
 @Composable
 private fun ArticleRecommendCard(
     item: ArticleRecommendItem,
-    onClick: () -> Unit,
-    onOpenSpace: (SpaceRoute) -> Unit
+    onClick: () -> Unit
 ) {
     Card(
         onClick = onClick,
@@ -104,7 +98,7 @@ private fun ArticleRecommendCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                ArticleAuthorRow(item = item, onOpenSpace = onOpenSpace)
+                ArticleAuthorRow(item = item)
                 if (statLine != null || item.categoryName != null) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -146,11 +140,7 @@ private fun ArticleRecommendCard(
 }
 
 @Composable
-private fun ArticleAuthorRow(
-    item: ArticleRecommendItem,
-    onOpenSpace: (SpaceRoute) -> Unit
-) {
-    val route = item.spaceRoute
+private fun ArticleAuthorRow(item: ArticleRecommendItem) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -161,20 +151,14 @@ private fun ArticleAuthorRow(
             modifier = Modifier.size(20.dp)
         )
         Spacer(modifier = Modifier.size(6.dp))
-        Box(modifier = Modifier.weight(1f)) {
-            Text(
-                text = item.authorName ?: "专栏作者",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = if (route == null) {
-                    Modifier
-                } else {
-                    Modifier.clickable { onOpenSpace(route) }
-                }
-            )
-        }
+        Text(
+            text = item.authorName ?: "专栏作者",
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
         item.publishTimeText?.let { time ->
             Spacer(modifier = Modifier.size(6.dp))
             Text(

@@ -47,6 +47,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhs0319.bills.core.designsystem.icon.MirroredSymbols
 import com.dhs0319.bills.core.designsystem.component.SearchCapsuleField
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
+import com.dhs0319.bills.core.designsystem.component.UploaderBadge
 import com.dhs0319.bills.core.model.LivePlaybackViewState
 import com.dhs0319.bills.core.model.LiveRoomMessage
 import com.dhs0319.bills.core.model.LiveRoomSessionState
@@ -298,13 +299,21 @@ private fun LiveDetailMessageList(
                 )
             }
 
-            route?.ownerName?.let { ownerName ->
+            route?.ownerName?.takeIf(String::isNotBlank)?.let { ownerName ->
                 item("owner") {
-                    Text(
-                        text = ownerName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        UploaderBadge()
+                        Text(
+                            text = ownerName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

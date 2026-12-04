@@ -690,7 +690,6 @@ private fun MainTabsScaffold(
                             profileAvatar = userState.user?.avatar,
                             showTopActions = !isLandscape,
                             onOpenVideo = onNavigateToVideo,
-                            onOpenSpace = onNavigateToSpace,
                             onOpenLive = onNavigateToLive,
                             onOpenDynamic = onNavigateToDynamicDetail,
                             onOpenArticle = onNavigateToArticle,

@@ -35,8 +35,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import com.composables.icons.materialsymbols.MaterialSymbols
-import com.composables.icons.materialsymbols.outlinedfilled.Subtitles
-import com.composables.icons.materialsymbols.outlinedfilled.Subtitles_off
+import com.composables.icons.materialsymbols.outlined.Subtitles
+import com.composables.icons.materialsymbols.outlined.Subtitles_off
 import com.dhs0319.bills.core.designsystem.component.BiliAsyncImage
 import com.dhs0319.bills.core.designsystem.component.BiliImageVariant
 import com.dhs0319.bills.core.designsystem.component.PlaybackBufferingOverlay
@@ -224,7 +224,11 @@ internal fun LivePlayerPane(
                     .size(40.dp)
             ) {
                 Icon(
-                    imageVector = if (danmakuOn) MaterialSymbols.OutlinedFilled.Subtitles else MaterialSymbols.OutlinedFilled.Subtitles_off,
+                    imageVector = if (danmakuOn) {
+                        MaterialSymbols.Outlined.Subtitles
+                    } else {
+                        MaterialSymbols.Outlined.Subtitles_off
+                    },
                     contentDescription = if (danmakuOn) "关闭弹幕" else "开启弹幕",
                     tint = Color.White
                 )
