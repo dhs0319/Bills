@@ -17,7 +17,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,16 +30,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import com.composables.icons.materialsymbols.MaterialSymbols
-import com.composables.icons.materialsymbols.outlinedfilled.Subtitles
-import com.composables.icons.materialsymbols.outlinedfilled.Subtitles_off
+import com.composables.icons.materialsymbols.outlined.Subtitles
+import com.composables.icons.materialsymbols.outlined.Subtitles_off
 import com.dhs0319.bills.core.designsystem.component.BiliAsyncImage
 import com.dhs0319.bills.core.designsystem.component.BiliImageVariant
 import com.dhs0319.bills.core.designsystem.component.PlaybackBufferingOverlay
@@ -61,7 +57,7 @@ import com.dhs0319.bills.core.model.PlayerSettingsState
 import com.dhs0319.bills.core.model.DanmakuItem
 import com.dhs0319.bills.core.model.DanmakuSessionState
 import com.dhs0319.bills.feature.live.toUiMessage
-import com.dhs0319.bills.infra.player.PlayerViewTargetBinder
+import com.dhs0319.bills.infra.player.BindPlayerView
 import com.dhs0319.bills.infra.player.danmaku.DanmakuLayer
 import com.dhs0319.bills.infra.player.danmaku.DanmakuOverlayState
 import com.dhs0319.bills.infra.player.danmaku.DanmakuRenderMode
@@ -88,8 +84,9 @@ internal fun LivePlayerPane(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val showPause = playbackState.playWhenReady && playbackState.playerError == null &&
+        playbackState.playbackState != PlaybackState.Ended
     val useSidebar = shouldShowPlaybackSidebar(isFull)
-    val owner = LocalLifecycleOwner.current
     val tapSrc = remember { MutableInteractionSource() }
     var showCtrl by remember { mutableStateOf(true) }
     var showQualityDialog by remember { mutableStateOf(false) }
@@ -150,24 +147,7 @@ internal fun LivePlayerPane(
         }
     }
 
-    DisposableEffect(owner, playerView, player) {
-        val lifecycle = owner.lifecycle
-        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-            PlayerViewTargetBinder.bind(playerView, player)
-        }
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_START -> PlayerViewTargetBinder.bind(playerView, player)
-                Lifecycle.Event.ON_STOP -> PlayerViewTargetBinder.unbind(playerView)
-                else -> Unit
-            }
-        }
-        lifecycle.addObserver(observer)
-        onDispose {
-            lifecycle.removeObserver(observer)
-            PlayerViewTargetBinder.unbind(playerView)
-        }
-    }
+    BindPlayerView(playerView, player)
 
     Box(
         modifier = modifier
@@ -176,7 +156,7 @@ internal fun LivePlayerPane(
         AndroidView(
             factory = { playerView },
             update = { view ->
-                view.keepScreenOn = playbackState.playWhenReady
+                view.keepScreenOn = showPause
             },
             modifier = Modifier.fillMaxSize()
         )
@@ -244,15 +224,19 @@ internal fun LivePlayerPane(
                     .size(40.dp)
             ) {
                 Icon(
-                    imageVector = if (danmakuOn) MaterialSymbols.OutlinedFilled.Subtitles else MaterialSymbols.OutlinedFilled.Subtitles_off,
+                    imageVector = if (danmakuOn) {
+                        MaterialSymbols.Outlined.Subtitles
+                    } else {
+                        MaterialSymbols.Outlined.Subtitles_off
+                    },
                     contentDescription = if (danmakuOn) "关闭弹幕" else "开启弹幕",
                     tint = Color.White
                 )
             }
 
             PlayerBottomControls(
-                isPlaying = playbackState.isPlaying,
-                playContentDescription = if (playbackState.isPlaying) "暂停" else "播放",
+                isPlaying = showPause,
+                playContentDescription = if (showPause) "暂停" else "播放",
                 timeText = "",
                 progressValue = 0f,
                 progressEnabled = false,

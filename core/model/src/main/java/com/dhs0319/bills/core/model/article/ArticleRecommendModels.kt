@@ -1,7 +1,6 @@
 package com.dhs0319.bills.core.model.article
 
 import androidx.compose.runtime.Immutable
-import com.dhs0319.bills.core.model.SpaceRoute
 
 @Immutable
 data class ArticleRecommendItem(
@@ -18,7 +17,6 @@ data class ArticleRecommendItem(
     val likeCount: Long,
     val replyCount: Long
 ) {
-    val spaceRoute: SpaceRoute? = authorMid?.let { SpaceRoute(mid = it, name = authorName) }
     val statLine: String? = buildString {
         if (viewCount > 0L) append(viewCount).append(" 阅读")
         if (likeCount > 0L) {

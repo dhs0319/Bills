@@ -6,6 +6,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalContext
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
@@ -80,6 +84,8 @@ fun DanmakuLayer(
     renderMode: DanmakuRenderMode = DanmakuRenderMode.Segmented,
     manageLifecycle: Boolean = true
 ) {
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val visible = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
     if (manageLifecycle) {
         DisposableEffect(overlayState) {
             overlayState.prepare()
@@ -132,13 +138,14 @@ fun DanmakuLayer(
                 isPlaying,
                 speed,
                 seekEventId,
-                hasSource
+                hasSource,
+                visible
             ) {
                 overlayState.sync(
                     danmakuState = danmakuState,
                     config = danmakuConfig,
-                    positionMs = positionMs,
-                    isPlaying = isPlaying,
+                    positionMs = playerView.player?.currentPosition?.coerceAtLeast(0L) ?: positionMs,
+                    isPlaying = isPlaying && visible,
                     speed = speed,
                     seekEventId = seekEventId,
                     hasSource = hasSource
@@ -147,10 +154,10 @@ fun DanmakuLayer(
         }
 
         DanmakuRenderMode.LiveAppend -> {
-            LaunchedEffect(overlayState, danmakuConfig, isPlaying, speed, hasSource) {
+            LaunchedEffect(overlayState, danmakuConfig, isPlaying, speed, hasSource, visible) {
                 overlayState.syncLive(
                     config = danmakuConfig,
-                    isPlaying = isPlaying,
+                    isPlaying = isPlaying && visible,
                     speed = speed,
                     hasSource = hasSource
                 )

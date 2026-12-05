@@ -56,6 +56,7 @@ import com.dhs0319.bills.core.model.VideoDownloadRequest
 import com.dhs0319.bills.feature.video.detail.VideoDetailLayout
 import com.dhs0319.bills.feature.video.detail.VideoDetailPage
 import com.dhs0319.bills.feature.video.player.VideoPlayerPane
+import com.dhs0319.bills.feature.video.player.VideoPlaybackSidebar
 import java.util.Locale
 
 @Suppress("UnsafeOptInUsageError")
@@ -85,6 +86,9 @@ fun VideoScreen(
     var isFull by rememberSaveable { mutableStateOf(false) }
     var downloadSheetOn by rememberSaveable { mutableStateOf(false) }
     val fullOn = hostExpanded && isFull
+    var showPlaybackSettings by remember(fullOn, hostExpanded, videoState.waitingForPlay) {
+        mutableStateOf(false)
+    }
     val isPortraitVideo = remember(videoState.currentStream) {
         val stream = videoState.currentStream ?: return@remember false
         (stream.width ?: 0) in 1..<(stream.height ?: 0)
@@ -192,7 +196,8 @@ fun VideoScreen(
                 isFull = fullOn,
                 onToggleFull = { isFull = !isFull },
                 onBackClick = handleBack,
-                onGoHome = onGoHome
+                onGoHome = onGoHome,
+                onShowPlaybackSettings = { showPlaybackSettings = true }
             )
         }
     ) { summaryModifier, tabsModifier ->
@@ -226,7 +231,19 @@ fun VideoScreen(
                 onLoadFavoriteFolders = viewModel::loadFavoriteFolders,
                 onSaveFavoriteFolders = viewModel::saveFavoriteFolders,
                 onOpenEpisode = switchEpisode,
-                onSwitchPage = switchPage
+                onSwitchPage = switchPage,
+                paneOverlay = if (showPlaybackSettings) {
+                    {
+                        VideoPlaybackSidebar(
+                            state = videoState,
+                            settingsState = settingsState,
+                            viewModel = viewModel,
+                            onDismiss = { showPlaybackSettings = false }
+                        )
+                    }
+                } else {
+                    null
+                }
             )
         }
     }

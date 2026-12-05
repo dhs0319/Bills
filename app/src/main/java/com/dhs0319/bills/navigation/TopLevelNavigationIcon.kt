@@ -38,8 +38,12 @@ internal fun TopLevelNavigationIcon(
         TopLevelRoute.MESSAGE -> unreadBadges.message.value
         TopLevelRoute.HOME, TopLevelRoute.PROFILE -> ImUnreadBadge.None
     }
-    val unreadContentDescription = if (tab == TopLevelRoute.DYNAMIC && unreadBadge is ImUnreadBadge.Count) {
-        "${unreadBadge.count} 条未读动态"
+    val unreadContentDescription = if (tab == TopLevelRoute.DYNAMIC) {
+        when (unreadBadge) {
+            is ImUnreadBadge.Count -> "${unreadBadge.count} 条未读动态"
+            ImUnreadBadge.Dot -> "有未读动态"
+            ImUnreadBadge.None -> null
+        }
     } else {
         null
     }

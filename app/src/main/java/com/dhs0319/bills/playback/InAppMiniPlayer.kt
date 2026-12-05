@@ -16,7 +16,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,7 +37,8 @@ import com.dhs0319.bills.core.designsystem.component.BiliImageVariant
 import com.dhs0319.bills.core.designsystem.icon.AppIcons
 import com.dhs0319.bills.core.model.StreamPlaybackSessionState
 import com.dhs0319.bills.core.model.StreamPlaybackTarget
-import com.dhs0319.bills.infra.player.PlayerViewTargetBinder
+import com.dhs0319.bills.infra.player.BindPlayerView
+import com.dhs0319.bills.core.model.PlaybackState
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -79,11 +79,8 @@ fun InAppMiniPlayer(
     }
     val liveCover = (target as? StreamPlaybackTarget.Live)?.route?.cover
 
-    DisposableEffect(playerView) {
-        onDispose {
-            PlayerViewTargetBinder.unbind(playerView)
-        }
-    }
+    BindPlayerView(playerView, player)
+    val playRequested = sessionState.playWhenReady && sessionState.playbackState != PlaybackState.Ended && sessionState.playerError == null
 
     Surface(
         modifier = Modifier
@@ -96,8 +93,7 @@ fun InAppMiniPlayer(
             AndroidView(
                 factory = { playerView },
                 update = { view ->
-                    PlayerViewTargetBinder.bind(view, player)
-                    view.keepScreenOn = sessionState.playWhenReady
+                    view.keepScreenOn = playRequested && sessionState.playerError == null
                 },
                 modifier = Modifier.fillMaxSize()
             )
@@ -161,8 +157,8 @@ fun InAppMiniPlayer(
                 ) {
                     IconButton(onClick = onTogglePlay) {
                         Icon(
-                            imageVector = if (sessionState.isPlaying) AppIcons.Pause else MaterialSymbols.OutlinedFilled.Play_arrow,
-                            contentDescription = if (sessionState.isPlaying) "暂停" else "播放",
+                            imageVector = if (playRequested) AppIcons.Pause else MaterialSymbols.OutlinedFilled.Play_arrow,
+                            contentDescription = if (playRequested) "暂停" else "播放",
                             tint = Color.White
                         )
                     }

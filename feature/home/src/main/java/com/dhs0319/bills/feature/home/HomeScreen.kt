@@ -57,7 +57,6 @@ import com.dhs0319.bills.core.designsystem.component.PagerSlidingTabRow
 import com.dhs0319.bills.core.designsystem.component.SlidingTabLayout
 import com.dhs0319.bills.core.model.LiveRoute
 import com.dhs0319.bills.core.model.SearchDefaultWord
-import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.model.listen.ListenItem
 import com.dhs0319.bills.feature.home.article.HomeArticlePage
@@ -87,7 +86,6 @@ fun HomeScreen(
     profileAvatar: String? = null,
     showTopActions: Boolean = true,
     onOpenVideo: (VideoTarget) -> Unit = {},
-    onOpenSpace: (SpaceRoute) -> Unit = {},
     onOpenLive: (LiveRoute) -> Unit = {},
     onOpenDynamic: (String) -> Unit = {},
     onOpenArticle: (String, Int) -> Unit = { _, _ -> },
@@ -195,8 +193,7 @@ fun HomeScreen(
                     isActive = pagerState.currentPage == page,
                     refreshRequest = popularRefreshRequest,
                     gridState = popularGridState,
-                    onOpenVideo = onOpenVideo,
-                    onOpenSpace = onOpenSpace
+                    onOpenVideo = onOpenVideo
                 )
 
                 2 -> HomeVideoPage(
@@ -211,7 +208,6 @@ fun HomeScreen(
                     onRefresh = viewModel::refresh,
                     onLoadMore = viewModel::loadMore,
                     onOpenVideo = onOpenVideo,
-                    onOpenSpace = onOpenSpace,
                     onOpenLive = onOpenLive,
                     onOpenDynamic = onOpenDynamic,
                     onDislike = viewModel::submitDislike,
@@ -223,16 +219,14 @@ fun HomeScreen(
                     isActive = pagerState.currentPage == page,
                     refreshRequest = liveRefreshRequest,
                     gridState = liveGridState,
-                    onOpenLive = onOpenLive,
-                    onOpenSpace = onOpenSpace
+                    onOpenLive = onOpenLive
                 )
 
                 else -> HomeArticlePage(
                     isActive = pagerState.currentPage == page,
                     refreshRequest = articleRefreshRequest,
                     gridState = articleGridState,
-                    onOpenArticle = onOpenArticle,
-                    onOpenSpace = onOpenSpace
+                    onOpenArticle = onOpenArticle
                 )
             }
         }

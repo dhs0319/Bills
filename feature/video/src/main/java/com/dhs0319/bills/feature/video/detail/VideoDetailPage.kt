@@ -188,13 +188,17 @@ internal fun VideoDetailPage(
     onLoadFavoriteFolders: ((List<VideoFavoriteFolder>) -> Unit) -> Unit,
     onSaveFavoriteFolders: (Set<Long>, Set<Long>, () -> Unit) -> Unit,
     onOpenEpisode: (VideoTarget) -> Unit,
-    onSwitchPage: (Long) -> Unit
+    onSwitchPage: (Long) -> Unit,
+    paneOverlay: (@Composable () -> Unit)? = null
 ) {
     val aid = ids.aid
     val aidKey = aid.takeIf { it > 0L }
     val curCid = ids.cid.takeIf { it > 0L }
     var infoExpanded by key(aidKey) { rememberSaveable { mutableStateOf(false) } }
     var sheet by remember(aidKey) { mutableStateOf<DetailSheet?>(null) }
+    LaunchedEffect(paneOverlay != null) {
+        if (paneOverlay != null) sheet = null
+    }
     // Only the portrait list has summary and playlist items above the related videos.
     val portraitDetailListState = key(aidKey) { rememberLazyListState() }
     val landscapeRelatedListState = key(aidKey) { rememberLazyListState() }
@@ -356,7 +360,7 @@ internal fun VideoDetailPage(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (sheet != null) Modifier.clearAndSetSemantics {} else Modifier)
+                .then(if (sheet != null || paneOverlay != null) Modifier.clearAndSetSemantics {} else Modifier)
         ) {
             PagerSlidingTabRow(
                 tabs = detailTabs,
@@ -492,6 +496,7 @@ internal fun VideoDetailPage(
                 }
             }
         }
+        paneOverlay?.invoke()
     }
 
     if (favoriteSheetVisible) {

@@ -7,6 +7,7 @@ import com.dhs0319.bills.core.settings.AppSettings
 import com.dhs0319.bills.core.download.VideoDownloadRepository
 import com.dhs0319.bills.core.playback.DownloadPlaybackController
 import com.dhs0319.bills.core.model.DanmakuConfig
+import com.dhs0319.bills.core.model.DownloadPlaybackStatus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -29,6 +30,7 @@ class DownloadPlayerViewModel @Inject constructor(
 
     val player = playbackController.player
     val state = playbackController.state
+    val playbackProgress = playbackController.playbackProgress
     val settingsState = playerSettings.state
     val danmakuState = danmakuSession.state
     private var closed = false
@@ -40,12 +42,12 @@ class DownloadPlayerViewModel @Inject constructor(
                 .collect {
                     if (closed) return@collect
                     danmakuSession.bind(taskId, forceReload = true)
-                    danmakuSession.onTick(state.value.positionMs)
+                    danmakuSession.onTick(playbackProgress.value.positionMs)
                 }
         }
         viewModelScope.launch {
-            state.collect { playback ->
-                danmakuSession.onTick(playback.positionMs)
+            playbackProgress.collect { progress ->
+                danmakuSession.onTick(progress.positionMs)
             }
         }
         viewModelScope.launch {
@@ -54,7 +56,8 @@ class DownloadPlayerViewModel @Inject constructor(
     }
 
     fun togglePlayPause() {
-        if (state.value.isPlaying) {
+        val state = state.value
+        if (state.playWhenReady && state.playbackStatus != DownloadPlaybackStatus.ENDED && state.error == null) {
             playbackController.pause()
         } else {
             playbackController.play()

@@ -91,22 +91,24 @@ class ListenRepository @Inject constructor(
         val resp = grpcClient.call(
             endpoint = ENDPOINT_PLAY_URL,
             requestBytes = req.toByteArray(),
-            parser = PlayURLResp.parser()
+            parser = PlayURLResp.parser(),
+            cancelWithCaller = true
         )
         return withContext(Dispatchers.Default) {
             val info = resp.playerInfoMap[subId]
             val durationMs = info?.length ?: 0L
-            val audioUrl = info
+            val audio = info
                 ?.takeIf { it.infoCase == PlayInfo.InfoCase.PLAY_DASH }
                 ?.playDash
                 ?.audioList
                 ?.firstOrNull()
-                ?.baseUrl
-                ?.takeIf { it.isNotEmpty() }
+            val audioUrl = audio?.baseUrl?.takeIf(String::isNotBlank)
+                ?: audio?.backupUrlList?.firstOrNull(String::isNotBlank)
             ListenPlayInfo(
                 playable = audioUrl != null,
                 audioUrl = audioUrl,
-                durationMs = durationMs
+                durationMs = durationMs,
+                audioBackupUrls = audio?.backupUrlList.orEmpty()
             )
         }
     }

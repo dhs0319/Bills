@@ -1,49 +1,60 @@
 package com.dhs0319.bills.feature.video.player
 
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.materialsymbols.MaterialSymbols
-import com.composables.icons.materialsymbols.outlinedfilled.Check
-import com.dhs0319.bills.core.designsystem.component.PlaybackSettingsPanel
+import com.composables.icons.materialsymbols.outlined.Chevron_right
 import com.dhs0319.bills.core.designsystem.component.DanmakuSettingsSection
+import com.dhs0319.bills.core.designsystem.component.PlaybackSettingsPanel
+import com.dhs0319.bills.core.designsystem.component.PlayerSettingGroup
+import com.dhs0319.bills.core.designsystem.component.PlayerSettingHeader
+import com.dhs0319.bills.core.designsystem.component.PlayerSettingOptions
+import com.dhs0319.bills.core.designsystem.component.PlayerSettingSlider
+import com.dhs0319.bills.core.designsystem.component.SlidingTabLayout
+import com.dhs0319.bills.core.designsystem.component.SlidingTabRow
 import com.dhs0319.bills.core.model.PlaybackError
 import com.dhs0319.bills.core.model.PlayerBufferProfile
 import com.dhs0319.bills.core.model.PlayerSettingsState
-import com.dhs0319.bills.core.model.playbackSpeedOptions
 import com.dhs0319.bills.core.model.ResolvedVideoIds
 import com.dhs0319.bills.core.model.VideoPlaybackState
-import com.dhs0319.bills.core.model.VideoCdnMode
+import com.dhs0319.bills.core.model.playbackSpeedOptions
 import com.dhs0319.bills.feature.video.VideoViewModel
+import com.dhs0319.bills.feature.video.detail.DetailSelectionPanel
 import com.dhs0319.bills.feature.video.formatDuration
 import com.dhs0319.bills.feature.video.formatSpeed
 import com.dhs0319.bills.feature.video.getAudioName
@@ -54,33 +65,28 @@ import kotlin.math.roundToInt
 private enum class PlaybackSheetSection(
     val title: String
 ) {
-    Info("视频信息"),
-    Playback("播放设置"),
-    Danmaku("弹幕设置")
+    Info("信息"),
+    Playback("播放"),
+    Danmaku("弹幕")
 }
 
-@Composable
-internal fun VideoPlaybackSheet(
-    state: VideoPlaybackState,
-    viewModel: VideoViewModel,
-    onDismiss: () -> Unit
-) {
-    VideoPlaybackSidebar(state = state, viewModel = viewModel, onDismiss = onDismiss)
-}
+private val playbackSheetTitles = PlaybackSheetSection.entries.map { it.title }
+private val bufferProfileOptions = PlayerBufferProfile.entries.map(::bufferProfileText)
+private val playbackSpeedLabels = playbackSpeedOptions.map(::formatSpeed)
 
 @Composable
 internal fun VideoPlaybackSidebar(
     state: VideoPlaybackState,
+    settingsState: PlayerSettingsState,
     viewModel: VideoViewModel,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     embedded: Boolean = false
 ) {
-    val settingsState by viewModel.settingsState.collectAsStateWithLifecycle(initialValue = PlayerSettingsState())
     var section by rememberSaveable { mutableStateOf(PlaybackSheetSection.Playback) }
     var showCdnDialog by rememberSaveable { mutableStateOf(false) }
 
-    PlaybackSettingsPanel(title = "更多设置", onDismiss = onDismiss, modifier = modifier, embedded = embedded) {
+    val panelContent: @Composable () -> Unit = {
         VideoPlaybackPanelContent(
             state = state,
             ids = state.ids,
@@ -91,16 +97,41 @@ internal fun VideoPlaybackSidebar(
             onCdnDialogRequest = { showCdnDialog = true },
             modifier = Modifier.fillMaxWidth()
         )
+        if (showCdnDialog) {
+            VideoCdnModeDialog(
+                currentMode = settingsState.playback.videoCdnMode,
+                onDismiss = { showCdnDialog = false },
+                onSelect = {
+                    showCdnDialog = false
+                    viewModel.updateVideoCdnMode(it)
+                }
+            )
+        }
     }
-    if (showCdnDialog) {
-        VideoCdnModeDialog(
-            currentMode = settingsState.playback.videoCdnMode,
-            onDismiss = { showCdnDialog = false },
-            onSelect = {
-                showCdnDialog = false
-                viewModel.updateVideoCdnMode(it)
+    if (embedded) {
+        PlaybackSettingsPanel(
+            title = "更多设置",
+            onDismiss = onDismiss,
+            modifier = modifier,
+            embedded = true,
+            compactHeader = true,
+            adaptiveLayout = true
+        ) {
+            panelContent()
+        }
+    } else {
+        DetailSelectionPanel(
+            title = "更多设置",
+            onDismiss = onDismiss,
+            modifier = modifier,
+            showTitle = true
+        ) {
+            Box(
+                Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 12.dp)
+            ) {
+                panelContent()
             }
-        )
+        }
     }
 }
 
@@ -115,40 +146,77 @@ private fun VideoPlaybackPanelContent(
     onCdnDialogRequest: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            PlaybackSheetSection.entries.forEach { item ->
-                FilterChip(
-                    selected = item == section,
-                    onClick = { onSectionChange(item) },
-                    label = { Text(item.title) }
-                )
+    val scrollbarTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+    val scrollbarThumbColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)
+    Column(modifier) {
+        SlidingTabRow(
+            tabs = playbackSheetTitles,
+            selectedIndex = section.ordinal,
+            onSelect = { onSectionChange(PlaybackSheetSection.entries[it]) },
+            tabTextStyle = MaterialTheme.typography.titleSmall,
+            layout = SlidingTabLayout.Content
+        )
+        key(section) {
+            val scrollState = rememberScrollState()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .playbackSettingsScrollbar(scrollState, scrollbarTrackColor, scrollbarThumbColor)
+                    .padding(end = 8.dp)
+                    .verticalScroll(scrollState)
+                    .padding(top = 8.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                when (section) {
+                    PlaybackSheetSection.Info -> PlayerInfoSection(state, ids)
+                    PlaybackSheetSection.Playback -> PlaybackSettingsSection(
+                        settingsState = settingsState,
+                        viewModel = viewModel,
+                        onCdnDialogRequest = onCdnDialogRequest
+                    )
+
+                    PlaybackSheetSection.Danmaku -> DanmakuSettingsSection(
+                        config = settingsState.danmaku,
+                        onConfigChange = viewModel::updateDanmaku,
+                        showTitle = false
+                    )
+                }
             }
         }
-
-        when (section) {
-            PlaybackSheetSection.Info -> PlayerInfoSection(state, ids)
-            PlaybackSheetSection.Playback -> PlaybackSettingsSection(
-                settingsState = settingsState,
-                viewModel = viewModel,
-                onCdnDialogRequest = onCdnDialogRequest
-            )
-
-            PlaybackSheetSection.Danmaku -> DanmakuSettingsSection(
-                config = settingsState.danmaku,
-                onConfigChange = viewModel::updateDanmaku
-            )
-        }
     }
+}
+
+/** Read scroll position during drawing so the indicator does not recompose the panel. */
+private fun Modifier.playbackSettingsScrollbar(
+    state: ScrollState,
+    trackColor: Color,
+    thumbColor: Color
+): Modifier = drawWithContent {
+    drawContent()
+    val maxScroll = state.maxValue
+    if (maxScroll <= 0 || maxScroll == Int.MAX_VALUE || size.height <= 0f || size.width <= 0f) {
+        return@drawWithContent
+    }
+
+    val inset = 4.dp.toPx().coerceAtMost(size.height / 2f)
+    val trackHeight = size.height - inset * 2f
+    if (trackHeight <= 0f) return@drawWithContent
+
+    val thumbHeight = (trackHeight * size.height / (size.height + maxScroll.toFloat()))
+        .coerceIn(32.dp.toPx().coerceAtMost(trackHeight), trackHeight)
+    val progress = (state.value.toFloat() / maxScroll).coerceIn(0f, 1f)
+    val width = 3.dp.toPx().coerceAtMost(size.width)
+    // Use part of the panel's outer padding so the content keeps its current width.
+    val x = size.width - width + 4.dp.toPx()
+    val cornerRadius = CornerRadius(width / 2f)
+    drawRoundRect(trackColor, Offset(x, inset), Size(width, trackHeight), cornerRadius)
+    drawRoundRect(
+        thumbColor,
+        Offset(x, inset + (trackHeight - thumbHeight) * progress),
+        Size(width, thumbHeight),
+        cornerRadius
+    )
 }
 
 @Composable
@@ -157,52 +225,61 @@ private fun PlaybackSettingsSection(
     viewModel: VideoViewModel,
     onCdnDialogRequest: () -> Unit
 ) {
-    SheetSectionTitle("播放设置")
-
-    Card {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+    PlayerSettingGroup(
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClickLabel = "切换 CDN", onClick = onCdnDialogRequest)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("CDN 偏好", style = MaterialTheme.typography.titleMedium)
-            Text(
-                text = "经常遇到卡顿缓冲时，可以切换到其它的CDN",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            PlayerSettingHeader(
+                title = "CDN 偏好",
+                description = "播放卡顿时可切换线路",
+                modifier = Modifier.weight(1f)
             )
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = settingsState.playback.videoCdnMode.label,
-                    style = MaterialTheme.typography.bodyLarge
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
                 )
-                TextButton(onClick = onCdnDialogRequest) { Text("切换 CDN") }
+                Icon(
+                    imageVector = MaterialSymbols.Outlined.Chevron_right,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
 
-    SheetChoiceCard(
-        title = "缓冲策略",
-        subtitle = "影响缓冲时长，时长短起播更快但弱网和倍速可能卡顿，时长长则相反",
-        currentValue = settingsState.buffer.profile.ordinal,
-        options = PlayerBufferProfile.entries.indices.toList(),
-        label = { bufferProfileText(PlayerBufferProfile.entries[it]) },
-        onSelect = { viewModel.updateBufferProfile(PlayerBufferProfile.entries[it]) }
-    )
+    VideoSleepTimerCard(viewModel = viewModel)
 
-    SheetChoiceCard(
-        title = "长按倍速",
-        subtitle = "长按屏幕时临时切到这个倍速，松手恢复",
+    PlayerSettingGroup {
+        PlayerSettingHeader(
+            title = "缓冲策略",
+            description = when (settingsState.buffer.profile) {
+                PlayerBufferProfile.FastStart -> "减少等待，适合网络稳定时使用"
+                PlayerBufferProfile.Balanced -> "兼顾起播速度与播放稳定性"
+                PlayerBufferProfile.Stable -> "预留更多缓冲，适合弱网或倍速播放"
+            }
+        )
+        PlayerSettingOptions(
+            options = bufferProfileOptions,
+            selectedIndex = settingsState.buffer.profile.ordinal,
+            onSelect = { viewModel.updateBufferProfile(PlayerBufferProfile.entries[it]) }
+        )
+    }
+
+    GestureSpeedSetting(
         currentValue = settingsState.playback.gestureSpeed,
-        options = playbackSpeedOptions,
         onSelect = viewModel::updateGestureSpeed
     )
-
 }
 
 @Composable
@@ -210,8 +287,6 @@ private fun PlayerInfoSection(
     state: VideoPlaybackState,
     ids: ResolvedVideoIds
 ) {
-    SheetSectionTitle("视频信息")
-
     state.error?.let { err ->
         SheetInfoGroup(
             title = "请求错误",
@@ -228,12 +303,11 @@ private fun PlayerInfoSection(
 
     val src = state.playbackSource
     if (src == null) {
-        Card {
+        PlayerSettingGroup {
             Text(
                 text = if (state.isPreparing) "正在加载播放信息" else "暂无播放信息",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(16.dp)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         return
@@ -287,178 +361,55 @@ private fun PlayerInfoSection(
 }
 
 @Composable
-private fun SheetSectionTitle(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleMedium,
-        color = MaterialTheme.colorScheme.primary
-    )
-}
-
-@Composable
-private fun SheetChoiceCard(
-    title: String,
-    subtitle: String,
-    currentValue: Int,
-    options: List<Int>,
-    label: (Int) -> String,
-    onSelect: (Int) -> Unit
-) {
-    Card {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                options.forEach { option ->
-                    FilterChip(
-                        selected = option == currentValue,
-                        onClick = { onSelect(option) },
-                        label = { Text(label(option)) }
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SheetChoiceCard(
-    title: String,
-    subtitle: String,
+private fun GestureSpeedSetting(
     currentValue: Float,
-    options: List<Float>,
     onSelect: (Float) -> Unit
 ) {
+    val options = playbackSpeedOptions
     val idx = options.indexOfFirst { it == currentValue }.coerceAtLeast(0)
-    var dragIdx by remember { mutableStateOf<Int?>(null) }
+    var dragIdx by remember(currentValue) { mutableStateOf<Int?>(null) }
     val displayIdx = dragIdx ?: idx
-    Card {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+    PlayerSettingGroup(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        PlayerSettingHeader(
+            title = "长按倍速",
+            description = "长按临时加速，松手恢复",
+            value = playbackSpeedLabels[displayIdx]
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
             Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
+                text = playbackSpeedLabels.first(),
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Text(
-                text = formatSpeed(options[displayIdx]),
-                style = MaterialTheme.typography.titleMedium
-            )
-
-            Slider(
+            PlayerSettingSlider(
                 value = displayIdx.toFloat(),
                 onValueChange = { raw ->
                     dragIdx = raw.roundToInt().coerceIn(0, options.lastIndex)
                 },
                 onValueChangeFinished = {
-                    val finalIdx = dragIdx ?: return@Slider
-                    onSelect(options[finalIdx])
+                    dragIdx?.let { onSelect(options[it]) }
                     dragIdx = null
                 },
                 valueRange = 0f..options.lastIndex.toFloat(),
                 steps = (options.size - 2).coerceAtLeast(0),
-                colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colorScheme.primary,
-                    activeTrackColor = MaterialTheme.colorScheme.primary,
-                    inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant
-                ),
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .weight(1f)
+                    .semantics {
+                        contentDescription = "长按倍速"
+                        stateDescription = playbackSpeedLabels[displayIdx]
+                    }
             )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = formatSpeed(options.first()),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = formatSpeed(options.last()),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Text(
+                text = playbackSpeedLabels.last(),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
-}
-
-@Composable
-private fun VideoCdnModeDialog(
-    currentMode: VideoCdnMode,
-    onDismiss: () -> Unit,
-    onSelect: (VideoCdnMode) -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("选择 CDN") },
-        text = {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 360.dp)
-            ) {
-                items(VideoCdnMode.entries, key = { it.name }) { mode ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelect(mode) }
-                            .padding(vertical = 12.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = mode.label,
-                                style = MaterialTheme.typography.bodyLarge
-                            )
-                            if (mode == currentMode) {
-                                Icon(
-                                    imageVector = MaterialSymbols.OutlinedFilled.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                        Text(
-                            text = mode.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
-            }
-        }
-    )
 }
 
 @Composable
@@ -466,35 +417,31 @@ private fun SheetInfoGroup(
     title: String,
     rows: List<Pair<String, String>>
 ) {
-    Card {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall
-            )
-            rows.forEach { (label, value) ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(0.36f)
-                    )
-                    Text(
-                        text = value,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(0.64f)
-                    )
-                }
+    PlayerSettingGroup {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+        rows.forEach { (label, value) ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(0.3f)
+                )
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.weight(0.7f)
+                )
             }
         }
     }

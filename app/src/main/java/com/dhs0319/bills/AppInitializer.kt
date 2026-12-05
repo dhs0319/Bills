@@ -2,8 +2,11 @@ package com.dhs0319.bills
 
 import android.content.Context
 import android.content.Intent
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import com.dhs0319.bills.core.common.log.Logger
 import com.dhs0319.bills.core.settings.AppSettings
+import com.dhs0319.bills.core.model.PlaybackState
 import com.dhs0319.bills.core.auth.CacheManager
 import com.dhs0319.bills.core.feed.FeedRepository
 import com.dhs0319.bills.core.playback.StreamPlaybackSession
@@ -15,6 +18,8 @@ import com.dhs0319.bills.infra.crypto.TicketGenerator
 import com.dhs0319.bills.infra.network.dns.BiliDns
 import com.dhs0319.bills.infra.player.PlayerEngine
 import com.dhs0319.bills.playback.PlaybackService
+import com.dhs0319.bills.playback.BackgroundAudioPlayback
+import com.dhs0319.bills.playback.allowsBackgroundPlayback
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -135,20 +140,43 @@ class AppInitializer @Inject constructor(
     }
 
     private fun observePlaybackService() {
-        initScope.launch {
+        initScope.launch(Dispatchers.Main.immediate) {
+            val audioPlayback = BackgroundAudioPlayback()
+            var serviceStarted = false
             combine(
-                playerEngine.currentSource.map { it != null },
-                appSettings.state.map { it.playback.backgroundPlayback }
-            ) { hasSource, backgroundPlayback ->
-                hasSource && backgroundPlayback
+                playerEngine.currentSource,
+                appSettings.state.map { it.playback }.distinctUntilChanged { old, new ->
+                    old.backgroundPlayback == new.backgroundPlayback &&
+                        old.backgroundAudioPlayback == new.backgroundAudioPlayback
+                },
+                ProcessLifecycleOwner.get().lifecycle.currentStateFlow
+                    .map { it.isAtLeast(Lifecycle.State.STARTED) }.distinctUntilChanged(),
+                playerEngine.playbackState.distinctUntilChanged { old, new ->
+                    old.playWhenReady == new.playWhenReady &&
+                        (old.playbackState == PlaybackState.Ended) == (new.playbackState == PlaybackState.Ended) &&
+                        (old.errorMessage == null) == (new.errorMessage == null)
+                }
+            ) { source, prefs, isForeground, _ ->
+                Triple(source, prefs, isForeground)
             }
-                .distinctUntilChanged()
-                .collect { shouldStart ->
-                    val intent = Intent(context, PlaybackService::class.java)
-                    if (shouldStart) {
-                        context.startService(intent)
-                    } else {
-                        context.stopService(intent)
+                .collect { (source, prefs, isForeground) ->
+                    val shouldStart = source.allowsBackgroundPlayback(prefs)
+                    if (serviceStarted != shouldStart) {
+                        val intent = Intent(context, PlaybackService::class.java)
+                        if (shouldStart) context.startService(intent) else context.stopService(intent)
+                        serviceStarted = shouldStart
+                    }
+                    val state = playerEngine.playbackState.value
+                    when (audioPlayback.update(
+                        source = source,
+                        playWhenReady = state.playWhenReady,
+                        enabled = prefs.backgroundAudioPlayback,
+                        isForeground = isForeground,
+                        canResume = state.playbackState != PlaybackState.Ended && state.errorMessage == null
+                    )) {
+                        true -> playerEngine.play()
+                        false -> playerEngine.pause()
+                        null -> Unit
                     }
                 }
         }

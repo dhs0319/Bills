@@ -150,10 +150,17 @@ fun AudioVideoSettingsScreen(
             )
 
             SettingSwitch(
-                title = "后台播放",
-                subtitle = "退出页面或切到后台后继续播放，并显示系统通知",
+                title = "后台视频播放",
+                subtitle = "切到后台或锁屏后继续播放视频",
                 checked = playerSettings.playback.backgroundPlayback,
                 onCheckedChange = viewModel::updateBackgroundPlayback
+            )
+
+            SettingSwitch(
+                title = "后台音频播放",
+                subtitle = "切到后台或锁屏后继续播放音频",
+                checked = playerSettings.playback.backgroundAudioPlayback,
+                onCheckedChange = viewModel::updateBackgroundAudioPlayback
             )
 
             SettingSwitch(

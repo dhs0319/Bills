@@ -15,15 +15,18 @@ import androidx.compose.foundation.gestures.animateTo
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,6 +66,7 @@ internal fun DetailSelectionPanel(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    showTitle: Boolean = false,
     content: @Composable (close: (() -> Unit) -> Unit) -> Unit
 ) {
     val state = remember { AnchoredDraggableState(PanelPosition.Hidden) }
@@ -199,15 +203,28 @@ internal fun DetailSelectionPanel(
             color = containerColor
         ) {
             Column(Modifier.fillMaxSize()) {
-                Box(Modifier.fillMaxWidth().height(48.dp)) {
+                Box(Modifier.fillMaxWidth().height(if (showTitle) 16.dp else 48.dp)) {
                     Box(
                         Modifier
                             .align(Alignment.Center)
                             .size(width = 32.dp, height = 4.dp)
                             .background(MaterialTheme.colorScheme.onSurfaceVariant, RoundedCornerShape(2.dp))
                     )
-                    IconButton(onClick = dismiss, modifier = Modifier.align(Alignment.CenterEnd)) {
-                        Icon(MaterialSymbols.OutlinedFilled.Close, contentDescription = "关闭面板")
+                    if (!showTitle) {
+                        IconButton(onClick = dismiss, modifier = Modifier.align(Alignment.CenterEnd)) {
+                            Icon(MaterialSymbols.OutlinedFilled.Close, contentDescription = "关闭面板")
+                        }
+                    }
+                }
+                if (showTitle) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        IconButton(onClick = dismiss) {
+                            Icon(MaterialSymbols.OutlinedFilled.Close, contentDescription = "关闭面板")
+                        }
                     }
                 }
                 Box(Modifier.fillMaxWidth().weight(1f)) {

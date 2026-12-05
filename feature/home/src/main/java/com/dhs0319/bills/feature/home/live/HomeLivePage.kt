@@ -1,7 +1,6 @@
 package com.dhs0319.bills.feature.home.live
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,7 +37,6 @@ import com.dhs0319.bills.core.designsystem.component.VideoGridCardSkeletonStyle
 import com.dhs0319.bills.core.designsystem.component.UpListRow
 import com.dhs0319.bills.core.model.LiveRecommendItem
 import com.dhs0319.bills.core.model.LiveRoute
-import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.designsystem.component.UploaderBadge
 
 private val liveCoverMetadataBrush = Brush.verticalGradient(
@@ -52,7 +50,6 @@ fun HomeLivePage(
     isActive: Boolean,
     refreshRequest: Int,
     onOpenLive: (LiveRoute) -> Unit,
-    onOpenSpace: (SpaceRoute) -> Unit,
     gridState: LazyStaggeredGridState = rememberLazyStaggeredGridState(),
     viewModel: HomeLiveViewModel = hiltViewModel()
 ) {
@@ -89,8 +86,7 @@ fun HomeLivePage(
     ) { item ->
         LiveRecommendCard(
             item = item,
-            onClick = { onOpenLive(item.route) },
-            onOpenSpace = onOpenSpace
+            onClick = { onOpenLive(item.route) }
         )
     }
 }
@@ -98,8 +94,7 @@ fun HomeLivePage(
 @Composable
 private fun LiveRecommendCard(
     item: LiveRecommendItem,
-    onClick: () -> Unit,
-    onOpenSpace: (SpaceRoute) -> Unit
+    onClick: () -> Unit
 ) {
     Card(
         onClick = onClick,
@@ -118,7 +113,6 @@ private fun LiveRecommendCard(
             }
 
             Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-                val spaceRoute = item.spaceRoute
                 Text(
                     text = item.title,
                     maxLines = 2,
@@ -129,12 +123,7 @@ private fun LiveRecommendCard(
                 item.ownerName?.takeIf(String::isNotBlank)?.let { ownerName ->
                     Spacer(modifier = Modifier.height(4.dp))
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(
-                                if (spaceRoute == null) Modifier
-                                else Modifier.clickable { onOpenSpace(spaceRoute) }
-                            ),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {

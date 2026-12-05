@@ -46,6 +46,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -129,6 +133,7 @@ private fun SearchFiltersPanel(
     modifier: Modifier
 ) {
     val orderedFilters = remember(filters) { filters.sortedBy { !it.isSortFilter } }
+    val scrollState = rememberScrollState()
     val colors = MaterialTheme.colorScheme
     val chipColors = FilterChipDefaults.filterChipColors(
         containerColor = colors.surfaceContainerHighest,
@@ -145,7 +150,35 @@ private fun SearchFiltersPanel(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .drawWithContent {
+                    drawContent()
+                    val maxScroll = scrollState.maxValue
+                    val inset = 8.dp.toPx()
+                    val trackHeight = size.height - inset * 2
+                    if (maxScroll > 0 && trackHeight > 0f) {
+                        val width = 3.dp.toPx()
+                        val left = size.width - width - 4.dp.toPx()
+                        val thumbHeight = (trackHeight * size.height / (size.height + maxScroll))
+                            .coerceAtLeast(24.dp.toPx())
+                            .coerceAtMost(trackHeight)
+                        val thumbOffset = (trackHeight - thumbHeight) *
+                            scrollState.value.coerceIn(0, maxScroll).toFloat() / maxScroll
+                        val cornerRadius = CornerRadius(width / 2)
+                        drawRoundRect(
+                            color = colors.onSurfaceVariant.copy(alpha = 0.12f),
+                            topLeft = Offset(left, inset),
+                            size = Size(width, trackHeight),
+                            cornerRadius = cornerRadius
+                        )
+                        drawRoundRect(
+                            color = colors.onSurfaceVariant.copy(alpha = 0.5f),
+                            topLeft = Offset(left, inset + thumbOffset),
+                            size = Size(width, thumbHeight),
+                            cornerRadius = cornerRadius
+                        )
+                    }
+                }
+                .verticalScroll(scrollState)
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {

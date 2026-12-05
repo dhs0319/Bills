@@ -25,7 +25,6 @@ data class DownloadPlaybackState(
     val isPlaying: Boolean = false,
     val playWhenReady: Boolean = false,
     val playbackStatus: DownloadPlaybackStatus = DownloadPlaybackStatus.IDLE,
-    val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val speed: Float = 1f,
     val seekEventId: Long = 0L,

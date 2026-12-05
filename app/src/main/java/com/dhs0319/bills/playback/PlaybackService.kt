@@ -16,6 +16,8 @@ import androidx.media3.session.MediaSession
 import androidx.media3.ui.PlayerNotificationManager
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
+import coil3.request.Disposable
+import coil3.request.allowHardware
 import coil3.toBitmap
 import com.dhs0319.bills.MainActivity
 import com.dhs0319.bills.R
@@ -46,12 +48,32 @@ class PlaybackService : Service() {
     private var mediaSession: MediaSession? = null
     private var notificationManager: PlayerNotificationManager? = null
     private var isForeground = false
+    private var artworkUrl: String? = null
+    private var artworkBitmap: Bitmap? = null
+    private var artworkRequest: Disposable? = null
+    private var artworkCallback: PlayerNotificationManager.BitmapCallback? = null
+    private val contentIntent: PendingIntent by lazy {
+        PendingIntent.getActivity(
+            this,
+            CONTENT_REQ_OPEN,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
 
     override fun onCreate() {
         super.onCreate()
         notificationManager = buildNotificationManager()
         scope.launch {
             playerEngine.player.collect(::bindPlayer)
+        }
+        scope.launch {
+            playerEngine.currentSource.collect {
+                updateActionMode()
+                notificationManager?.invalidate()
+            }
         }
         scope.launch {
             playbackSession.sessionState
@@ -63,7 +85,6 @@ class PlaybackService : Service() {
                         old.isPlaying == new.isPlaying
                 }
                 .collect {
-                    mediaSession?.setSessionActivity(createContentIntent())
                     updateActionMode()
                     notificationManager?.invalidate()
                 }
@@ -82,11 +103,24 @@ class PlaybackService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        playbackSession.close()
+        stopPlayback()
         stopSelf()
     }
 
+    private fun stopPlayback() {
+        if (playerEngine.currentSource.value?.isAudioOnly == true) {
+            playerEngine.stopForReuse()
+        } else {
+            playbackSession.close()
+        }
+    }
+
     override fun onDestroy() {
+        artworkRequest?.dispose()
+        artworkRequest = null
+        artworkBitmap = null
+        artworkUrl = null
+        artworkCallback = null
         notificationManager?.setPlayer(null)
         notificationManager = null
         mediaSession?.release()
@@ -109,13 +143,10 @@ class PlaybackService : Service() {
             return
         }
         val currentSession = mediaSession
-        val contentIntent = createContentIntent()
         if (currentSession == null) {
-            val builder = MediaSession.Builder(this, player)
-            if (contentIntent != null) {
-                builder.setSessionActivity(contentIntent)
-            }
-            mediaSession = builder.build()
+            mediaSession = MediaSession.Builder(this, player)
+                .setSessionActivity(contentIntent)
+                .build()
         } else {
             currentSession.setPlayer(player)
             currentSession.setSessionActivity(contentIntent)
@@ -152,20 +183,13 @@ class PlaybackService : Service() {
             return currentTitle()
         }
 
-        override fun createCurrentContentIntent(player: Player) = createContentIntent()
+        override fun createCurrentContentIntent(player: Player) = contentIntent
 
         override fun getCurrentContentText(player: Player): CharSequence? {
-            if (isLivePlayback()) {
+            if (playerEngine.currentSource.value?.isAudioOnly != true) {
                 val subtitle = playbackSession.sessionState.value.subtitle
                 subtitle?.takeIf(String::isNotBlank)?.let { return it }
-                return player.currentMediaItem
-                    ?.mediaMetadata
-                    ?.artist
-                    ?.toString()
-                    ?.takeIf(String::isNotBlank)
             }
-            val subtitle = playbackSession.sessionState.value.subtitle
-            subtitle?.takeIf(String::isNotBlank)?.let { return it }
             return player.currentMediaItem
                 ?.mediaMetadata
                 ?.artist
@@ -181,14 +205,29 @@ class PlaybackService : Service() {
             player: Player,
             callback: PlayerNotificationManager.BitmapCallback
         ): Bitmap? {
-            val coverUrl = currentLargeIconUrl() ?: return null
-            SingletonImageLoader.get(this@PlaybackService).enqueue(
+            val coverUrl = currentLargeIconUrl()
+            artworkCallback = callback
+            if (coverUrl == artworkUrl) return artworkBitmap
+            artworkRequest?.dispose()
+            artworkRequest = null
+            artworkUrl = coverUrl
+            artworkBitmap = null
+            if (coverUrl == null) return null
+            artworkRequest = SingletonImageLoader.get(this@PlaybackService).enqueue(
                 ImageRequest.Builder(this@PlaybackService)
                     .data(coverUrl)
+                    .size(256)
+                    .allowHardware(false)
                     .listener(
                         onSuccess = { _, result ->
-                            callback.onBitmap(result.image.toBitmap())
+                            if (artworkUrl == coverUrl) {
+                                val bitmap = result.image.toBitmap()
+                                artworkBitmap = bitmap
+                                artworkCallback?.onBitmap(bitmap)
+                                artworkCallback = null
+                            }
                         },
+                        onError = { _, _ -> if (artworkUrl == coverUrl) artworkUrl = null },
                     )
                     .build()
             )
@@ -220,24 +259,17 @@ class PlaybackService : Service() {
                 isForeground = false
             }
             if (dismissedByUser) {
-                playbackSession.close()
+                stopPlayback()
             }
             stopSelf()
         }
     }
 
-    private fun createContentIntent(): PendingIntent? {
-        return PendingIntent.getActivity(
-            this,
-            CONTENT_REQ_OPEN,
-            Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-    }
-
     private fun currentTitle(): String {
+        if (playerEngine.currentSource.value?.isAudioOnly == true) {
+            return playerEngine.player.value?.currentMediaItem?.mediaMetadata?.title
+                ?.toString()?.takeIf(String::isNotBlank) ?: "音频播放"
+        }
         val liveTarget = playbackSession.sessionState.value.target as? StreamPlaybackTarget.Live
         if (liveTarget != null) {
             return liveTarget.route.title?.takeIf(String::isNotBlank)
@@ -272,6 +304,9 @@ class PlaybackService : Service() {
     }
 
     private fun currentLargeIconUrl(): String? {
+        if (playerEngine.currentSource.value?.isAudioOnly == true) {
+            return coverThumbnailUrl(playerEngine.player.value?.currentMediaItem?.mediaMetadata?.artworkUri?.toString())
+        }
         return when (val target = playbackSession.sessionState.value.target) {
             is StreamPlaybackTarget.Live -> coverThumbnailUrl(target.route.cover)
             is StreamPlaybackTarget.Video -> coverThumbnailUrl(playbackSession.sessionState.value.cover)
@@ -280,6 +315,7 @@ class PlaybackService : Service() {
     }
 
     private fun isLivePlayback(): Boolean {
+        if (playerEngine.currentSource.value?.isAudioOnly == true) return false
         return playbackSession.sessionState.value.target is StreamPlaybackTarget.Live ||
             playerEngine.currentSource.value is EngineSource.LiveFlv
     }

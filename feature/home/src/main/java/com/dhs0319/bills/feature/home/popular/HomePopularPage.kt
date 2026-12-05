@@ -1,6 +1,5 @@
 package com.dhs0319.bills.feature.home.popular
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,7 +31,6 @@ import com.dhs0319.bills.core.designsystem.component.WatchLaterMoreMenu
 import com.dhs0319.bills.core.designsystem.component.rememberHorizontalVideoCardColumnCount
 import com.dhs0319.bills.core.designsystem.component.showAppToast
 import com.dhs0319.bills.core.model.PopularVideoItem
-import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.feature.home.paging.HomeMediaGrid
 
@@ -41,7 +39,6 @@ fun HomePopularPage(
     isActive: Boolean,
     refreshRequest: Int,
     onOpenVideo: (VideoTarget) -> Unit,
-    onOpenSpace: (SpaceRoute) -> Unit,
     gridState: LazyStaggeredGridState = rememberLazyStaggeredGridState(),
     viewModel: HomePopularViewModel = hiltViewModel()
 ) {
@@ -84,7 +81,6 @@ fun HomePopularPage(
             item = item,
             isTablet = isTablet,
             onOpenVideo = { onOpenVideo(item.target) },
-            onOpenSpace = onOpenSpace,
             onAddToWatchLater = { viewModel.addToWatchLater(item.aid) }
         )
     }
@@ -95,7 +91,6 @@ private fun PopularVideoCard(
     item: PopularVideoItem,
     isTablet: Boolean,
     onOpenVideo: () -> Unit,
-    onOpenSpace: (SpaceRoute) -> Unit,
     onAddToWatchLater: () -> Unit
 ) {
     val publishTime = item.publishTimeText
@@ -121,11 +116,8 @@ private fun PopularVideoCard(
                     )
                 }
                 if (item.ownerName.isNotBlank()) {
-                    val ownerModifier = item.spaceRoute?.let { route ->
-                        Modifier.clickable { onOpenSpace(route) }
-                    } ?: Modifier
                     Row(
-                        modifier = ownerModifier.weight(1f, fill = false),
+                        modifier = Modifier.weight(1f, fill = false),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {

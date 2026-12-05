@@ -245,6 +245,7 @@ class AppSettings @Inject constructor(
     private val autoPlayKey = booleanPreferencesKey("auto_play")
     private val autoPlayNextPartKey = booleanPreferencesKey("auto_play_next_part")
     private val bgPlayKey = booleanPreferencesKey("bg_play")
+    private val bgAudioPlayKey = booleanPreferencesKey("bg_audio_play")
     private val inAppMiniPlayerKey = booleanPreferencesKey("in_app_mini_player")
     private val autoRotateFullscreenKey = booleanPreferencesKey("auto_rotate_fullscreen")
     private val gestureSpeedKey = floatPreferencesKey("gesture_speed")
@@ -278,6 +279,19 @@ class AppSettings @Inject constructor(
     val needTrial: Flow<Boolean> = context.appSettingsDataStore.data.map { it[needTrialKey] ?: false }
     val preferredCodec: Flow<Int> = context.appSettingsDataStore.data.map { it[preferredCodecKey] ?: 2 }
     val enableWebPlayback: Flow<Boolean> = context.appSettingsDataStore.data.map { it[enableWebPlaybackKey] ?: false }
+    val playbackApiSettings: Flow<PlaybackApiSettings> = context.appSettingsDataStore.data.map { prefs ->
+        PlaybackApiSettings(
+            enableHdrAnd8k = prefs[enableHdrAnd8kKey] ?: false,
+            needTrial = prefs[needTrialKey] ?: false,
+            preferredCodec = prefs[preferredCodecKey] ?: 2,
+            forceHost = prefs[forceHostKey] ?: 0,
+            enableWebPlayback = prefs[enableWebPlaybackKey] ?: false
+        )
+    }
+    val backgroundAudioPlayback: Flow<Boolean> = context.appSettingsDataStore.data
+        .map { it[bgAudioPlayKey] ?: defaultPlaybackPrefs.backgroundAudioPlayback }
+        .distinctUntilChanged()
+
     // 播放偏好和外观 推荐等设置一样都属于持久偏好，不在这里做会话态缓存
     val state: Flow<PlayerSettingsState> = context.appSettingsDataStore.data.map { prefs ->
         PlayerSettingsState(
@@ -289,6 +303,7 @@ class AppSettings @Inject constructor(
                 autoPlay = prefs[autoPlayKey] ?: defaultPlaybackPrefs.autoPlay,
                 autoPlayNextPart = prefs[autoPlayNextPartKey] ?: defaultPlaybackPrefs.autoPlayNextPart,
                 backgroundPlayback = prefs[bgPlayKey] ?: defaultPlaybackPrefs.backgroundPlayback,
+                backgroundAudioPlayback = prefs[bgAudioPlayKey] ?: defaultPlaybackPrefs.backgroundAudioPlayback,
                 inAppMiniPlayer = prefs[inAppMiniPlayerKey] ?: defaultPlaybackPrefs.inAppMiniPlayer,
                 reportPlayback = prefs[reportPlaybackKey] ?: defaultPlaybackPrefs.reportPlayback,
                 preferSoftwareDecode = prefs[preferSoftDecKey]
@@ -386,6 +401,10 @@ class AppSettings @Inject constructor(
 
     suspend fun setBackgroundPlayback(enabled: Boolean) {
         context.appSettingsDataStore.edit { it[bgPlayKey] = enabled }
+    }
+
+    suspend fun setBackgroundAudioPlayback(enabled: Boolean) {
+        context.appSettingsDataStore.edit { it[bgAudioPlayKey] = enabled }
     }
 
     suspend fun setInAppMiniPlayer(enabled: Boolean) {

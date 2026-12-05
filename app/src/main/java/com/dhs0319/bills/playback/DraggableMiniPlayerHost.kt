@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -51,6 +52,8 @@ private class SettleJobHolder {
 @Composable
 internal fun DraggableMiniPlayerHost(
     modifier: Modifier = Modifier,
+    width: Dp = miniPlayerWidth,
+    aspectRatio: Float = miniPlayerAspectRatio,
     content: @Composable () -> Unit
 ) {
     BoxWithConstraints(
@@ -62,9 +65,9 @@ internal fun DraggableMiniPlayerHost(
         val layoutDir = LocalLayoutDirection.current
         val scope = rememberCoroutineScope()
         val decay = rememberSplineBasedDecay<Float>()
-        val playerWidthPx = with(density) { miniPlayerWidth.roundToPx() }
-        val playerHeightPx = remember(playerWidthPx) {
-            (playerWidthPx / miniPlayerAspectRatio).roundToInt()
+        val playerWidthPx = with(density) { width.roundToPx() }
+        val playerHeightPx = remember(playerWidthPx, aspectRatio) {
+            (playerWidthPx / aspectRatio).roundToInt()
         }
         val hostWidthPx = with(density) { maxWidth.roundToPx() }
         val hostHeightPx = with(density) { maxHeight.roundToPx() }
@@ -154,8 +157,8 @@ internal fun DraggableMiniPlayerHost(
                         else -> Rect.Zero
                     }
                 }
-                .width(miniPlayerWidth)
-                .aspectRatio(miniPlayerAspectRatio)
+                .width(width)
+                .aspectRatio(aspectRatio)
                 .draggable2D(
                     state = dragState,
                     startDragImmediately = isSettling,

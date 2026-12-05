@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.dhs0319.bills.core.settings.AppSettings
 import com.dhs0319.bills.core.playback.LivePlaybackController
 import com.dhs0319.bills.core.playback.StreamPlaybackSession
+import com.dhs0319.bills.core.playback.VideoPlaybackController
 import com.dhs0319.bills.core.model.LiveRoute
 import com.dhs0319.bills.core.model.PlaybackState
 import com.dhs0319.bills.core.model.StreamPlaybackSessionState
@@ -24,6 +25,7 @@ import javax.inject.Inject
 @HiltViewModel
 class PlaybackHostViewModel @Inject constructor(
     private val playbackSession: StreamPlaybackSession,
+    private val videoPlaybackController: VideoPlaybackController,
     private val livePlaybackController: LivePlaybackController,
     playerSettings: AppSettings
 ) : ViewModel() {
@@ -109,7 +111,8 @@ class PlaybackHostViewModel @Inject constructor(
     }
 
     fun togglePlayPause() {
-        if (sessionState.value.isPlaying) {
+        val state = sessionState.value
+        if (state.playWhenReady && state.playbackState != PlaybackState.Ended && state.playerError == null) {
             shouldResumeAfterBackgroundPause = false
             playbackSession.pause()
         } else {
@@ -129,6 +132,10 @@ class PlaybackHostViewModel @Inject constructor(
     fun onReturnForeground() {
         if (!shouldResumeAfterBackgroundPause) return
         shouldResumeAfterBackgroundPause = false
+        if (
+            currentTarget.value is StreamPlaybackTarget.Video &&
+            videoPlaybackController.sleepTimerState.value.hasExpired
+        ) return
         if (currentTarget.value != null && !sessionState.value.playWhenReady) {
             playbackSession.play()
         }

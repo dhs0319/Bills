@@ -24,13 +24,13 @@ class DynamicUnreadViewModel @Inject constructor(
     private val isActive = MutableStateFlow(false)
     private val _badge = MutableStateFlow<ImUnreadBadge>(ImUnreadBadge.None)
     val badge = _badge.asStateFlow()
-    private var latestCount = 0L
+    private var latestUnread: ImUnreadBadge = ImUnreadBadge.None
     private var isBadgeDismissed = false
 
     init {
         viewModelScope.launch {
             authRepo.currentMidFlow.collectLatest account@{ mid ->
-                latestCount = 0L
+                latestUnread = ImUnreadBadge.None
                 isBadgeDismissed = false
                 _badge.value = ImUnreadBadge.None
                 if (mid <= 0L) return@account
@@ -66,17 +66,19 @@ class DynamicUnreadViewModel @Inject constructor(
 
     private suspend fun refresh(mid: Long) {
         try {
-            val count = dynamicRepo.fetchUnreadCount()
+            val unread = dynamicRepo.fetchUnreadBadge()
             if (!canRefresh(mid)) return
 
-            // A count the server still reports after the tab was opened stays dismissed.
-            if (count == 0L || count > latestCount) isBadgeDismissed = false
-            latestCount = count
-            _badge.value = if (count > 0L && !isBadgeDismissed) {
-                ImUnreadBadge.Count(count, if (count > 99L) "99+" else count.toString())
-            } else {
-                ImUnreadBadge.None
+            val previousUnread = latestUnread
+            val hasNewUnread = when {
+                previousUnread is ImUnreadBadge.Count && unread is ImUnreadBadge.Count ->
+                    unread.count > previousUnread.count
+                else -> unread != previousUnread
             }
+            // The same indicator stays dismissed after the dynamic tab was opened.
+            if (unread == ImUnreadBadge.None || hasNewUnread) isBadgeDismissed = false
+            latestUnread = unread
+            _badge.value = if (isBadgeDismissed) ImUnreadBadge.None else unread
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {

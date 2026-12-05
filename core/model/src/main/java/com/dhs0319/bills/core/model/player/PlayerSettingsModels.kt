@@ -14,21 +14,21 @@ enum class PlayerBufferProfile(
         minBufferMs = 2_000,
         maxBufferMs = 15_000,
         playBufferMs = 250,
-        rebufferMs = 500,
+        rebufferMs = 1_500,
         backBufferMs = 2_000
     ),
     Balanced(
         minBufferMs = 5_000,
         maxBufferMs = 20_000,
         playBufferMs = 500,
-        rebufferMs = 1_000,
+        rebufferMs = 2_000,
         backBufferMs = 5_000
     ),
     Stable(
         minBufferMs = 10_000,
         maxBufferMs = 30_000,
         playBufferMs = 750,
-        rebufferMs = 1_500,
+        rebufferMs = 3_000,
         backBufferMs = 5_000
     )
 }
@@ -43,9 +43,9 @@ enum class VideoCdnMode(
     val label: String,
     val description: String
 ) {
-    BaseUrl("基础 URL（不推荐）", "直接使用服务端原始 base_url"),
-    Backup1("备用 URL 1", "直接使用服务端第一个备用线路"),
-    Backup2("备用 URL 2", "直接使用服务端第二个备用线路"),
+    BaseUrl("基础 URL", "使用服务端原始base_url（不推荐）"),
+    Backup1("备用 URL 1", "使用服务端第一个备用线路"),
+    Backup2("备用 URL 2", "使用服务端第二个备用线路"),
     Ali("Ali", "阿里云 (推荐)"),
     Alib("Alib", "阿里云"),
     Alio1("Alio1", "阿里云"),
@@ -97,7 +97,8 @@ enum class VideoCdnMode(
 data class PlayerPlaybackPrefs(
     val autoPlay: Boolean = false,
     val autoPlayNextPart: Boolean = false,
-    val backgroundPlayback: Boolean = true,
+    val backgroundPlayback: Boolean = false,
+    val backgroundAudioPlayback: Boolean = false,
     val inAppMiniPlayer: Boolean = true,
     val reportPlayback: Boolean = true,
     val preferSoftwareDecode: Boolean = false,

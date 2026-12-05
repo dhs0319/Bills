@@ -1,19 +1,17 @@
 package com.dhs0319.bills.infra.player
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
-import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -29,21 +27,27 @@ import com.dhs0319.bills.core.model.PlaybackProgress
 import com.dhs0319.bills.core.model.PlaybackState
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.math.max
+import java.util.concurrent.TimeUnit
 
 @Suppress("UnsafeOptInUsageError")
 @UnstableApi
@@ -54,7 +58,12 @@ class Media3PlayerEngine @Inject constructor(
 ) : PlayerEngine {
 
     private val appContext = context.applicationContext
-    private val videoOkHttpClient = okHttpClient
+    private val videoOkHttpClient = okHttpClient.newBuilder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        // Media3 owns retries and terminal errors; individual media calls must not show a global outage popup.
+        .eventListener(EventListener.NONE)
+        .build()
 
     private val _player = MutableStateFlow<Player?>(null)
     override val player: StateFlow<Player?> = _player.asStateFlow()
@@ -71,27 +80,12 @@ class Media3PlayerEngine @Inject constructor(
     private var videoDecoderName: String? = null
     private var audioDecoderName: String? = null
     private var firstFrameSeq = 0L
-    private var lastEventsPlaybackState = Player.STATE_IDLE
-    private var lastEventsIsPlaying = false
-    private var progressJob: Job? = null
-    private val downloadSpeedLock = Any()
-    private var speedWindowBytes = 0L
-    private var smoothedSpeedBytesPerSecond = 0.0
-
-    private val downloadSpeedSamplerJob = runtimeScope.launch {
-        while (isActive) {
-            delay(DOWNLOAD_SPEED_SAMPLE_WINDOW_MS)
-            val speedBytesPerSecond = synchronized(downloadSpeedLock) {
-                val bytes = speedWindowBytes
-                speedWindowBytes = 0L
-                val measuredSpeed = bytes * MILLIS_PER_SECOND / DOWNLOAD_SPEED_SAMPLE_WINDOW_MS
-                smoothedSpeedBytesPerSecond +=
-                    (measuredSpeed - smoothedSpeedBytesPerSecond) * DOWNLOAD_SPEED_SMOOTHING_ALPHA
-                smoothedSpeedBytesPerSecond.coerceAtLeast(0.0).toLong()
-            }
-            _downloadSpeedBytesPerSecond.value = speedBytesPerSecond
-        }
-    }
+    private var samplingJob: Job? = null
+    private val speedMeter = TransferSpeedMeter()
+    private var sourceGeneration = 0L
+    private var sourceBuildJob: Job? = null
+    private var playbackCommandVersion = 0L
+    private var activeMetrics: PlaybackMetricsRecorder? = null
 
     private val networkTransferListener = object : TransferListener {
         override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
@@ -104,31 +98,31 @@ class Media3PlayerEngine @Inject constructor(
             isNetwork: Boolean,
             bytesTransferred: Int
         ) {
-            if (!isNetwork || bytesTransferred <= 0) return
-            synchronized(downloadSpeedLock) {
-                speedWindowBytes += bytesTransferred.toLong()
-            }
+            if (isNetwork) speedMeter.addBytes(bytesTransferred)
         }
 
         override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
     }
 
     private val singleFileDashMediaSourceFactory = SingleFileDashMediaSourceFactory(
-        appContext = appContext,
-        okHttpClient = okHttpClient,
-        networkTransferListener = networkTransferListener
+        DashIndexRepository(videoOkHttpClient, DashIndexCache(SystemClock::elapsedRealtime))
     )
 
     private val playerListener = object : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            playbackCommandVersion++
+        }
+
         override fun onPositionDiscontinuity(
             oldPosition: Player.PositionInfo,
             newPosition: Player.PositionInfo,
             reason: Int
         ) {
+            updatePlaybackProgress()
             if (reason.isSeekDiscontinuity()) {
+                activeMetrics?.onSeek(exoPlayer?.playbackState == Player.STATE_READY)
                 updatePlaybackState { it.copy(seekEventSeq = it.seekEventSeq + 1L) }
             }
-            updatePlaybackProgress()
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -136,24 +130,41 @@ class Media3PlayerEngine @Inject constructor(
                 "player error code=${error.errorCodeName} msg=${error.message} " +
                         "videoDec=$videoDecoderName audioDec=$audioDecoderName"
             }
-            // TODO: 出现 decoder reclaimed 等 system-level 错误时重建 player session，当前只记日志不恢复
-            updatePlaybackState { it.copy(errorMessage = error.message) }
+        }
+
+        override fun onPlayerErrorChanged(error: PlaybackException?) {
+            updatePlaybackState { it.copy(errorMessage = error?.let { it.message ?: it.errorCodeName }) }
         }
 
         override fun onRenderedFirstFrame() {
+            activeMetrics?.onFirstFrame()
             firstFrameSeq += 1L
             updatePlaybackState()
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
-            val state = player.playbackState
-            val playing = player.isPlaying
-            if (state != lastEventsPlaybackState || playing != lastEventsIsPlaying) {
-                lastEventsPlaybackState = state
-                lastEventsIsPlaying = playing
+            if (player !== exoPlayer) return
+            activeMetrics?.onState(
+                ready = player.playbackState == Player.STATE_READY,
+                buffering = player.playbackState == Player.STATE_BUFFERING,
+                isPlaying = player.isPlaying,
+                playRequested = player.playWhenReady && player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+            )
+            if (events.containsAny(
+                    Player.EVENT_PLAYBACK_STATE_CHANGED,
+                    Player.EVENT_IS_PLAYING_CHANGED,
+                    Player.EVENT_PLAY_WHEN_READY_CHANGED,
+                    Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED,
+                    Player.EVENT_PLAYBACK_PARAMETERS_CHANGED,
+                    Player.EVENT_VIDEO_SIZE_CHANGED,
+                    Player.EVENT_IS_LOADING_CHANGED,
+                    Player.EVENT_PLAYER_ERROR
+                )) {
+                updatePlaybackProgress()
                 updatePlaybackState()
-                updateProgressPolling()
             }
+            if (events.contains(Player.EVENT_TIMELINE_CHANGED)) updatePlaybackProgress()
+            updateSampling()
         }
     }
     private val analyticsListener = object : AnalyticsListener {
@@ -199,44 +210,71 @@ class Media3PlayerEngine @Inject constructor(
     }
     private var exoPlayer: ExoPlayer? = null
 
+    init {
+        runtimeScope.launch {
+            _downloadSpeedBytesPerSecond.subscriptionCount.collect { updateSampling() }
+        }
+    }
+
     override fun updateConfig(config: PlayerConfig) {
-        val next = normalizeConfig(config)
+        val next = config.normalized()
         if (next == playerConfig && exoPlayer != null) return
 
-        val prev = exoPlayer
-        stopProgressPolling()
+        val speed = exoPlayer?.playbackParameters?.speed ?: 1f
+        release()
         playerConfig = next
-        resetRuntimeState()
-        _currentSource.value = null
         val nextPlayer = buildPlayer(appContext, next)
+        nextPlayer.setPlaybackSpeed(speed)
         exoPlayer = nextPlayer
         _player.value = nextPlayer
-        resetPlaybackFlows()
-        prev?.release()
+        updatePlaybackState()
     }
 
     override suspend fun setSource(
         source: EngineSource,
         startPositionMs: Long?,
         playWhenReady: Boolean,
-        metadata: MediaMetadata?
+        metadata: MediaMetadata?,
+        requestStartedAtMs: Long?
     ) {
-        _currentSource.value = source
+        val player = ensurePlayer()
+        val generation = ++sourceGeneration
+        val commandVersion = playbackCommandVersion
+        val buildStartedAtMs = SystemClock.elapsedRealtime()
+        val metrics = if (Logger.isDebug) {
+            PlaybackMetricsRecorder(SystemClock::elapsedRealtime, requestStartedAtMs ?: buildStartedAtMs)
+        } else null
         try {
-            val player = ensurePlayer()
             val itemMetadata = metadata ?: player.currentMediaItem?.mediaMetadata ?: MediaMetadata.EMPTY
-            firstFrameSeq = 0L
-            val mediaSource = buildMediaSource(source, itemMetadata)
-            player.setMediaSource(mediaSource)
-            if (startPositionMs != null && startPositionMs > 0) {
-                player.seekTo(startPositionMs.coerceAtLeast(0L))
+            val mediaSource = coroutineScope {
+                val job = async(start = CoroutineStart.LAZY) { buildMediaSource(source, itemMetadata, metrics) }
+                sourceBuildJob?.cancel()
+                sourceBuildJob = job
+                try { job.await() } finally { if (sourceBuildJob === job) sourceBuildJob = null }
             }
-            player.playWhenReady = playWhenReady
+            currentCoroutineContext().ensureActive()
+            if (generation != sourceGeneration || player !== exoPlayer) {
+                throw CancellationException("Playback source superseded")
+            }
+            firstFrameSeq = 0L
+            finishMetrics()
+            metrics?.onSourceBuilt(buildStartedAtMs)
+            activeMetrics = metrics
+            _currentSource.value = source
+            player.setWakeMode(if (source.isAudioOnly) C.WAKE_MODE_LOCAL else C.WAKE_MODE_NONE)
+            resetDownloadSpeed()
+            player.setMediaSource(mediaSource, startPositionMs?.coerceAtLeast(0L) ?: C.TIME_UNSET)
+            // A pause/play command during index loading takes precedence over the request.
+            if (commandVersion == playbackCommandVersion) player.playWhenReady = playWhenReady
             player.prepare()
-            updatePlaybackState { it.copy(errorMessage = null) }
             updatePlaybackProgress()
+            updatePlaybackState { it.copy(errorMessage = null) }
+            updateSampling()
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
+            if (generation != sourceGeneration || player !== exoPlayer) {
+                throw CancellationException("Playback source superseded", t)
+            }
             Logger.e(TAG, t) { "set source failed type=${source::class.simpleName} msg=${t.message}" }
             updatePlaybackState { it.copy(errorMessage = t.message ?: "加载媒体源失败") }
             updatePlaybackProgress()
@@ -245,43 +283,60 @@ class Media3PlayerEngine @Inject constructor(
     }
 
     override fun play() {
+        playbackCommandVersion++
         val player = ensurePlayer()
+        if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition()
+        if (player.playerError != null) player.prepare()
         player.play()
         updatePlaybackProgress()
+        updatePlaybackState()
+        updateSampling()
     }
 
     override fun pause() {
+        playbackCommandVersion++
         val player = exoPlayer ?: return
         player.pause()
         updatePlaybackProgress()
+        updatePlaybackState()
+        updateSampling()
     }
 
     override fun setSpeed(speed: Float) {
-        val player = ensurePlayer()
-        player.playbackParameters = PlaybackParameters(speed.coerceIn(0.25f, 3f))
-        updatePlaybackState()
-        // 立即刷新进度采样：弹幕外部时钟在变速/暂停时会以 positionMs 重新锚定，
-        // 若沿用 1 秒轮询的旧采样值会让弹幕时间轴倒退。
+        if (!speed.isFinite()) return
+        val player = exoPlayer ?: return
+        val clampedSpeed = speed.coerceIn(0.25f, 3f)
+        if (player.playbackParameters.speed == clampedSpeed) return
+        player.setPlaybackSpeed(clampedSpeed)
         updatePlaybackProgress()
+        updatePlaybackState()
     }
 
     override fun seekTo(positionMs: Long) {
         val player = exoPlayer ?: return
-        player.seekTo(positionMs.coerceAtLeast(0L))
+        val duration = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+        val target = positionMs.coerceIn(0L, duration)
+        if (target == player.currentPosition) return
+        player.seekTo(target)
         updatePlaybackProgress()
     }
 
     override fun setMediaMetadata(metadata: MediaMetadata) {
         val player = exoPlayer ?: return
         val current = player.currentMediaItem ?: return
+        if (current.mediaMetadata == metadata) return
         val next = current.buildUpon()
             .setMediaMetadata(metadata)
             .build()
         player.replaceMediaItem(player.currentMediaItemIndex, next)
     }
 
-    override fun stopForReuse(resetPosition: Boolean) {
-        stopProgressPolling()
+    override fun stopForReuse() {
+        sourceGeneration++
+        sourceBuildJob?.cancel()
+        sourceBuildJob = null
+        finishMetrics()
+        stopSampling()
         val player = exoPlayer ?: run {
             resetRuntimeState()
             _currentSource.value = null
@@ -290,29 +345,31 @@ class Media3PlayerEngine @Inject constructor(
         }
         resetRuntimeState()
         _currentSource.value = null
-        player.playWhenReady = false
+        player.pause()
         player.stop()
         player.clearMediaItems()
-        if (resetPosition) {
-            player.seekTo(0)
-        }
         resetPlaybackFlows()
     }
 
     override fun release() {
-        stopProgressPolling()
-        val player = exoPlayer ?: return
+        sourceGeneration++
+        sourceBuildJob?.cancel()
+        sourceBuildJob = null
+        finishMetrics()
+        stopSampling()
+        val player = exoPlayer
         resetRuntimeState()
         exoPlayer = null
         _player.value = null
         _currentSource.value = null
         resetPlaybackFlows()
-        player.release()
+        player?.removeListener(playerListener)
+        player?.removeAnalyticsListener(analyticsListener)
+        player?.release()
     }
 
     private fun buildPlayer(context: Context, config: PlayerConfig): ExoPlayer {
         val renderersFactory = DefaultRenderersFactory(context)
-            // .forceDisableMediaCodecAsynchronousQueueing()
             .setEnableDecoderFallback(config.decoderFallback)
             .setMediaCodecSelector(buildCodecSelector(config))
 
@@ -340,7 +397,7 @@ class Media3PlayerEngine @Inject constructor(
                 DecoderMode.Hard -> {
                     val infos = MediaCodecSelector.DEFAULT
                         .getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder)
-                    infos.sortedBy { it.softwareOnly }
+                    infos.sortedBy { if (it.hardwareAccelerated) 0 else if (it.softwareOnly) 2 else 1 }
                 }
 
                 DecoderMode.Soft -> MediaCodecSelector.PREFER_SOFTWARE
@@ -360,37 +417,29 @@ class Media3PlayerEngine @Inject constructor(
 
     private fun buildLoadControl(config: PlayerConfig): DefaultLoadControl {
         return DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
+            .setBufferDurationsMsForStreaming(
                 config.minBufferMs,
                 config.maxBufferMs,
                 config.playBufferMs,
                 config.rebufferMs
             )
-            .setBackBuffer(config.backBufferMs, true)
+            .setBufferDurationsMsForLocalPlayback(1_000, 5_000, 100, 250)
+            .setTargetBufferBytes(32 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholdsForStreaming(false)
+            .setPrioritizeTimeOverSizeThresholdsForLocalPlayback(false)
+            .setBackBuffer(config.backBufferMs, false)
             .build()
-    }
-
-    private fun normalizeConfig(config: PlayerConfig): PlayerConfig {
-        val playMs = max(config.playBufferMs, 0)
-        val rebufMs = max(config.rebufferMs, 0)
-        val minBufMs = max(config.minBufferMs, max(playMs, rebufMs))
-        val maxBufMs = max(config.maxBufferMs, minBufMs)
-        return config.copy(
-            minBufferMs = minBufMs,
-            maxBufferMs = maxBufMs,
-            playBufferMs = playMs,
-            rebufferMs = rebufMs,
-            backBufferMs = max(config.backBufferMs, 0)
-        )
     }
 
     private suspend fun buildMediaSource(
         source: EngineSource,
-        metadata: MediaMetadata
+        metadata: MediaMetadata,
+        metrics: PlaybackMetricsRecorder?
     ): MediaSource {
+        val dataSources = PlaybackDataSources(appContext, videoOkHttpClient, source, networkTransferListener, metrics)
         return when (source) {
             is EngineSource.LiveFlv -> {
-                val mediaSourceFactory = buildProgressiveMediaSourceFactory(source)
+                val mediaSourceFactory = buildProgressiveMediaSourceFactory(dataSources)
                 val item = mediaItem(source.url, metadata)
                     .buildUpon()
                     .setLiveConfiguration(MediaItem.LiveConfiguration.Builder().build())
@@ -399,7 +448,7 @@ class Media3PlayerEngine @Inject constructor(
             }
 
             is EngineSource.LocalMerged -> {
-                val mediaSourceFactory = buildProgressiveMediaSourceFactory(source)
+                val mediaSourceFactory = buildProgressiveMediaSourceFactory(dataSources)
                 val video = mediaSourceFactory.createMediaSource(mediaItem(source.videoUrl, metadata))
                 if (source.audioUrl.isNullOrBlank()) {
                     video
@@ -409,10 +458,10 @@ class Media3PlayerEngine @Inject constructor(
                 }
             }
 
-            is EngineSource.SingleFileDash -> singleFileDashMediaSourceFactory.create(source, metadata)
+            is EngineSource.SingleFileDash -> singleFileDashMediaSourceFactory.create(source, metadata, dataSources)
 
             is EngineSource.Progressive -> {
-                val mediaSourceFactory = buildProgressiveMediaSourceFactory(source)
+                val mediaSourceFactory = buildProgressiveMediaSourceFactory(dataSources)
                 if (source.segments.size == 1) {
                     mediaSourceFactory.createMediaSource(
                         mediaItem(source.segments.first().url, metadata)
@@ -431,18 +480,16 @@ class Media3PlayerEngine @Inject constructor(
         }
     }
 
-    private fun buildProgressiveMediaSourceFactory(source: EngineSource): ProgressiveMediaSource.Factory {
-        val requestSpec = source.toPlaybackRequestSpec()
-        val upstreamFactory = OkHttpDataSource.Factory(videoOkHttpClient)
-            .setUserAgent(requestSpec.userAgent)
-            .setTransferListener(networkTransferListener)
-        if (requestSpec.headers.isNotEmpty()) {
-            upstreamFactory.setDefaultRequestProperties(requestSpec.headers)
-        }
-        return ProgressiveMediaSource.Factory(
-            DefaultDataSource.Factory(appContext, upstreamFactory)
-        )
+    private suspend fun buildProgressiveMediaSourceFactory(dataSources: PlaybackDataSources): ProgressiveMediaSource.Factory =
+        ProgressiveMediaSource.Factory(dataSources.factory())
             .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(1))
+
+    private fun finishMetrics() {
+        activeMetrics?.let { metrics ->
+            metrics.finish()
+            Logger.d(TAG) { "playback diagnostics=${metrics.snapshot()}" }
+        }
+        activeMetrics = null
     }
 
     private fun mediaItem(uri: String, metadata: MediaMetadata): MediaItem {
@@ -475,53 +522,57 @@ class Media3PlayerEngine @Inject constructor(
 
     private fun updatePlaybackProgress() {
         val player = exoPlayer
+        val durationMs = player?.duration?.takeIf { it > 0L } ?: 0L
+        val upperBound = durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
         _playbackProgress.value = PlaybackProgress(
-            positionMs = player?.currentPosition?.coerceAtLeast(0L) ?: 0L,
-            bufferedPositionMs = player?.bufferedPosition?.coerceAtLeast(0L) ?: 0L,
-            durationMs = player?.duration?.takeIf { it > 0L } ?: 0L
+            positionMs = player?.currentPosition?.coerceIn(0L, upperBound) ?: 0L,
+            bufferedPositionMs = player?.bufferedPosition?.coerceIn(0L, upperBound) ?: 0L,
+            durationMs = durationMs
         )
     }
 
-    private fun updateProgressPolling() {
+    private fun updateSampling() {
         val player = exoPlayer
-        val shouldPoll = player != null &&
-            lastEventsIsPlaying &&
-            lastEventsPlaybackState == Player.STATE_READY
-        if (!shouldPoll) {
-            stopProgressPolling()
+        val measureSpeed = player?.isLoading == true && _downloadSpeedBytesPerSecond.subscriptionCount.value > 0
+        speedMeter.setEnabled(measureSpeed, SystemClock.elapsedRealtime())
+        if (!measureSpeed) _downloadSpeedBytesPerSecond.value = 0L
+        if (player == null || (!player.isPlaying && !player.isLoading)) {
+            stopSampling()
             return
         }
-        if (progressJob?.isActive == true) return
-        progressJob?.cancel()
-        progressJob = runtimeScope.launch {
+        if (samplingJob?.isActive == true) return
+        samplingJob = runtimeScope.launch {
             while (isActive) {
-                delay(1_000)
+                delay(SAMPLE_INTERVAL_MS)
                 updatePlaybackProgress()
+                if (speedMeter.enabled) {
+                    _downloadSpeedBytesPerSecond.value = speedMeter.sample(SystemClock.elapsedRealtime())
+                }
             }
         }
     }
 
-    private fun stopProgressPolling() {
-        progressJob?.cancel()
-        progressJob = null
+    private fun stopSampling() {
+        samplingJob?.cancel()
+        samplingJob = null
+        resetDownloadSpeed()
+    }
+
+    private fun resetDownloadSpeed() {
+        speedMeter.setEnabled(false, SystemClock.elapsedRealtime())
+        _downloadSpeedBytesPerSecond.value = 0L
     }
 
     private fun resetPlaybackFlows() {
         _playbackState.value = PlayerPlaybackState()
         _playbackProgress.value = PlaybackProgress()
-        synchronized(downloadSpeedLock) {
-            speedWindowBytes = 0L
-            smoothedSpeedBytesPerSecond = 0.0
-        }
-        _downloadSpeedBytesPerSecond.value = 0L
+        resetDownloadSpeed()
     }
 
     private fun resetRuntimeState() {
         firstFrameSeq = 0L
         videoDecoderName = null
         audioDecoderName = null
-        lastEventsPlaybackState = Player.STATE_IDLE
-        lastEventsIsPlaying = false
     }
 
     private fun Int.toPlaybackState(): PlaybackState {
@@ -540,8 +591,6 @@ class Media3PlayerEngine @Inject constructor(
 
     private companion object {
         const val TAG = "Media3Player"
-        const val MILLIS_PER_SECOND = 1_000.0
-        const val DOWNLOAD_SPEED_SAMPLE_WINDOW_MS = 1_000L
-        const val DOWNLOAD_SPEED_SMOOTHING_ALPHA = 0.35
+        const val SAMPLE_INTERVAL_MS = 1_000L
     }
 }
