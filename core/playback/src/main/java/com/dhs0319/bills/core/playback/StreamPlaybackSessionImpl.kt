@@ -37,6 +37,7 @@ import com.dhs0319.bills.core.model.StreamPlaybackSessionState
 import com.dhs0319.bills.core.model.StreamPlaybackTarget
 import com.dhs0319.bills.core.model.VideoDetailResult
 import com.dhs0319.bills.core.model.VideoPlaybackState
+import com.dhs0319.bills.core.model.VideoSleepTimerState
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.model.VideoCdnMode
 import com.dhs0319.bills.core.model.selectPlaybackCdn
@@ -99,6 +100,10 @@ class StreamPlaybackSessionImpl @Inject constructor(
     override val videoState: StateFlow<VideoPlaybackState> = _videoState.asStateFlow()
     override val playbackProgress: StateFlow<PlaybackProgress> = playerEngine.playbackProgress
     override val downloadSpeedBytesPerSecond: StateFlow<Long> = playerEngine.downloadSpeedBytesPerSecond
+    private val sleepTimer = VideoSleepTimer(runtimeScope, SystemClock::elapsedRealtime) {
+        if (_currentTarget.value is StreamPlaybackTarget.Video) pause()
+    }
+    override val sleepTimerState: StateFlow<VideoSleepTimerState> = sleepTimer.state
     private val prepMu = Mutex()
     private val openId = AtomicLong(0L)
     private var videoLoadScope: CoroutineScope? = null
@@ -208,6 +213,12 @@ class StreamPlaybackSessionImpl @Inject constructor(
             if (_currentTarget.value is StreamPlaybackTarget.Live) {
                 finishLivePlayback(releasePlayer = false)
             }
+            if (
+                sleepTimerState.value.hasExpired &&
+                (_currentTarget.value as? StreamPlaybackTarget.Video)?.target != target
+            ) {
+                setSleepTimer(0)
+            }
             openVideoInternal(target)
         }
     }
@@ -312,6 +323,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
     // StreamPlaybackSession: playback control
     override fun play() {
         if (_currentTarget.value is StreamPlaybackTarget.Video) {
+            if (sleepTimerState.value.hasExpired) setSleepTimer(0)
             nextPlayWhenReady = true
             val state = vodSession.value
             if (state.waitingForPlay) {
@@ -346,6 +358,13 @@ class StreamPlaybackSessionImpl @Inject constructor(
             is StreamPlaybackTarget.Live -> onLivePlayerState(playerEngine.playbackState.value)
             null -> Unit
         }
+    }
+
+    override fun setSleepTimer(minutes: Int, isCustom: Boolean) {
+        sleepTimer.set(
+            minutes = if (_currentTarget.value is StreamPlaybackTarget.Video) minutes else 0,
+            isCustom = isCustom
+        )
     }
 
     override fun seekTo(positionMs: Long) {
@@ -455,7 +474,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
             finalizeReportAsync = true
         )
         if (openId.get() != token) return
-        nextPlayWhenReady = shouldAutoPlay
+        nextPlayWhenReady = shouldAutoPlay && !sleepTimerState.value.hasExpired
 
         val loadScope = videoLoadScope ?: return
         if (reuseDetail == null) {
@@ -557,6 +576,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
                     videoLoadScope = null
                     nextPlayWhenReady = true
                     _currentTarget.value = null
+                    setSleepTimer(0)
                     vodSession.value = PlayerSessionState(biz = PlayBiz.UGC)
                     _videoState.value = VideoPlaybackState(biz = PlayBiz.UGC)
                     danmakuSession.clear()
@@ -597,6 +617,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
         nextState: PlayerSessionState? = null,
         finalizeReportAsync: Boolean = false
     ) {
+        if (nextTarget == null) setSleepTimer(0)
         val playbackState = playerEngine.playbackState.value
         val progress = currentPlaybackProgress()
         val hadVideo = vodSession.value.playbackSource != null
@@ -922,6 +943,8 @@ class StreamPlaybackSessionImpl @Inject constructor(
     }
 
     private fun onVideoPlayerState(state: PlayerPlaybackState) {
+        // 系统媒体控件也可以主动恢复播放，恢复后清除已到时标记。
+        if (state.playWhenReady && sleepTimerState.value.hasExpired) setSleepTimer(0)
         if (playerEngine.currentSource.value != null) nextPlayWhenReady = state.playWhenReady
         val isNewSeekEvent = state.seekEventSeq != lastDiscontinuitySeq
         lastDiscontinuitySeq = state.seekEventSeq

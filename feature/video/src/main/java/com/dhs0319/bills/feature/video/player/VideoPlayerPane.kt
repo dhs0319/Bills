@@ -127,7 +127,8 @@ internal fun VideoPlayerPane(
     isFull: Boolean,
     onToggleFull: () -> Unit,
     onBackClick: () -> Unit,
-    onGoHome: () -> Unit
+    onGoHome: () -> Unit,
+    onShowPlaybackSettings: () -> Unit
 ) {
     val useSidebar = shouldShowPlaybackSidebar(isFull)
     val danmakuOn = settingsState.danmaku.enabled
@@ -137,6 +138,7 @@ internal fun VideoPlayerPane(
     var showPlaybackSheet by remember(isFull) { mutableStateOf(false) }
     var showCtrl by remember { mutableStateOf(false) }
     var videoResizeMode by rememberSaveable { mutableStateOf(PlayerVideoResizeMode.Fit) }
+    val settingsVisible = useSidebar && showPlaybackSheet && !state.waitingForPlay
     val dismissDialog = { activeDialog = null }
     val activeOptionPanel = when (activeDialog) {
         PlayerDialog.Quality -> state.playbackSource?.let { source ->
@@ -218,29 +220,39 @@ internal fun VideoPlayerPane(
             .background(Color.Black)
     ) {
         if (!state.waitingForPlay) {
-            VideoPlaybackSurface(viewModel, player, state, settingsState, resizeMode)
+            VideoPlaybackSurface(
+                viewModel = viewModel,
+                player = player,
+                state = state,
+                settingsState = settingsState,
+                resizeMode = resizeMode,
+                showDanmaku = !settingsVisible
+            )
         }
 
-        VideoCoverOverlay(
-            url = state.detail?.cover,
-            title = state.detail?.title,
-            detailLoading = state.detailLoading,
-            waitingForPlay = state.waitingForPlay,
-            showBeforeFirstFrame = !state.hasRenderedFirstFrame &&
-                (state.isPreparing || state.playbackSource != null),
-            showBuffering = !state.waitingForPlay && state.playerError.isNullOrBlank() &&
-                (state.isPreparing || state.playbackState == PlaybackState.Buffering),
-            isFull = isFull,
-            onPlay = {
-                showCtrl = false
-                activeDialog = null
-                showPlaybackSheet = false
-                viewModel.resume()
-            }
-        )
+        if (!settingsVisible) {
+            VideoCoverOverlay(
+                url = state.detail?.cover,
+                title = state.detail?.title,
+                detailLoading = state.detailLoading,
+                waitingForPlay = state.waitingForPlay,
+                showBeforeFirstFrame = !state.hasRenderedFirstFrame &&
+                    (state.isPreparing || state.playbackSource != null),
+                showBuffering = !state.waitingForPlay && state.playerError.isNullOrBlank() &&
+                    (state.isPreparing || state.playbackState == PlaybackState.Buffering),
+                isFull = isFull,
+                onPlay = {
+                    showCtrl = false
+                    activeDialog = null
+                    showPlaybackSheet = false
+                    viewModel.resume()
+                }
+            )
+        }
 
-        if (!state.waitingForPlay && state.hasRenderedFirstFrame && subtitleState.primary != null &&
-            subtitleState.aid == state.ids.aid && subtitleState.cid == state.ids.cid) {
+        if (!settingsVisible && !state.waitingForPlay && state.hasRenderedFirstFrame &&
+            subtitleState.primary != null && subtitleState.aid == state.ids.aid &&
+            subtitleState.cid == state.ids.cid) {
             VideoSubtitleLayer(
                 player = player,
                 state = subtitleState,
@@ -249,7 +261,7 @@ internal fun VideoPlayerPane(
             )
         }
 
-        if (!state.waitingForPlay) {
+        if (!state.waitingForPlay && !settingsVisible) {
             VideoPlayerOverlay(
                 viewModel = viewModel,
                 state = state,
@@ -274,7 +286,7 @@ internal fun VideoPlayerPane(
             )
         }
 
-        val showPlaybackControls = showCtrl && !state.waitingForPlay
+        val showPlaybackControls = showCtrl && !state.waitingForPlay && !settingsVisible
         if (state.waitingForPlay || showPlaybackControls) {
             val topGradient = remember {
                 Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.54f), Color.Transparent))
@@ -397,9 +409,13 @@ internal fun VideoPlayerPane(
                             }
                             IconButton(
                                 onClick = {
-                                    showCtrl = true
-                                    showPlaybackSheet = true
+                                    showCtrl = !useSidebar
                                     activeDialog = null
+                                    if (useSidebar) {
+                                        showPlaybackSheet = true
+                                    } else {
+                                        onShowPlaybackSettings()
+                                    }
                                 },
                                 modifier = Modifier.size(40.dp)
                             ) {
@@ -420,7 +436,10 @@ internal fun VideoPlayerPane(
                 Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
+                    .then(
+                        if (showPlaybackSheet) Modifier
+                        else Modifier.windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
+                    )
             } else {
                 Modifier
             }
@@ -462,7 +481,8 @@ internal fun VideoPlayerPane(
             }
         }
 
-        if (!state.waitingForPlay && state.playbackState == PlaybackState.Ended && state.playerError.isNullOrBlank()) {
+        if (!settingsVisible && !state.waitingForPlay &&
+            state.playbackState == PlaybackState.Ended && state.playerError.isNullOrBlank()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -590,7 +610,8 @@ private fun VideoPlaybackSurface(
     player: Player?,
     state: VideoPlaybackState,
     settingsState: PlayerSettingsState,
-    resizeMode: Int
+    resizeMode: Int,
+    showDanmaku: Boolean
 ) {
     val context = LocalContext.current
     val playerView = remember(context) {
@@ -629,10 +650,13 @@ private fun VideoPlaybackSurface(
     )
 
     if (settingsState.danmaku.enabled) {
+        val danmakuConfig = remember(settingsState.danmaku, showDanmaku) {
+            if (showDanmaku) settingsState.danmaku else settingsState.danmaku.copy(enabled = false)
+        }
         VideoDanmakuLayer(
             viewModel = viewModel,
             state = state,
-            danmakuConfig = settingsState.danmaku,
+            danmakuConfig = danmakuConfig,
             playerView = playerView
         )
     }

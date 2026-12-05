@@ -57,6 +57,7 @@ class VideoViewModel @Inject constructor(
     val videoState: StateFlow<VideoPlaybackState> = playbackController.videoState
     val playbackProgress: StateFlow<PlaybackProgress> = playbackController.playbackProgress
     val downloadSpeedBytesPerSecond: StateFlow<Long> = playbackController.downloadSpeedBytesPerSecond
+    val sleepTimerState = playbackController.sleepTimerState
     val settingsState = playerSettings.state
     internal val subtitles = VideoSubtitleSession(viewModelScope, subtitleRepository)
 
@@ -254,6 +255,10 @@ class VideoViewModel @Inject constructor(
         viewModelScope.launch {
             playerSettings.setVideoCdnMode(mode)
         }
+    }
+
+    fun setSleepTimer(minutes: Int, isCustom: Boolean = false) {
+        playbackController.setSleepTimer(minutes, isCustom)
     }
 
     fun seekTo(positionMs: Long) {
