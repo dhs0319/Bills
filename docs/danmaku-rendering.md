@@ -6,7 +6,7 @@
 
 保留 `com.github.naaammme:DanmakuFlameMaster:1.0.6` 的排轨、绘制及文字缓存。应用内的 `CanvasDanmakuView` 基于该版本 `DanmakuSurfaceView`，只负责 Canvas 后端、Surface 生命周期和可见性协调；Apache 2.0 许可证与修改说明位于 `infra/player/src/main/resources/META-INF/DFM-Canvas-*`。
 
-“设置 → 播放器设置 → 弹幕 → 弹幕绘制方式”提供两项：
+“设置 → 弹幕设置 → 弹幕绘制方式”提供两项：
 
 - **硬件绘制**：未保存绘制方式的 API 26+ 设备默认使用 `SurfaceHolder.lockHardwareCanvas()`。可用 Surface 上的锁定、绘制或提交抛出可捕获的运行时异常时，当前后端停止，Compose 创建新的软件视图和 Surface；不在同一个 Surface 上混用两种后端。失效的 Surface 属于正常生命周期，不触发后端回退。原生驱动崩溃无法用 Java 异常回退处理。
 - **软件绘制**：使用 `SurfaceHolder.lockCanvas()`，适合兼容性优先的设备；API 26 以下自动使用。

@@ -13,12 +13,14 @@ class DanmakuOverlayState internal constructor(
     internal val danmakuView: CanvasDanmakuView,
     private val danmakuContext: DanmakuContext,
     private val timeProvider: DanmakuPlayerTimeProvider,
-    private val session: DanmakuRenderSession
+    private val session: DanmakuRenderSession,
+    initialConfig: DanmakuConfig? = null
 ) {
     private val released = AtomicBoolean(false)
     private var prepared = false
     private var sourceKey: String? = null
-    private var lastConfig: DanmakuConfig? = null
+    // The production context already has this config before engine preparation.
+    private var lastConfig: DanmakuConfig? = initialConfig
     private var lastPlayback: RenderPlayback? = null
     private val windowState = DanmakuWindowState()
     private var lastSeekEventId = 0L
@@ -109,7 +111,12 @@ class DanmakuOverlayState internal constructor(
         if (lastConfig == config) return
         val previous = lastConfig
         lastConfig = config
-        danmakuView.dispatch { danmakuContext.applyConfig(config, previous) }
+        danmakuView.dispatch {
+            danmakuContext.applyConfig(config, danmakuView.context, previous)
+            if (previous != null && previous.fontWeight != config.fontWeight) {
+                danmakuView.textStyleChanged()
+            }
+        }
     }
 
     fun clearLiveDanmakus() {

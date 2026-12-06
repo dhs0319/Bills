@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.composables.icons.materialsymbols.MaterialSymbols
+import com.composables.icons.materialsymbols.outlined.Subtitles
 import com.composables.icons.materialsymbols.outlined.Tv
 import com.composables.icons.materialsymbols.outlinedfilled.Auto_awesome
 import com.composables.icons.materialsymbols.outlinedfilled.Info
@@ -44,6 +45,7 @@ import com.dhs0319.bills.core.designsystem.component.SearchCapsuleField
 import com.dhs0319.bills.feature.settings.components.SettingCategory
 import com.dhs0319.bills.feature.settings.navigation.APPEARANCE_ROUTE
 import com.dhs0319.bills.feature.settings.navigation.AUDIO_VIDEO_ROUTE
+import com.dhs0319.bills.feature.settings.navigation.DANMAKU_SETTINGS_ROUTE
 import com.dhs0319.bills.feature.settings.navigation.FEED_SETTINGS_ROUTE
 import com.dhs0319.bills.feature.settings.navigation.INTERACTION_ROUTE
 import com.dhs0319.bills.feature.settings.navigation.OTHER_SETTINGS_ROUTE
@@ -59,6 +61,7 @@ fun SettingsScreen(
     onNavigateToOther: () -> Unit,
     onNavigateToFeed: () -> Unit,
     onNavigateToAudioVideo: () -> Unit,
+    onNavigateToDanmaku: () -> Unit,
     onNavigateToInteraction: () -> Unit,
     onNavigateToPrivacy: () -> Unit,
     onNavigateToAbout: () -> Unit,
@@ -74,6 +77,7 @@ fun SettingsScreen(
         OTHER_SETTINGS_ROUTE to onNavigateToOther,
         FEED_SETTINGS_ROUTE to onNavigateToFeed,
         AUDIO_VIDEO_ROUTE to onNavigateToAudioVideo,
+        DANMAKU_SETTINGS_ROUTE to onNavigateToDanmaku,
         INTERACTION_ROUTE to onNavigateToInteraction,
         PRIVACY_ROUTE to onNavigateToPrivacy,
     )
@@ -105,6 +109,12 @@ fun SettingsScreen(
                 title = "播放器设置",
                 subtitle = "画质 音质 和编码格式",
                 onClick = onNavigateToAudioVideo
+            ),
+            SettingsHomeItem(
+                icon = MaterialSymbols.Outlined.Subtitles,
+                title = "弹幕设置",
+                subtitle = "显示样式、密度和绘制方式",
+                onClick = onNavigateToDanmaku
             ),
             SettingsHomeItem(
                 icon = MaterialSymbols.OutlinedFilled.Touch_app,

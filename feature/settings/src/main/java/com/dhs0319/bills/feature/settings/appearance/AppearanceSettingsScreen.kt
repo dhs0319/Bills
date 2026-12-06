@@ -23,7 +23,6 @@ import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlinedfilled.Check
 import com.dhs0319.bills.core.designsystem.icon.MirroredSymbols
 import com.dhs0319.bills.core.designsystem.theme.AnimationSpeed
-import com.dhs0319.bills.core.designsystem.theme.CornerStyle
 import com.dhs0319.bills.core.designsystem.theme.DEFAULT_PULL_REFRESH_DISTANCE_DP
 import com.dhs0319.bills.core.designsystem.theme.PresetColors
 import com.dhs0319.bills.core.designsystem.theme.ThemeMode
@@ -66,8 +65,8 @@ fun AppearanceSettingsScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .navigationBarsPadding(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item {
                 ThemeModeSelector(
@@ -127,13 +126,6 @@ fun AppearanceSettingsScreen(
                 AnimationSpeedSelector(
                     speed = config.animationSpeed,
                     onSelect = viewModel::updateAnimationSpeed
-                )
-            }
-
-            item {
-                CornerStyleSelector(
-                    selected = config.cornerStyle,
-                    onSelect = viewModel::updateCornerStyle
                 )
             }
 
@@ -511,25 +503,4 @@ private fun animationSpeedLabel(speed: AnimationSpeed): String = when (speed) {
     AnimationSpeed.FAST -> "快速"
     AnimationSpeed.NORMAL -> "标准"
     AnimationSpeed.SLOW -> "慢速"
-}
-
-@Composable
-private fun CornerStyleSelector(
-    selected: CornerStyle,
-    onSelect: (CornerStyle) -> Unit
-) {
-    SettingDropdown(
-        title = "圆角风格",
-        selected = selected,
-        options = CornerStyle.entries,
-        optionLabel = ::cornerStyleLabel,
-        onSelect = onSelect
-    )
-}
-
-private fun cornerStyleLabel(style: CornerStyle): String = when (style) {
-    CornerStyle.SQUARE -> "直角"
-    CornerStyle.STANDARD -> "标准"
-    CornerStyle.ROUNDED -> "圆润"
-    CornerStyle.CIRCULAR -> "圆形"
 }

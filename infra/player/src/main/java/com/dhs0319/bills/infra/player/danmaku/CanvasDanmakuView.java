@@ -354,6 +354,13 @@ public class CanvasDanmakuView extends SurfaceView implements IDanmakuView, IDan
         if (mRenderingEnabled) current.forceRender();
     }
 
+    void textStyleChanged() {
+        DrawHandler current = handler;
+        if (current == null || !current.isPrepared()) return;
+        current.drawTask.requestClearRetainer();
+        itemsChanged();
+    }
+
     void resetItems() {
         DrawHandler current = handler;
         if (current == null || !current.isPrepared()) return;

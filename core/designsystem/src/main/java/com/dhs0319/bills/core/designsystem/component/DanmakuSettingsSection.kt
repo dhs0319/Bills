@@ -53,7 +53,12 @@ fun DanmakuSettingsSection(
             PlayerSettingOptions(
                 options = danmakuAreaLabels,
                 selectedIndex = danmakuAreas.indexOf(config.areaPercent),
-                onSelect = { onConfigChange(config.copy(areaPercent = danmakuAreas[it])) }
+                onSelect = { index ->
+                    val areaPercent = danmakuAreas[index]
+                    if (areaPercent != config.areaPercent) {
+                        onConfigChange(config.copy(areaPercent = areaPercent))
+                    }
+                }
             )
         }
 
@@ -80,6 +85,17 @@ fun DanmakuSettingsSection(
             )
             SettingDivider()
             SliderSetting(
+                title = "字体粗细",
+                value = config.fontWeight.coerceIn(300, 700).toFloat(),
+                valueRange = 300f..700f,
+                steps = 3,
+                valueLabel = ::formatDanmakuFontWeight,
+                onValueChangeCommitted = {
+                    onConfigChange(config.copy(fontWeight = it.roundToInt()))
+                }
+            )
+            SettingDivider()
+            SliderSetting(
                 title = "弹幕速度",
                 value = config.speed,
                 valueRange = 0.5f..2f,
@@ -94,7 +110,11 @@ fun DanmakuSettingsSection(
             PlayerSettingOptions(
                 options = danmakuDensityLabels,
                 selectedIndex = config.densityLevel,
-                onSelect = { onConfigChange(config.copy(densityLevel = it)) }
+                onSelect = { densityLevel ->
+                    if (densityLevel != config.densityLevel) {
+                        onConfigChange(config.copy(densityLevel = densityLevel))
+                    }
+                }
             )
         }
 
@@ -165,7 +185,9 @@ private fun SliderSetting(
         PlayerSettingSlider(
             value = sliderValue,
             onValueChange = { sliderValue = it },
-            onValueChangeFinished = { onValueChangeCommitted(sliderValue) },
+            onValueChangeFinished = {
+                if (sliderValue != value) onValueChangeCommitted(sliderValue)
+            },
             valueRange = valueRange,
             steps = steps,
             modifier = Modifier.fillMaxWidth().semantics {
@@ -244,6 +266,16 @@ private fun formatDanmakuDensity(value: Int): String {
 
 private fun formatDanmakuWeightLevel(value: Float): String {
     return "${value.roundToInt().coerceIn(0, 10)}级"
+}
+
+private fun formatDanmakuFontWeight(value: Float): String {
+    return when ((value / 100f).roundToInt()) {
+        3 -> "细体"
+        5 -> "适中"
+        6 -> "半粗"
+        7 -> "粗体"
+        else -> "普通"
+    }
 }
 
 private fun formatPercent(value: Float): String {

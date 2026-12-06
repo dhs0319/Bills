@@ -1,6 +1,5 @@
 package com.dhs0319.bills.feature.settings.audioVideo
 
-import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,7 +23,6 @@ import com.dhs0319.bills.core.designsystem.component.CollapsingTopBarScaffold
 import com.dhs0319.bills.feature.settings.SettingsViewModel
 import com.dhs0319.bills.feature.settings.components.SettingDropdown
 import com.dhs0319.bills.feature.settings.components.SettingSwitch
-import com.dhs0319.bills.core.model.DanmakuCanvasMode
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -185,25 +183,7 @@ fun AudioVideoSettingsScreen(
                 checked = playerSettings.playback.autoRotateFullscreen,
                 onCheckedChange = viewModel::updateAutoRotateFullscreen
             )
-
-            SettingCategory(title = "弹幕")
-
-            SettingDropdown(
-                title = "弹幕绘制方式",
-                selected = playerSettings.danmakuCanvasMode,
-                options = DanmakuCanvasMode.entries.filter {
-                    it != DanmakuCanvasMode.Hardware || Build.VERSION.SDK_INT >= 26
-                },
-                optionLabel = { it.label },
-                onSelect = viewModel::updateDanmakuCanvasMode
-            )
-            Text(
-                text = "Android 8.0 及以上默认开启硬件绘制，出错时自动回退软件绘制。",
-                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
         }
-
     }
 }
 

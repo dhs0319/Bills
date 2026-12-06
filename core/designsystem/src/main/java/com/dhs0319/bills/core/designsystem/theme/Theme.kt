@@ -59,7 +59,6 @@ fun BiliTheme(
         )
     }
     val typography = remember(config.fontScale) { createTypography(config.fontScale) }
-    val shapes = remember(config.cornerStyle) { buildShapes(config.cornerStyle) }
 
     CompositionLocalProvider(LocalDensity provides density) {
         ProvideAnimations(config.animationSpeed) {
@@ -68,7 +67,7 @@ fun BiliTheme(
                 MaterialTheme(
                     colorScheme = animatedColorScheme,
                     typography = typography,
-                    shapes = shapes,
+                    shapes = StandardShapes,
                     content = content
                 )
             }

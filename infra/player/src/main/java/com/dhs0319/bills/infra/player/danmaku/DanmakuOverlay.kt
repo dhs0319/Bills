@@ -51,13 +51,16 @@ fun rememberDanmakuOverlayState(
             isFocusableInTouchMode = false
             if (hardware) setHardwareFailureListener { hardwareFailed = true }
         }
-        val danmakuContext = createDanmakuContext(density).apply { applyConfig(initialConfig) }
+        val danmakuContext = createDanmakuContext(density).apply {
+            applyConfig(initialConfig, context)
+        }
         val clock = DanmakuPlayerTimeProvider(initialPositionMs, initialIsPlaying, initialSpeed)
         DanmakuOverlayState(
             danmakuView = view,
             danmakuContext = danmakuContext,
             timeProvider = clock,
-            session = DanmakuRenderSession(view, danmakuContext, clock)
+            session = DanmakuRenderSession(view, danmakuContext, clock),
+            initialConfig = initialConfig
         )
     }
 }

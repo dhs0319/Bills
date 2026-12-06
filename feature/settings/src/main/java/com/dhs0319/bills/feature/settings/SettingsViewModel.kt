@@ -5,13 +5,13 @@ import androidx.lifecycle.viewModelScope
 import com.dhs0319.bills.core.auth.AuthRepository
 import com.dhs0319.bills.core.settings.AppSettings
 import com.dhs0319.bills.core.designsystem.theme.AnimationSpeed
-import com.dhs0319.bills.core.designsystem.theme.CornerStyle
 import com.dhs0319.bills.core.designsystem.theme.FrameRateMode
 import com.dhs0319.bills.core.designsystem.theme.ThemeConfig
 import com.dhs0319.bills.core.designsystem.theme.ThemeMode
 import com.dhs0319.bills.core.designsystem.theme.TransitionStyle
 import com.dhs0319.bills.core.model.PlayerSettingsState
 import com.dhs0319.bills.core.model.DanmakuCanvasMode
+import com.dhs0319.bills.core.model.DanmakuConfig
 import androidx.compose.ui.graphics.Color
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -190,12 +190,6 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun updateCornerStyle(style: CornerStyle) {
-        viewModelScope.launch {
-            appSettings.updateCornerStyle(style)
-        }
-    }
-
     fun updateHdFeed(enabled: Boolean) {
         viewModelScope.launch {
             refreshHdFeedAvailable()
@@ -315,6 +309,10 @@ class SettingsViewModel @Inject constructor(
 
     fun updateDanmakuCanvasMode(mode: DanmakuCanvasMode) {
         viewModelScope.launch { appSettings.setDanmakuCanvasMode(mode) }
+    }
+
+    fun updateDanmaku(config: DanmakuConfig) {
+        viewModelScope.launch { appSettings.setDanmaku(config) }
     }
 
     fun updateDecoderFallback(enabled: Boolean) {

@@ -14,19 +14,11 @@ data class ThemeConfig(
     val pullRefreshDistanceDp: Float = DEFAULT_PULL_REFRESH_DISTANCE_DP,
     val animationSpeed: AnimationSpeed = AnimationSpeed.NORMAL,
     val transitionStyle: TransitionStyle = TransitionStyle.SHARED_AXIS_Z,
-    val preferredFrameRate: FrameRateMode = FrameRateMode.AUTO,
-    val cornerStyle: CornerStyle = CornerStyle.STANDARD
+    val preferredFrameRate: FrameRateMode = FrameRateMode.AUTO
 )
 
 const val DEFAULT_PULL_REFRESH_DISTANCE_DP = 80f
 const val DEFAULT_ROUND_SCREEN_SAFE_PADDING_SCALE = 1.0f
-
-enum class CornerStyle {
-    SQUARE,
-    STANDARD,
-    ROUNDED,
-    CIRCULAR
-}
 
 enum class TransitionStyle {
     NONE,
