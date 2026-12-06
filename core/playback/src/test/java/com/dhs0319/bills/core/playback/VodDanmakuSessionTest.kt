@@ -24,6 +24,94 @@ class VodDanmakuSessionTest {
     private val ids = ResolvedVideoIds(aid = 1L, cid = 2L)
 
     @Test
+    fun enablingUsesActualPositionWithoutStartingRequestsAtTheOldPosition() = runTest {
+        val requests = mutableListOf<Long>()
+        val session = VodDanmakuSession(backgroundScope, { request ->
+            requests += request.segmentIndex
+            segment(request)
+        })
+        session.configure(false, 2)
+        session.setSource(ids, 0)
+        session.onProgress(0)
+        session.configure(true, 2, positionMs = 1_080_000)
+        runCurrent()
+        assertEquals(listOf(4L, 5L), requests)
+        assertEquals(4L, session.state.value.window?.id)
+    }
+
+    @Test
+    fun quickTogglePreservesCompletedWindowsWithoutRefetching() = runTest {
+        val requests = mutableListOf<Long>()
+        val session = VodDanmakuSession(backgroundScope, { request ->
+            requests += request.segmentIndex
+            segment(request)
+        })
+        session.configure(true, 2)
+        session.setSource(ids, 1_000_000L)
+        session.onProgress(0)
+        runCurrent()
+        val before = session.state.value
+        session.configure(false, 2)
+        session.onProgress(2_000)
+        runCurrent()
+        assertTrue(before === session.state.value)
+        session.configure(true, 2)
+        runCurrent()
+        assertTrue(before.window === session.state.value.window)
+        assertTrue(before.prefetchWindow === session.state.value.prefetchWindow)
+        assertEquals(listOf(1L, 2L), requests)
+    }
+
+    @Test
+    fun disabledSessionCancelsLoadsAndSkipsRequestsUntilEnabledAtCurrentPosition() = runTest {
+        val requests = mutableListOf<Long>()
+        val cancelled = mutableListOf<Long>()
+        val session = VodDanmakuSession(backgroundScope, { request ->
+            requests += request.segmentIndex
+            try {
+                CompletableDeferred<VodDanmakuSegment>().await()
+            } finally {
+                cancelled += request.segmentIndex
+            }
+        })
+        session.setSource(ids, 0)
+        session.onProgress(0)
+        runCurrent()
+        session.configure(false, 2)
+        session.onProgress(720_000)
+        session.seekTo(1_080_000)
+        runCurrent()
+        assertEquals(listOf(1L, 2L), requests)
+        assertEquals(requests.toSet(), cancelled.toSet())
+        assertEquals("vod:1:2", session.state.value.sourceKey)
+        session.configure(true, 2)
+        runCurrent()
+        assertEquals(listOf(1L, 2L, 4L, 5L), requests)
+    }
+
+    @Test
+    fun filterChangeInvalidatesCachedWindowsWhileDisabledAndReloadsOnEnable() = runTest {
+        val requests = mutableListOf<Long>()
+        val session = VodDanmakuSession(backgroundScope, { request ->
+            requests += request.segmentIndex
+            segment(request)
+        })
+        session.configure(true, 2)
+        session.setSource(ids, 720_000)
+        session.onProgress(0)
+        runCurrent()
+        session.configure(false, 3)
+        runCurrent()
+        assertNull(session.state.value.window)
+        assertNull(session.state.value.prefetchWindow)
+        assertEquals("vod:1:2", session.state.value.sourceKey)
+        assertEquals(2, requests.size)
+        session.configure(true, 3)
+        runCurrent()
+        assertEquals(listOf(1L, 2L, 1L, 2L), requests)
+    }
+
+    @Test
     fun immediatelyCompletedFailureDoesNotLeaveARequestMarker() = runTest {
         var attempts = 0
         val immediateScope = CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler))

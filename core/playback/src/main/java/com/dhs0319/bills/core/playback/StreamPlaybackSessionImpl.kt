@@ -174,14 +174,13 @@ class StreamPlaybackSessionImpl @Inject constructor(
             playerSettings.state
                 .map { it.danmaku.enabled to it.danmaku.weightFilterLevel }
                 .distinctUntilChanged()
-                .collect { (enabled, _) ->
-                    if (_currentTarget.value !is StreamPlaybackTarget.Video) return@collect
-                    // 屏蔽等级在加载时过滤；变化后重新加载当前段及预取段。
-                    danmakuSession.clear()
-                    if (enabled) {
-                        syncDanmakuSource(vodSession.value)
-                        danmakuSession.onProgress(currentPlaybackProgress().positionMs)
+                .collect { (enabled, weightFilterLevel) ->
+                    if (_currentTarget.value !is StreamPlaybackTarget.Video) {
+                        danmakuSession.configure(enabled, weightFilterLevel)
+                        return@collect
                     }
+                    syncDanmakuSource(vodSession.value)
+                    danmakuSession.configure(enabled, weightFilterLevel, currentPlaybackPositionMs())
                 }
         }
         runtimeScope.launch {
@@ -895,7 +894,6 @@ class StreamPlaybackSessionImpl @Inject constructor(
         if (state.detail == null) return
         val ids = state.ids.takeIf { it.danmakuReady } ?: return
         val source = state.playbackSource ?: return
-        if (!playerSettings.state.first().danmaku.enabled) return
         danmakuSession.setSource(ids, source.durationMs)
     }
 

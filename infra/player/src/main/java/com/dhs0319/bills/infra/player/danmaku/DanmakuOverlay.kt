@@ -1,24 +1,27 @@
 package com.dhs0319.bills.infra.player.danmaku
 
+import android.os.Build
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.compose.ui.platform.LocalContext
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
+import com.dhs0319.bills.core.model.DanmakuCanvasMode
 import com.dhs0319.bills.core.model.DanmakuConfig
 import com.dhs0319.bills.core.model.DanmakuSessionState
 import com.dhs0319.bills.core.model.toDanmakuWindowId
-import master.flame.danmaku.api.SegmentDanmakuSession
 import master.flame.danmaku.controller.IDanmakuView
-import master.flame.danmaku.ui.widget.DanmakuSurfaceView
 
 enum class DanmakuRenderMode {
     Segmented,
@@ -31,39 +34,30 @@ fun rememberDanmakuOverlayState(
     initialConfig: DanmakuConfig,
     initialPositionMs: Long,
     initialIsPlaying: Boolean,
-    initialSpeed: Float
+    initialSpeed: Float,
+    canvasMode: DanmakuCanvasMode = DanmakuCanvasMode.Hardware
 ): DanmakuOverlayState {
     val context = LocalContext.current
-    return remember(context) {
-        // 绘制缓存 内存换cpu占用
-        val danmakuView = DanmakuSurfaceView(context).apply {
+    val density = LocalDensity.current.density
+    val supportedMode = canvasMode.supportedOn(Build.VERSION.SDK_INT)
+    var hardwareFailed by remember(context, supportedMode) { mutableStateOf(false) }
+    val hardware = supportedMode == DanmakuCanvasMode.Hardware && !hardwareFailed
+    return remember(context, hardware, density) {
+        val view = CanvasDanmakuView(context, hardware).apply {
             enableDanmakuDrawingCache(true)
-            showFPS(false)
             setDrawingThreadType(IDanmakuView.THREAD_TYPE_LOW_PRIORITY)
-            setZOrderMediaOverlay(true)
             isClickable = false
             isFocusable = false
             isFocusableInTouchMode = false
+            if (hardware) setHardwareFailureListener { hardwareFailed = true }
         }
-        val danmakuContext = createDanmakuContext(context.resources.displayMetrics.density).apply {
-            applyConfig(initialConfig)
-        }
-        val timeProvider = DanmakuPlayerTimeProvider(
-            positionMs = initialPositionMs,
-            isPlaying = initialIsPlaying,
-            speed = initialSpeed
-        )
+        val danmakuContext = createDanmakuContext(density).apply { applyConfig(initialConfig) }
+        val clock = DanmakuPlayerTimeProvider(initialPositionMs, initialIsPlaying, initialSpeed)
         DanmakuOverlayState(
-            danmakuView = danmakuView,
-            danmakuCtrl = danmakuView,
+            danmakuView = view,
             danmakuContext = danmakuContext,
-            timeProvider = timeProvider,
-            session = SegmentDanmakuSession(
-                danmakuView,
-                danmakuContext,
-                DefaultDanmakuItemMapper(),
-                timeProvider
-            )
+            timeProvider = clock,
+            session = DanmakuRenderSession(view, danmakuContext, clock)
         )
     }
 }
@@ -88,7 +82,6 @@ fun DanmakuLayer(
     val visible = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
     if (manageLifecycle) {
         DisposableEffect(overlayState) {
-            overlayState.prepare()
             onDispose {
                 overlayState.release()
             }
@@ -133,7 +126,10 @@ fun DanmakuLayer(
                 overlayState,
                 danmakuState.sourceKey,
                 targetWindowId,
-                danmakuState.windowAt(targetWindowId),
+                // The progress snapshot can lag a seek while sync reads the actual
+                // player position. Never mask a newly published target window.
+                danmakuState.window,
+                danmakuState.prefetchWindow,
                 danmakuConfig,
                 isPlaying,
                 speed,
@@ -148,7 +144,8 @@ fun DanmakuLayer(
                     isPlaying = isPlaying && visible,
                     speed = speed,
                     seekEventId = seekEventId,
-                    hasSource = hasSource
+                    hasSource = hasSource,
+                    foreground = visible
                 )
             }
         }
@@ -159,7 +156,8 @@ fun DanmakuLayer(
                     config = danmakuConfig,
                     isPlaying = isPlaying && visible,
                     speed = speed,
-                    hasSource = hasSource
+                    hasSource = hasSource,
+                    foreground = visible
                 )
             }
         }

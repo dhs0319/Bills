@@ -51,6 +51,7 @@ import com.dhs0319.bills.core.designsystem.component.PlayerControlTextButton
 import com.dhs0319.bills.core.designsystem.component.PlayerGestureLayer
 import com.dhs0319.bills.core.designsystem.component.PlayerGestureState
 import com.dhs0319.bills.core.designsystem.component.DragType
+import com.dhs0319.bills.core.model.DanmakuCanvasMode
 import com.dhs0319.bills.infra.player.BindPlayerView
 import com.dhs0319.bills.infra.player.danmaku.DanmakuLayer
 import com.dhs0319.bills.infra.player.danmaku.rememberDanmakuOverlayState
@@ -114,9 +115,7 @@ internal fun DownloadPlayerPane(
             modifier = Modifier.fillMaxSize()
         )
 
-        if (danmakuConfig.enabled) {
-            DownloadDanmakuLayer(viewModel, state, danmakuConfig, playerView)
-        }
+        DownloadDanmakuLayer(viewModel, state, danmakuConfig, playerView, settingsState.danmakuCanvasMode)
 
         PlayerGestureLayer(
             state = gestureState,
@@ -285,11 +284,12 @@ private fun DownloadDanmakuLayer(
     viewModel: DownloadPlayerViewModel,
     state: DownloadPlaybackState,
     config: DanmakuConfig,
-    playerView: PlayerView
+    playerView: PlayerView,
+    canvasMode: DanmakuCanvasMode
 ) {
     val danmakuState by viewModel.danmakuState.collectAsStateWithLifecycle()
     val positionMs = viewModel.playbackProgress.value.positionMs
-    val overlay = rememberDanmakuOverlayState(config, positionMs, state.isPlaying, state.speed)
+    val overlay = rememberDanmakuOverlayState(config, positionMs, state.isPlaying, state.speed, canvasMode)
     DanmakuLayer(playerView, overlay, danmakuState, config, positionMs, state.isPlaying,
         state.speed, state.seekEventId, state.taskId != null)
 }

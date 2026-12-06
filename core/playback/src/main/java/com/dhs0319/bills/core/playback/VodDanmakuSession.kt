@@ -37,6 +37,9 @@ internal class VodDanmakuSession(
     private var currentDurationMs = 0L
     private var currentWindowId: Long? = null
     private var lastFailureNanos: Long? = null
+    private var enabled = true
+    private var positionMs = 0L
+    private var filterLevel: Int? = null
 
     fun setSource(ids: ResolvedVideoIds?, durationMs: Long) {
         val validIds = ids?.takeIf { it.danmakuReady }
@@ -48,13 +51,36 @@ internal class VodDanmakuSession(
         currentDurationMs = if (validIds != null) durationMs.coerceAtLeast(0L) else 0L
     }
 
+    fun configure(enabled: Boolean, weightFilterLevel: Int, positionMs: Long = this.positionMs) {
+        this.positionMs = positionMs.coerceAtLeast(0L)
+        val changedFilter = filterLevel != null && filterLevel != weightFilterLevel
+        filterLevel = weightFilterLevel
+        this.enabled = enabled
+        if (changedFilter) {
+            cancelLoads()
+            currentWindowId = null
+            lastFailureNanos = null
+            _state.value = DanmakuSessionState(sourceKey = _state.value.sourceKey)
+        }
+        if (!enabled) {
+            // Preserve completed windows and the rendering source. In-flight requests are
+            // cancelled without clearing the timeline or rebuilding on a quick toggle.
+            cancelLoads()
+        } else {
+            currentWindowId = null
+            ensureWindowAt(this.positionMs)
+        }
+    }
+
     fun seekTo(positionMs: Long) {
+        this.positionMs = positionMs.coerceAtLeast(0L)
         currentWindowId = null
-        ensureWindowAt(positionMs)
+        if (enabled) ensureWindowAt(this.positionMs)
     }
 
     fun onProgress(positionMs: Long) {
-        ensureWindowAt(positionMs)
+        this.positionMs = positionMs.coerceAtLeast(0L)
+        if (enabled) ensureWindowAt(this.positionMs)
     }
 
     private fun ensureWindowAt(positionMs: Long) {
@@ -148,14 +174,19 @@ internal class VodDanmakuSession(
     }
 
     fun clear() {
-        val obsoleteLoads = loads.values.toList()
-        loads.clear()
-        obsoleteLoads.forEach { it.cancel() }
+        cancelLoads()
         currentIds = null
         currentDurationMs = 0L
         currentWindowId = null
+        positionMs = 0L
         lastFailureNanos = null
         _state.value = DanmakuSessionState()
+    }
+
+    private fun cancelLoads() {
+        val obsolete = loads.values.toList()
+        loads.clear()
+        obsolete.forEach { it.cancel() }
     }
 
     private companion object {

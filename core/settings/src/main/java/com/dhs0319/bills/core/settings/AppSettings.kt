@@ -17,6 +17,7 @@ import com.dhs0319.bills.core.designsystem.theme.ThemeConfig
 import com.dhs0319.bills.core.designsystem.theme.ThemeMode
 import com.dhs0319.bills.core.designsystem.theme.TransitionStyle
 import com.dhs0319.bills.core.model.DanmakuConfig
+import com.dhs0319.bills.core.model.DanmakuCanvasMode
 import com.dhs0319.bills.core.model.PlayerBufferProfile
 import com.dhs0319.bills.core.model.PlayerBufferSettings
 import com.dhs0319.bills.core.model.PlayerInteractionPrefs
@@ -261,6 +262,8 @@ class AppSettings @Inject constructor(
     private val playerOverlayShowNetworkSpeedKey = booleanPreferencesKey("player_overlay_show_network_speed")
     private val playerOverlayShowBatteryKey = booleanPreferencesKey("player_overlay_show_battery")
     private val danmakuEnabledKey = booleanPreferencesKey("danmaku_enabled")
+    private val danmakuCanvasModeKey = stringPreferencesKey("danmaku_canvas_mode")
+    private val legacyDanmakuCanvasModeKey = stringPreferencesKey("danmaku_canvas_mode_experiment")
     private val danmakuAreaPercentKey = intPreferencesKey("danmaku_area_percent")
     private val danmakuOpacityKey = floatPreferencesKey("danmaku_opacity")
     private val danmakuTextScaleKey = floatPreferencesKey("danmaku_text_scale")
@@ -340,6 +343,9 @@ class AppSettings @Inject constructor(
                     ?: defaultOverlayPrefs.showNetworkSpeed,
                 showBattery = prefs[playerOverlayShowBatteryKey] ?: defaultOverlayPrefs.showBattery
             ),
+            danmakuCanvasMode = DanmakuCanvasMode.fromStoredValue(
+                prefs[danmakuCanvasModeKey] ?: prefs[legacyDanmakuCanvasModeKey]
+            ).supportedOn(android.os.Build.VERSION.SDK_INT),
             danmaku = DanmakuConfig(
                 enabled = prefs[danmakuEnabledKey] ?: defaultDanmakuConfig.enabled,
                 areaPercent = prefs[danmakuAreaPercentKey] ?: defaultDanmakuConfig.areaPercent,
@@ -474,6 +480,13 @@ class AppSettings @Inject constructor(
 
     suspend fun setVideoCdnMode(mode: VideoCdnMode) {
         context.appSettingsDataStore.edit { it[videoCdnModeKey] = mode.name }
+    }
+
+    suspend fun setDanmakuCanvasMode(mode: DanmakuCanvasMode) {
+        context.appSettingsDataStore.edit {
+            it[danmakuCanvasModeKey] = mode.supportedOn(android.os.Build.VERSION.SDK_INT).name
+            it.remove(legacyDanmakuCanvasModeKey)
+        }
     }
 
     suspend fun setDanmaku(config: DanmakuConfig) {

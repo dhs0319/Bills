@@ -139,5 +139,6 @@ data class PlayerSettingsState(
     val playback: PlayerPlaybackPrefs = PlayerPlaybackPrefs(),
     val interaction: PlayerInteractionPrefs = PlayerInteractionPrefs(),
     val overlay: PlayerOverlayPrefs = PlayerOverlayPrefs(),
-    val danmaku: DanmakuConfig = DanmakuConfig()
+    val danmaku: DanmakuConfig = DanmakuConfig(),
+    val danmakuCanvasMode: DanmakuCanvasMode = DanmakuCanvasMode.Hardware
 )

@@ -10,6 +10,7 @@ import master.flame.danmaku.api.PlayerTimeProvider
 import master.flame.danmaku.danmaku.model.BaseDanmaku
 import master.flame.danmaku.danmaku.model.IDisplayer
 import master.flame.danmaku.danmaku.model.android.DanmakuContext
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 internal fun createDanmakuContext(
@@ -78,6 +79,28 @@ internal class DanmakuPlayerTimeProvider(
     }
 
     fun release() {
+    }
+
+    /** Preserve a frame across pause; let the player catch up on resume. */
+    fun transitionPlayback(positionMs: Long, isPlaying: Boolean, speed: Float) {
+        val position = positionMs.coerceAtLeast(0L)
+        val rate = speed.coerceAtLeast(0f)
+        val current = getCurrentTimeMs()
+        val lead = (current - position).coerceAtLeast(0L)
+        if (lead > DANMAKU_SEEK_SYNC_THRESHOLD_MS) {
+            overrideState(position, isPlaying, rate)
+            return
+        }
+        clock = ClockState(
+            positionMs = maxOf(position, current),
+            isPlaying = isPlaying,
+            speed = rate,
+            // Hold an ahead-of-player frame briefly instead of rewinding it or
+            // carrying a growing offset through repeated pause/resume cycles.
+            elapsedMs = elapsedRealtime() + if (isPlaying && rate > 0f) {
+                ceil(lead / rate.toDouble()).toLong()
+            } else 0L
+        )
     }
 
     override fun getCurrentTimeMs(): Long {

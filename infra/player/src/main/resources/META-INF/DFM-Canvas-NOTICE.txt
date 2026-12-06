@@ -1,0 +1,21 @@
+CanvasDanmakuView.java is derived from DanmakuSurfaceView.java
+in naaammme/DanmakuFlameMaster, tag 1.0.6.
+Copyright (C) 2013 Chen Hui <calmer91@gmail.com>
+Licensed under the Apache License, Version 2.0; see
+DFM-Canvas-LICENSE.txt in this directory.
+
+Source:
+https://github.com/naaammme/DanmakuFlameMaster/tree/1.0.6
+
+Modified on 2026-12-05 for Bills:
+renamed the view; fixed the software/hardware backend per Surface;
+paired Canvas locking and posting; added hardware-failure notification,
+render visibility/timer coordination and Surface lifecycle synchronization;
+removed the upstream FPS display and unused touch handling.
+The published DFM dependency is unchanged.
+
+Modified on 2026-12-06:
+allow DFM's queued shutdown to release its cache worker before the
+drawing looper exits; avoid joining the drawing thread from itself.
+Request a frame after display-size changes so paused overlays are
+redrawn using the new viewport before playback resumes.

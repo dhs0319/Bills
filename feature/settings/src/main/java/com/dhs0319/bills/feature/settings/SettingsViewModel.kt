@@ -11,6 +11,7 @@ import com.dhs0319.bills.core.designsystem.theme.ThemeConfig
 import com.dhs0319.bills.core.designsystem.theme.ThemeMode
 import com.dhs0319.bills.core.designsystem.theme.TransitionStyle
 import com.dhs0319.bills.core.model.PlayerSettingsState
+import com.dhs0319.bills.core.model.DanmakuCanvasMode
 import androidx.compose.ui.graphics.Color
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -310,6 +311,10 @@ class SettingsViewModel @Inject constructor(
 
     fun updatePreferSoftwareDecode(enabled: Boolean) {
         viewModelScope.launch { appSettings.setPreferSoftwareDecode(enabled) }
+    }
+
+    fun updateDanmakuCanvasMode(mode: DanmakuCanvasMode) {
+        viewModelScope.launch { appSettings.setDanmakuCanvasMode(mode) }
     }
 
     fun updateDecoderFallback(enabled: Boolean) {

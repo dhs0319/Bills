@@ -33,6 +33,7 @@ val otherEntries = listOf(
 )
 
 val audioVideoEntries = listOf(
+    SettingEntry("弹幕绘制方式", "软件绘制 硬件绘制", AUDIO_VIDEO_ROUTE),
     SettingEntry("默认画质", "设置默认视频和音频质量", AUDIO_VIDEO_ROUTE),
     SettingEntry("编码格式", "选择优先的编码格式", AUDIO_VIDEO_ROUTE),
     SettingEntry("强制 HTTPS", "使用 HTTPS 播放地址", AUDIO_VIDEO_ROUTE),
