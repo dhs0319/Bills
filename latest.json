@@ -1,10 +1,10 @@
 {
-  "version": "1.2.1",
-  "downloadUrl": "https://github.com/dhs0319/Bills/releases/download/v1.2.1/Bills-1.2.1-arm64-v8a-release.apk",
+  "version": "1.2.2",
+  "downloadUrl": "https://github.com/dhs0319/Bills/releases/download/v1.2.2/Bills-1.2.2-arm64-v8a-release.apk",
   "downloadUrls": {
-    "arm64-v8a": "https://github.com/dhs0319/Bills/releases/download/v1.2.1/Bills-1.2.1-arm64-v8a-release.apk",
-    "armeabi-v7a": "https://github.com/dhs0319/Bills/releases/download/v1.2.1/Bills-1.2.1-armeabi-v7a-release.apk"
+    "arm64-v8a": "https://github.com/dhs0319/Bills/releases/download/v1.2.2/Bills-1.2.2-arm64-v8a-release.apk",
+    "armeabi-v7a": "https://github.com/dhs0319/Bills/releases/download/v1.2.2/Bills-1.2.2-armeabi-v7a-release.apk"
   },
-  "releaseUrl": "https://github.com/dhs0319/Bills/releases/tag/v1.2.1",
-  "releaseNotes": "## 更新内容\n\n- 重构搜索结果页-支持分类搜索\n- 支持创作团队列表展示\n- 支持详情页标签点击跳转搜索\n- 优化消息页的未读通知\n- 接入动态的通知角标\n- 优化悬浮菜单的切换动效和性能\n- 优化全局toast提示和网络错误时的展示"
+  "releaseUrl": "https://github.com/dhs0319/Bills/releases/tag/v1.2.2",
+  "releaseNotes": "## 更新内容\n\n- 提升播放器的加载速度\n- 优化播放器面板控件的样式\n- 支持视频开启定时播放\n- 新增右下角音频控件\n- 播放器设置增加后台音频播放开关\n- 移除卡片的点击名称跳转避免误触\n- 修复部分已知问题\n"
 }
