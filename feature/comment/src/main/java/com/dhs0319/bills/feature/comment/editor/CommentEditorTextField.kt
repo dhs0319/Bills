@@ -63,8 +63,8 @@ internal fun CommentEditorTextField(
             padding = with(density) { 16.dp.roundToPx() }
         )
     }
-    val catalog = remember(state.emotes.packages, state.emotes.recent) {
-        state.emotes.packages.flatMap { it.emotes } + state.emotes.recent
+    val catalog = remember(state.emotes.packages) {
+        state.emotes.packages.flatMap { it.emotes }
     }
     val hint = remember(state.target) {
         state.target.parentName?.takeIf(String::isNotBlank)?.let { "回复 @$it" }
@@ -391,16 +391,21 @@ internal class CommentEditorEditText(
             composingStart < 0 || it.range.end <= composingStart || it.range.start >= composingEnd
         }
         val activeImages = mutableSetOf<String>()
-        emotes.forEach { item ->
-            val size = if (item.emote.size > 1) (emoteSize * 1.5f).toInt() else emoteSize
-            val key = "${item.emote.url}@$size"
-            activeImages += key
-            val image = images[key] ?: loadImage(key, item.emote, size)
-            val previous = oldImages.remove(item.range)
-            if (image.failed || previous?.drawable !== image.drawable) {
-                previous?.let(editable::removeSpan)
-                if (!image.failed) {
-                    editable.setSpan(EditorImageSpan(image.drawable, size), item.range.start, item.range.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        if (emotes.isNotEmpty()) {
+            // Use the same slot for every package, within the font's existing
+            // ascent/descent, so inserting an emote cannot expand the line.
+            val metrics = paint.fontMetricsInt
+            val size = minOf(emoteSize, metrics.descent - metrics.ascent)
+            emotes.forEach { item ->
+                val key = "${item.emote.url}@$size"
+                activeImages += key
+                val image = images[key] ?: loadImage(key, item.emote, size)
+                val previous = oldImages.remove(item.range)
+                if (image.failed || previous?.drawable !== image.drawable) {
+                    previous?.let(editable::removeSpan)
+                    if (!image.failed) {
+                        editable.setSpan(EditorImageSpan(image.drawable, size), item.range.start, item.range.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
                 }
             }
         }

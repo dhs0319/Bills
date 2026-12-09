@@ -5,7 +5,7 @@ import com.bapis.bilibili.main.community.reply.v1.Emote as ReplyEmote
 import com.bapis.bilibili.main.community.reply.v1.AtSearchReply
 import com.bapis.bilibili.main.community.reply.v1.AtSearchReq
 import com.bapis.bilibili.main.community.reply.v1.DetailListReply
-import com.bapis.bilibili.main.community.reply.v1.DetailListReq
+import com.bapis.bilibili.main.community.reply.v1.DialogListReply
 import com.bapis.bilibili.main.community.reply.v1.MainListReply
 import com.bapis.bilibili.main.community.reply.v1.MainListReq
 import com.bapis.bilibili.main.community.reply.v1.Mode
@@ -24,8 +24,8 @@ import com.dhs0319.bills.core.common.media.httpsImageUrl
 import com.dhs0319.bills.core.common.log.Logger
 import com.dhs0319.bills.core.published.PublishedRecordRepository
 import com.dhs0319.bills.core.model.COMMENT_FILTER_ALL
+import com.dhs0319.bills.core.model.CommentConversationPage
 import com.dhs0319.bills.core.model.CommentEmote
-import com.dhs0319.bills.core.model.CommentFilterTag
 import com.dhs0319.bills.core.model.CommentMedal
 import com.dhs0319.bills.core.model.CommentMentionGroup
 import com.dhs0319.bills.core.model.CommentPage
@@ -45,6 +45,7 @@ import com.dhs0319.bills.infra.network.BiliApiException
 import com.dhs0319.bills.infra.network.BiliRestClient
 import com.dhs0319.bills.infra.network.BiliRestParamBuilder
 import com.dhs0319.bills.infra.network.BiliRestProfile
+import com.dhs0319.bills.infra.network.executeCancellable
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +68,24 @@ class CommentRepository @Inject constructor(
     private val authProvider: AuthProvider,
     private val publishedRecordRepo: PublishedRecordRepository
 ) {
+
+    suspend fun setReplyLiked(
+        subject: CommentSubject,
+        rpid: Long,
+        liked: Boolean
+    ) {
+        val accessToken = authProvider.accessToken
+        check(accessToken.isNotBlank()) { "请先登录" }
+        restClient.postSigned(
+            url = "${BiliConstants.BASE_URL_API}$LIKE_ENDPOINT",
+            params = restParamBuilder.app(
+                profile = BiliRestProfile.APP,
+                ts = System.currentTimeMillis() / 1000L,
+                accessKey = accessToken
+            ) + buildReplyLikeParams(subject, rpid, liked),
+            profile = BiliRestProfile.APP
+        )
+    }
 
     suspend fun deleteReply(
         subject: CommentSubject,
@@ -156,7 +175,8 @@ class CommentRepository @Inject constructor(
                 .setMid(authProvider.mid)
                 .setKeyword(keyword.trim())
                 .build().toByteArray(),
-            parser = AtSearchReply.parser()
+            parser = AtSearchReply.parser(),
+            cancelWithCaller = true
         )
         return reply.groupsList.mapNotNull { group ->
             val users = group.itemsList.filter { it.mid > 0L && it.name.isNotBlank() }.map { item ->
@@ -169,19 +189,18 @@ class CommentRepository @Inject constructor(
     suspend fun fetchMainPage(
         subject: CommentSubject,
         sort: CommentSort = CommentSort.HOT,
-        filterTag: String = COMMENT_FILTER_ALL,
         offset: String = ""
     ): CommentPage {
         val reply = callCommentGrpc(
             endpoint = ENDPOINT,
-            requestBytes = buildReq(subject, sort, filterTag, offset).toByteArray(),
+            requestBytes = buildReq(subject, sort, offset).toByteArray(),
             parser = MainListReply.parser()
         )
         return withContext(Dispatchers.Default) {
             mapPage(
                 subject = subject,
                 reqSort = sort,
-                filterTag = filterTag,
+                offset = offset,
                 reply = reply
             )
         }
@@ -191,30 +210,59 @@ class CommentRepository @Inject constructor(
         subject: CommentSubject,
         rootRpid: Long,
         rpid: Long,
-        sort: CommentSort = CommentSort.HOT,
+        sort: CommentSort = CommentSort.TIME,
         offset: String = ""
     ): CommentReplyDetailPage {
         val reply = callCommentGrpc(
             endpoint = DETAIL_ENDPOINT,
-            requestBytes = buildDetailReq(
+            requestBytes = buildReplyDetailRequest(
                 subject = subject,
                 rootRpid = rootRpid,
                 rpid = rpid,
                 sort = sort,
-                offset = offset
+                offset = offset,
+                extra = buildExtra(subject)
             ).toByteArray(),
             parser = DetailListReply.parser()
         )
         return withContext(Dispatchers.Default) {
-            val nextOffset = reply.paginationReply.nextOffset.ifBlank { null }
-            val root = mapReply(reply.root) ?: error("评论详情缺少根评论")
+            val nextOffset = nextReplyOffset(reply.paginationReply.nextOffset, offset, reply.cursor.isEnd)
+            val upMid = reply.subjectControl.upMid
+            val root = mapReply(reply.root, includePreviews = false, upMid = upMid)
+                ?: error("评论详情缺少根评论")
             CommentReplyDetailPage(
                 root = root,
                 count = root.replyCount,
                 sort = sort,
                 canSwitchSort = reply.subjectControl.switcherType > 0L,
-                items = mapChildReplies(reply.root.repliesList),
+                items = mapChildReplies(reply.root.repliesList, upMid),
                 nextOffset = nextOffset
+            )
+        }
+    }
+
+    suspend fun fetchReplyConversation(
+        subject: CommentSubject,
+        rootRpid: Long,
+        dialogRpid: Long,
+        offset: String = ""
+    ): CommentConversationPage {
+        val reply = callCommentGrpc(
+            endpoint = DIALOG_ENDPOINT,
+            requestBytes = buildReplyConversationRequest(
+                subject = subject,
+                rootRpid = rootRpid,
+                dialogRpid = dialogRpid,
+                offset = offset,
+                extra = buildExtra(subject)
+            ).toByteArray(),
+            parser = DialogListReply.parser()
+        )
+        return withContext(Dispatchers.Default) {
+            CommentConversationPage(
+                items = mapChildReplies(reply.repliesList, reply.subjectControl.upMid)
+                    .distinctBy { it.rpid },
+                nextOffset = nextReplyOffset(reply.paginationReply.nextOffset, offset, reply.cursor.isEnd)
             )
         }
     }
@@ -263,7 +311,8 @@ class CommentRepository @Inject constructor(
             return grpcClient.call(
                 endpoint = endpoint,
                 requestBytes = requestBytes,
-                parser = parser
+                parser = parser,
+                cancelWithCaller = true
             )
         }
         val encodeResult = GrpcFrameCodec.encode(requestBytes)
@@ -278,23 +327,20 @@ class CommentRepository @Inject constructor(
         headers.forEach { (key, value) ->
             requestBuilder.addHeader(key, value)
         }
-        return withContext(Dispatchers.IO) {
-            okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
-                if (response.code != 200) {
-                    throw BiliApiException(response.code, "HTTP ${response.code}: ${response.message}")
-                }
-                val responseBytes = response.body?.bytes()
-                    ?: throw BiliApiException(-1, "Empty gRPC response")
-                val payload = GrpcFrameCodec.decode(responseBytes, response.header("grpc-encoding"))
-                parser.parseFrom(payload)
+        return okHttpClient.newCall(requestBuilder.build()).executeCancellable { response ->
+            if (response.code != 200) {
+                throw BiliApiException(response.code, "HTTP ${response.code}: ${response.message}")
             }
+            val responseBytes = response.body?.bytes()
+                ?: throw BiliApiException(-1, "Empty gRPC response")
+            val payload = GrpcFrameCodec.decode(responseBytes, response.header("grpc-encoding"))
+            parser.parseFrom(payload)
         }
     }
 
     private fun buildReq(
         subject: CommentSubject,
         sort: CommentSort,
-        filterTag: String,
         offset: String
     ): MainListReq {
         return MainListReq.newBuilder()
@@ -304,7 +350,7 @@ class CommentRepository @Inject constructor(
             .setAdExtra("")
             .setRpid(0L)
             .setSeekRpid(0L)
-            .setFilterTagName(filterTag.ifBlank { COMMENT_FILTER_ALL })
+            .setFilterTagName(COMMENT_FILTER_ALL)
             .setMode(sort.toProto())
             .setPagination(
                 FeedPagination.newBuilder()
@@ -319,99 +365,58 @@ class CommentRepository @Inject constructor(
             .build()
     }
 
-    private fun buildDetailReq(
-        subject: CommentSubject,
-        rootRpid: Long,
-        rpid: Long,
-        sort: CommentSort,
-        offset: String
-    ): DetailListReq {
-        return DetailListReq.newBuilder()
-            .setOid(subject.oid)
-            .setType(subject.type)
-            .setRoot(rootRpid)
-            .setRpid(rpid)
-            .setMode(sort.toDetailProto())
-            .setPagination(
-                FeedPagination.newBuilder()
-                    .setOffset(offset)
-                    .build()
-            )
-            .setExtra(buildExtra(subject))
-            .setAdExtra("")
-            .setNeedSubjectTitle(false)
-            .build()
-    }
-
     private fun mapPage(
         subject: CommentSubject,
         reqSort: CommentSort,
-        filterTag: String,
+        offset: String,
         reply: MainListReply
     ): CommentPage {
         val pinned = buildPinned(reply)
-        val pinnedIds = pinned.mapTo(linkedSetOf()) { it.rpid }
-        val items = pinned + reply.repliesList
-            .mapNotNull { info -> mapReply(info) }
-            .filterNot { it.rpid in pinnedIds }
-        val filterTags = reply.subjectControl.supportFilterTagsList
-            .mapNotNull { tag ->
-                tag.name.takeIf(String::isNotBlank)?.let(::CommentFilterTag)
-            }
-        val tags = if (filterTags.isEmpty()) {
-            emptyList()
-        } else {
-            buildList {
-                add(CommentFilterTag(COMMENT_FILTER_ALL))
-                addAll(filterTags.filterNot { it.name == COMMENT_FILTER_ALL })
+        val seenIds = pinned.mapTo(hashSetOf()) { it.rpid }
+        val items = buildList(pinned.size + reply.repliesCount) {
+            addAll(pinned)
+            reply.repliesList.forEach { info ->
+                if (seenIds.add(info.id)) {
+                    mapReply(info, upMid = reply.subjectControl.upMid)?.let(::add)
+                }
             }
         }
-        val nextOffset = reply.paginationReply.nextOffset.ifBlank { null }
+        val nextOffset = nextReplyOffset(reply.paginationReply.nextOffset, offset, reply.cursor.isEnd)
         return CommentPage(
             subject = subject,
-            title = reply.subjectControl.title.ifBlank { "评论" },
             count = reply.subjectControl.count,
             sort = reqSort,
             canSwitchSort = reply.subjectControl.switcherType > 0L,
-            filterTags = tags,
-            selectedFilter = filterTag.ifBlank { COMMENT_FILTER_ALL },
             items = items,
-            nextOffset = nextOffset,
-            endText = reply.paginationEndText.ifBlank { null }
+            nextOffset = nextOffset
         )
     }
 
     private fun buildPinned(reply: MainListReply): List<CommentReply> {
-        return uniqueReplies(buildList {
-            reply.upTop.toReplyIfPresent("UP置顶")?.let(::add)
-            reply.adminTop.toReplyIfPresent("官方置顶")?.let(::add)
-            reply.voteTop.toReplyIfPresent("投票置顶")?.let(::add)
+        val upMid = reply.subjectControl.upMid
+        return buildList {
+            reply.upTop.toReplyIfPresent("UP置顶", upMid)?.let(::add)
+            reply.adminTop.toReplyIfPresent("官方置顶", upMid)?.let(::add)
+            reply.voteTop.toReplyIfPresent("投票置顶", upMid)?.let(::add)
             reply.topRepliesList.forEach { info ->
-                info.toReplyIfPresent(info.topLabel())?.let(::add)
+                info.toReplyIfPresent(info.topLabel(), upMid)?.let(::add)
             }
-        })
+        }.distinctBy { it.rpid }
     }
 
-    private fun uniqueReplies(items: List<CommentReply>): List<CommentReply> {
-        if (items.size < 2) return items
-        val map = LinkedHashMap<Long, CommentReply>(items.size)
-        items.forEach { reply ->
-            map.putIfAbsent(reply.rpid, reply)
-        }
-        return map.values.toList()
-    }
-
-    private fun ReplyInfo.toReplyIfPresent(topLabel: String?): CommentReply? {
-        if (id <= 0L) return null
+    private fun ReplyInfo.toReplyIfPresent(topLabel: String?, upMid: Long): CommentReply? {
         return mapReply(
             info = this,
-            topLabel = topLabel
+            topLabel = topLabel,
+            upMid = upMid
         )
     }
 
     private fun mapReply(
         info: ReplyInfo,
-        topLabel: String? = null
+        topLabel: String? = null,
+        includePreviews: Boolean = true,
+        upMid: Long = 0L
     ): CommentReply? {
         if (info.id <= 0L) return null
         val user = info.member
@@ -444,12 +449,13 @@ class CommentRepository @Inject constructor(
             rpid = info.id,
             message = info.content.message.trim(),
             likeCount = info.like,
+            isLiked = info.replyControl.action == 1L,
             replyCount = info.count,
             timeText = formatReplyTime(info.ctime),
             locationText = formatReplyLocation(info.replyControl.location),
             topLabel = topLabel ?: info.topLabel(),
-            replyEntryText = info.replyControl.subReplyEntryText.ifBlank { null },
             parentName = info.parentReplyMember.name.ifBlank { null },
+            parentMid = info.parentReplyMember.mid,
             user = CommentUser(
                 mid = info.mid,
                 name = name,
@@ -462,7 +468,18 @@ class CommentRepository @Inject constructor(
             pictures = pictures,
             mentions = info.content.atNameToMidMap.mapNotNull { (name, mid) ->
                 if (mid > 0L && name.isNotBlank()) CommentUser(mid, name.removePrefix("@")) else null
-            }
+            },
+            previewReplies = if (includePreviews) {
+                selectReplyPreviews(info.repliesList).mapNotNull { child ->
+                    mapReply(child, includePreviews = false, upMid = upMid)
+                }
+            } else {
+                emptyList()
+            },
+            isUp = upMid > 0L && info.mid == upMid,
+            rootRpid = info.root,
+            parentRpid = info.parent,
+            dialogRpid = info.dialog
         )
     }
 
@@ -484,14 +501,19 @@ class CommentRepository @Inject constructor(
         }
         return CommentReply(
             rpid = reply.optLong("rpid"),
+            rootRpid = reply.optLong("root"),
+            parentRpid = reply.optLong("parent"),
+            dialogRpid = reply.optLong("dialog"),
             message = content?.optString("message").orEmpty().trim(),
             likeCount = reply.optLong("like"),
+            isLiked = reply.optInt("action", replyControl?.optInt("action") ?: 0) == 1,
             replyCount = reply.optLong("count"),
             timeText = formatReplyTime(reply.optLong("ctime")),
             locationText = formatReplyLocation(replyControl?.optString("location").orEmpty()),
             parentName = reply.optJSONObject("parent_reply_member")
                 ?.optString("name")
                 ?.ifBlank { null },
+            parentMid = reply.optJSONObject("parent_reply_member")?.optLong("mid") ?: 0L,
             user = CommentUser(
                 mid = mid,
                 name = name,
@@ -535,14 +557,14 @@ class CommentRepository @Inject constructor(
         )
     }
 
-    private fun mapChildReplies(items: List<ReplyInfo>): List<CommentReply> {
+    private fun mapChildReplies(items: List<ReplyInfo>, upMid: Long): List<CommentReply> {
         return items.asSequence()
             .filter { info ->
                 info.id > 0L &&
                     !info.replyControl.invisible &&
                     !info.replyControl.blocked
             }
-            .mapNotNull(::mapReply)
+            .mapNotNull { mapReply(it, includePreviews = false, upMid = upMid) }
             .toList()
     }
 
@@ -559,14 +581,6 @@ class CommentRepository @Inject constructor(
         return when (this) {
             CommentSort.HOT -> Mode.DEFAULT
             CommentSort.TIME -> Mode.MAIN_LIST_TIME
-        }
-    }
-
-    private fun CommentSort.toDetailProto(): Mode {
-        return when (this) {
-            CommentSort.HOT -> Mode.DEFAULT
-            // 评论详情接口的时间排序枚举和主评论相反,不知道是不是b站程序员搞出来的bug?这里客户端需要兼容
-            CommentSort.TIME -> Mode.MAIN_LIST_HOT
         }
     }
 
@@ -734,10 +748,12 @@ class CommentRepository @Inject constructor(
         const val DAY_MS = 86_400_000L
         const val ENDPOINT = "bilibili.main.community.reply.v1.Reply/MainList"
         const val DETAIL_ENDPOINT = "bilibili.main.community.reply.v1.Reply/DetailList"
+        const val DIALOG_ENDPOINT = "bilibili.main.community.reply.v1.Reply/DialogList"
         const val REPLY_INFO_ENDPOINT = "bilibili.main.community.reply.v1.Reply/ReplyInfo"
         const val TRANSLATE_ENDPOINT = "bilibili.main.community.reply.v1.Reply/TranslateReply"
         const val AT_SEARCH_ENDPOINT = "bilibili.main.community.reply.v1.Reply/AtSearch"
         const val ADD_ENDPOINT = "/x/v2/reply/add"
+        const val LIKE_ENDPOINT = "/x/v2/reply/action"
         const val DEL_ENDPOINT = "/x/v2/reply/del"
         const val UPLOAD_ENDPOINT = "/x/dynamic/feed/draw/upload_bfs"
         const val TAG = "CommentRepo"

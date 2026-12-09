@@ -232,6 +232,11 @@ fun VideoScreen(
                 onSaveFavoriteFolders = viewModel::saveFavoriteFolders,
                 onOpenEpisode = switchEpisode,
                 onSwitchPage = switchPage,
+                onSeekTo = { positionMs ->
+                    viewModel.seekToFromComment(positionMs) { locatedPositionMs ->
+                        context.showAppToast("已定位至 ${formatDuration(locatedPositionMs)}")
+                    }
+                },
                 paneOverlay = if (showPlaybackSettings) {
                     {
                         VideoPlaybackSidebar(

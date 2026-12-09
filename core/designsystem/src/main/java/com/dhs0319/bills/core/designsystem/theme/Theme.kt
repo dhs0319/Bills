@@ -15,6 +15,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -24,6 +25,8 @@ import com.google.android.material.color.utilities.DynamicColor
 import com.google.android.material.color.utilities.Hct
 import com.google.android.material.color.utilities.MaterialDynamicColors
 import com.google.android.material.color.utilities.SchemeTonalSpot
+
+val LocalAppFontScale = staticCompositionLocalOf { 1f }
 
 @Composable
 fun BiliTheme(
@@ -60,7 +63,10 @@ fun BiliTheme(
     }
     val typography = remember(config.fontScale) { createTypography(config.fontScale) }
 
-    CompositionLocalProvider(LocalDensity provides density) {
+    CompositionLocalProvider(
+        LocalDensity provides density,
+        LocalAppFontScale provides config.fontScale
+    ) {
         ProvideAnimations(config.animationSpeed) {
             val animatedColorScheme = animateColorScheme(colorScheme)
             ProvidePullRefresh(config.pullRefreshDistanceDp) {

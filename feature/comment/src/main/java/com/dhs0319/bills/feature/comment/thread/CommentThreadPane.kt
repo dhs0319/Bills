@@ -1,44 +1,35 @@
 package com.dhs0319.bills.feature.comment.thread
 
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.dhs0319.bills.core.designsystem.icon.MirroredSymbols
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
 import com.dhs0319.bills.core.model.CommentSort
+import com.dhs0319.bills.feature.comment.component.CommentListFooter
+import com.dhs0319.bills.feature.comment.component.CommentLoadMoreEffect
 import com.dhs0319.bills.feature.comment.component.CommentReplyAction
-import com.dhs0319.bills.feature.comment.component.ThreadReplyCard
+import com.dhs0319.bills.feature.comment.component.CommentReplyRow
+import com.dhs0319.bills.feature.comment.component.CommentSortSelector
+import com.dhs0319.bills.feature.comment.component.commentSortText
+import kotlinx.coroutines.flow.first
 
 @Composable
 internal fun CommentThreadPane(
@@ -53,7 +44,8 @@ internal fun CommentThreadPane(
     bottomPadding: Dp,
     modifier: Modifier = Modifier,
     isDetailMode: Boolean = true,
-    isActive: Boolean = true
+    isActive: Boolean = true,
+    onSeekTo: ((Long) -> Unit)? = null
 ) {
     Surface(
         modifier = modifier.fillMaxSize(),
@@ -65,6 +57,7 @@ internal fun CommentThreadPane(
             currentMid = currentMid,
             busyReplyIds = busyReplyIds,
             onReplyAction = onReplyAction,
+            onSeekTo = onSeekTo,
             onDismiss = onDismiss,
             onSelectSort = onSelectSort,
             onLoadMore = onLoadMore,
@@ -76,7 +69,6 @@ internal fun CommentThreadPane(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CommentThreadContent(
     state: CommentThreadState,
@@ -90,32 +82,19 @@ private fun CommentThreadContent(
     bottomPadding: Dp,
     modifier: Modifier = Modifier,
     isDetailMode: Boolean,
-    isActive: Boolean
+    isActive: Boolean,
+    onSeekTo: ((Long) -> Unit)?
 ) {
-    val stateHolder by rememberUpdatedState(state)
-    val shouldLoadMore by remember(isActive, listState) {
-        derivedStateOf {
-            if (!isActive) return@derivedStateOf false
-            val cur = stateHolder
-            val total = listState.layoutInfo.totalItemsCount
-            val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-            cur.hasMore &&
-                !cur.loading &&
-                !cur.loadingMore &&
-                cur.loadMoreError.isNullOrBlank() &&
-                cur.items.isNotEmpty() &&
-                total > 0 &&
-                last >= total - 3
-        }
-    }
-    LaunchedEffect(shouldLoadMore) {
-        if (shouldLoadMore) {
-            onLoadMore()
-        }
-    }
+    CommentLoadMoreEffect(
+        listState = listState,
+        enabled = isActive && !state.loading && !state.loadingMore &&
+            state.loadMoreError.isNullOrBlank() && state.items.isNotEmpty(),
+        nextOffset = state.nextOffset,
+        onLoadMore = onLoadMore
+    )
     val canHighlight = state.highlightRpid > 0L && !state.loading && state.error.isNullOrBlank()
-    LaunchedEffect(canHighlight) {
-        if (!canHighlight) return@LaunchedEffect
+    LaunchedEffect(state.rootRpid, state.highlightRpid, canHighlight, isActive) {
+        if (!canHighlight || !isActive) return@LaunchedEffect
         val targetIndex = if (state.root.rpid == state.highlightRpid) {
             0
         } else {
@@ -123,7 +102,7 @@ private fun CommentThreadContent(
             if (i >= 0) 2 + i else -1
         }
         if (targetIndex >= 0) {
-            kotlinx.coroutines.delay(500)
+            snapshotFlow { listState.layoutInfo.totalItemsCount > targetIndex }.first { it }
             if (targetIndex > 3) {
                 listState.scrollToItem(targetIndex - 3)
             }
@@ -131,32 +110,12 @@ private fun CommentThreadContent(
         }
     }
     Column(modifier = modifier.fillMaxSize()) {
-        TopAppBar(
-            title = {
-                Text(
-                    text = state.title,
-                    style = MaterialTheme.typography.titleMedium
-                )
-            },
-            navigationIcon = {
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        imageVector = MirroredSymbols.ArrowBack,
-                        contentDescription = "返回"
-                    )
-                }
-            },
-            actions = {
-                if (isDetailMode) {
-                    IconButton(onClick = { onReplyAction(CommentReplyAction.OpenOriginalContent(state.root)) }) {
-                        Icon(
-                            imageVector = MirroredSymbols.ExitToApp,
-                            contentDescription = "前往原内容"
-                        )
-                    }
-                }
-            },
-            windowInsets = if (!isDetailMode) WindowInsets(0.dp) else TopAppBarDefaults.windowInsets
+        CommentPaneHeader(
+            title = state.title,
+            onDismiss = onDismiss,
+            backContentDescription = if (isDetailMode) "返回" else "返回评论列表",
+            isDetailMode = isDetailMode,
+            onOpenOriginal = { onReplyAction(CommentReplyAction.OpenOriginalContent(state.root)) }
         )
 
         LazyColumn(
@@ -169,17 +128,18 @@ private fun CommentThreadContent(
                 end = 16.dp,
                 bottom = 16.dp + bottomPadding
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.Top
         ) {
             item(
                 key = "reply_root",
                 contentType = "root"
             ) {
-                ThreadReplyCard(
+                CommentReplyRow(
                     reply = state.root,
                     currentMid = currentMid,
-                    busyReplyIds = busyReplyIds,
-                    onAction = onReplyAction
+                    busy = state.root.rpid in busyReplyIds,
+                    onAction = onReplyAction,
+                    onSeekTo = onSeekTo
                 )
             }
             item(
@@ -219,11 +179,13 @@ private fun CommentThreadContent(
                         key = { it.rpid },
                         contentType = { "reply" }
                     ) { reply ->
-                        ThreadReplyCard(
+                        CommentReplyRow(
                             reply = reply,
                             currentMid = currentMid,
-                            busyReplyIds = busyReplyIds,
-                            onAction = onReplyAction
+                            busy = reply.rpid in busyReplyIds,
+                            onAction = onReplyAction,
+                            onSeekTo = onSeekTo,
+                            showConversation = true
                         )
                     }
                 }
@@ -235,6 +197,16 @@ private fun CommentThreadContent(
                     contentType = "footer"
                 ) {
                     StateMessageCard(text = state.loadMoreError, isError = true)
+                }
+            } else if (
+                !state.loading && !state.loadingMore && state.error.isNullOrBlank() &&
+                !state.hasMore && state.items.isNotEmpty()
+            ) {
+                item(
+                    key = "reply_end",
+                    contentType = "footer"
+                ) {
+                    CommentListFooter()
                 }
             }
         }
@@ -249,7 +221,9 @@ private fun ThreadInfoBar(
     onSelectSort: (CommentSort) -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -263,48 +237,13 @@ private fun ThreadInfoBar(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         if (canSwitchSort) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CommentSort.entries.forEachIndexed { index, option ->
-                    if (index > 0) {
-                        VerticalDivider(
-                            modifier = Modifier.height(16.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant
-                        )
-                    }
-                    val selected = option == sort
-                    Text(
-                        text = threadSortText(option),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-                        },
-                        modifier = Modifier
-                            .selectable(
-                                selected = selected,
-                                onClick = { onSelectSort(option) },
-                                role = Role.RadioButton,
-                                interactionSource = remember(option) { MutableInteractionSource() },
-                                indication = null
-                            )
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                    )
-                }
-            }
+            CommentSortSelector(sort = sort, onSelectSort = onSelectSort, verticalPadding = 8.dp)
         } else {
             Text(
-                text = threadSortText(sort),
+                text = commentSortText(sort),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-    }
-}
-
-private fun threadSortText(sort: CommentSort): String {
-    return when (sort) {
-        CommentSort.HOT -> "按热度"
-        CommentSort.TIME -> "按时间"
     }
 }

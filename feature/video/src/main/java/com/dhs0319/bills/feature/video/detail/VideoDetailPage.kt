@@ -189,6 +189,7 @@ internal fun VideoDetailPage(
     onSaveFavoriteFolders: (Set<Long>, Set<Long>, () -> Unit) -> Unit,
     onOpenEpisode: (VideoTarget) -> Unit,
     onSwitchPage: (Long) -> Unit,
+    onSeekTo: (Long) -> Unit,
     paneOverlay: (@Composable () -> Unit)? = null
 ) {
     val aid = ids.aid
@@ -426,6 +427,7 @@ internal fun VideoDetailPage(
                             subject = commentSubject,
                             isActive = pagerState.currentPage == page,
                             onOpenSpace = onOpenSpace,
+                            onSeekTo = onSeekTo,
                             modifier = Modifier.fillMaxSize(),
                             listState = commentListState,
                             threadListState = commentThreadListState,

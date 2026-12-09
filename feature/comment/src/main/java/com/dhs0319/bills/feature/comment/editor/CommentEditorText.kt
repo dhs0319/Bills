@@ -12,7 +12,7 @@ internal fun reconcileCommentMentions(
     current: String,
     mentions: List<CommentEditorMention>
 ): List<CommentEditorMention> {
-    if (previous == current) return mentions
+    if (mentions.isEmpty() || previous == current) return mentions
     val prefix = previous.commonPrefixWith(current).length
     val suffix = previous.substring(prefix).commonSuffixWith(current.substring(prefix)).length
     val oldEnd = previous.length - suffix

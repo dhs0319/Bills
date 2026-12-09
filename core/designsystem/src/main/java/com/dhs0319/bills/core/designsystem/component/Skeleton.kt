@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -127,92 +128,78 @@ fun CommentHeaderSkeleton(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun CommentCardSkeleton(modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = MaterialTheme.shapes.large
-            )
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+fun CommentRowSkeleton(modifier: Modifier = Modifier) {
+    Column(modifier = modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.Top
         ) {
             SkeletonBlock(
-                modifier = Modifier.size(44.dp),
+                modifier = Modifier.size(34.dp),
                 shape = CircleShape
             )
-            Row(
+            Column(
                 modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     SkeletonBlock(
                         modifier = Modifier
-                            .fillMaxWidth(0.34f)
-                            .height(18.dp),
-                        shape = MaterialTheme.shapes.extraSmall
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SkeletonChip(width = 52.dp)
-                        SkeletonChip(width = 68.dp)
-                    }
-                }
-                SkeletonChip(width = 56.dp)
-            }
-        }
-        Column(
-            modifier = Modifier.padding(start = 56.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            SkeletonBlock(
-                modifier = Modifier
-                    .fillMaxWidth(0.9f)
-                    .height(16.dp),
-                shape = MaterialTheme.shapes.extraSmall
-            )
-            SkeletonBlock(
-                modifier = Modifier
-                    .fillMaxWidth(0.66f)
-                    .height(16.dp),
-                shape = MaterialTheme.shapes.extraSmall
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SkeletonBlock(
-                        modifier = Modifier
-                            .width(56.dp)
+                            .width(88.dp)
                             .height(14.dp),
                         shape = MaterialTheme.shapes.extraSmall
                     )
                     SkeletonBlock(
                         modifier = Modifier
-                            .width(52.dp)
+                            .width(32.dp)
                             .height(14.dp),
                         shape = MaterialTheme.shapes.extraSmall
                     )
                 }
-                Spacer(modifier = Modifier.weight(1f))
                 SkeletonBlock(
                     modifier = Modifier
-                        .width(32.dp)
-                        .height(18.dp),
+                        .fillMaxWidth(0.94f)
+                        .height(14.dp),
                     shape = MaterialTheme.shapes.extraSmall
                 )
+                SkeletonBlock(
+                    modifier = Modifier
+                        .fillMaxWidth(0.7f)
+                        .height(14.dp),
+                    shape = MaterialTheme.shapes.extraSmall
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SkeletonBlock(
+                        modifier = Modifier
+                            .width(112.dp)
+                            .height(12.dp),
+                        shape = MaterialTheme.shapes.extraSmall
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    SkeletonBlock(
+                        modifier = Modifier
+                            .width(36.dp)
+                            .height(14.dp),
+                        shape = MaterialTheme.shapes.extraSmall
+                    )
+                }
             }
         }
+        HorizontalDivider(
+            modifier = Modifier.padding(start = 44.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        )
     }
 }
 
