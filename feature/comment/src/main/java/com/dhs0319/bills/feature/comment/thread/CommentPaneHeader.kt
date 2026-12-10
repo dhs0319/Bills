@@ -68,7 +68,12 @@ internal fun CommentPaneHeader(
                 colors = ButtonDefaults.textButtonColors(
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                 ),
-                contentPadding = PaddingValues(8.dp)
+                contentPadding = PaddingValues(
+                    start = 8.dp,
+                    top = 4.dp,
+                    end = 8.dp,
+                    bottom = 12.dp
+                )
             ) {
                 Icon(
                     imageVector = MirroredSymbols.ArrowBack,
