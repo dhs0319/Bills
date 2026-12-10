@@ -184,7 +184,6 @@ fun AudioVideoSettingsScreen(
                 onCheckedChange = viewModel::updateAutoRotateFullscreen
             )
         }
-
     }
 }
 

@@ -111,16 +111,13 @@ internal fun LivePlayerPane(
             setKeepContentOnPlayerReset(true)
         }
     }
-    val danmakuOverlayState = if (danmakuOn) {
-        rememberDanmakuOverlayState(
-            initialConfig = settingsState.danmaku,
-            initialPositionMs = 0L,
-            initialIsPlaying = playbackState.isPlaying,
-            initialSpeed = 1f
-        )
-    } else {
-        null
-    }
+    val danmakuOverlayState = rememberDanmakuOverlayState(
+        initialConfig = settingsState.danmaku,
+        initialPositionMs = 0L,
+        initialIsPlaying = playbackState.isPlaying,
+        initialSpeed = 1f,
+        canvasMode = settingsState.danmakuCanvasMode
+    )
     val liveDanmakuState = remember(playbackState.playbackSource?.roomId) {
         DanmakuSessionState(
             sourceKey = playbackState.playbackSource?.roomId?.takeIf { it > 0L }?.let { "live:$it" }
@@ -161,27 +158,25 @@ internal fun LivePlayerPane(
             modifier = Modifier.fillMaxSize()
         )
 
-        if (danmakuOverlayState != null) {
-            DanmakuLayer(
-                playerView = playerView,
-                overlayState = danmakuOverlayState,
-                danmakuState = liveDanmakuState,
-                danmakuConfig = settingsState.danmaku,
-                positionMs = 0L,
-                isPlaying = playbackState.isPlaying,
-                speed = 1f,
-                seekEventId = 0L,
-                hasSource = playbackState.playbackSource != null,
-                renderMode = DanmakuRenderMode.LiveAppend
-            )
+        DanmakuLayer(
+            playerView = playerView,
+            overlayState = danmakuOverlayState,
+            danmakuState = liveDanmakuState,
+            danmakuConfig = settingsState.danmaku,
+            positionMs = 0L,
+            isPlaying = playbackState.isPlaying,
+            speed = 1f,
+            seekEventId = 0L,
+            hasSource = playbackState.playbackSource != null,
+            renderMode = DanmakuRenderMode.LiveAppend
+        )
 
-            LiveDanmakuEffect(
-                roomSessionState = roomSessionState,
-                overlayState = danmakuOverlayState,
-                playbackRoomId = roomId,
-                danmakuOn = danmakuOn
-            )
-        }
+        LiveDanmakuEffect(
+            roomSessionState = roomSessionState,
+            overlayState = danmakuOverlayState,
+            playbackRoomId = roomId,
+            danmakuOn = danmakuOn
+        )
 
         val cover = route?.cover
         if (!playbackState.hasRenderedFirstFrame && !cover.isNullOrBlank()) {
@@ -352,10 +347,11 @@ private fun LiveDanmakuEffect(
     playbackRoomId: Long,
     danmakuOn: Boolean
 ) {
-    LaunchedEffect(overlayState, roomSessionState, playbackRoomId, danmakuOn) {
+    val enabled by androidx.compose.runtime.rememberUpdatedState(danmakuOn)
+    LaunchedEffect(overlayState, roomSessionState, playbackRoomId) {
         overlayState.clearLiveDanmakus()
         var lastHandledMessageId = 0L
-        if (!danmakuOn || playbackRoomId <= 0L) {
+        if (playbackRoomId <= 0L) {
             return@LaunchedEffect
         }
         roomSessionState
@@ -374,12 +370,11 @@ private fun LiveDanmakuEffect(
                 if (startIndex == messages.size) {
                     return@collect
                 }
-                val newItems = messages.subList(startIndex, messages.size)
-                newItems.asSequence()
-                    .filter(LiveRoomMessage::shouldRenderLiveDanmaku)
-                    .forEach { msg ->
-                        overlayState.appendDanmaku(msg.toLiveDanmakuItem())
-                    }
+                if (enabled) {
+                    messages.subList(startIndex, messages.size).asSequence()
+                        .filter(LiveRoomMessage::shouldRenderLiveDanmaku)
+                        .forEach { msg -> overlayState.appendDanmaku(msg.toLiveDanmakuItem()) }
+                }
                 lastHandledMessageId = messages.last().localId
             }
     }

@@ -2,6 +2,7 @@ package com.dhs0319.bills.core.designsystem.component
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -84,7 +85,8 @@ fun BiliAsyncImage(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     variant: BiliImageVariant = BiliImageVariant.CardCover,
-    contentScale: ContentScale = ContentScale.Crop
+    contentScale: ContentScale = ContentScale.Crop,
+    alignment: Alignment = Alignment.Center
 ) {
     val request = rememberBiliImageRequest(url = url, variant = variant)
     val avatarPlaceholder = if (variant == BiliImageVariant.Avatar) {
@@ -97,6 +99,7 @@ fun BiliAsyncImage(
         contentDescription = contentDescription,
         modifier = modifier,
         contentScale = contentScale,
+        alignment = alignment,
         placeholder = avatarPlaceholder,
         error = avatarPlaceholder,
         fallback = avatarPlaceholder

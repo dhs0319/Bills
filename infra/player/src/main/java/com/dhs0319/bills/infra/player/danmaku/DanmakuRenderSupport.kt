@@ -1,7 +1,10 @@
 package com.dhs0319.bills.infra.player.danmaku
 
+import android.content.Context
 import android.graphics.Color
+import android.graphics.Typeface
 import android.os.SystemClock
+import androidx.core.graphics.TypefaceCompat
 import com.dhs0319.bills.core.model.DanmakuConfig
 import com.dhs0319.bills.core.model.DanmakuItem
 import master.flame.danmaku.api.DanmakuItemMapper
@@ -10,6 +13,7 @@ import master.flame.danmaku.api.PlayerTimeProvider
 import master.flame.danmaku.danmaku.model.BaseDanmaku
 import master.flame.danmaku.danmaku.model.IDisplayer
 import master.flame.danmaku.danmaku.model.android.DanmakuContext
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 internal fun createDanmakuContext(
@@ -80,6 +84,28 @@ internal class DanmakuPlayerTimeProvider(
     fun release() {
     }
 
+    /** Preserve a frame across pause; let the player catch up on resume. */
+    fun transitionPlayback(positionMs: Long, isPlaying: Boolean, speed: Float) {
+        val position = positionMs.coerceAtLeast(0L)
+        val rate = speed.coerceAtLeast(0f)
+        val current = getCurrentTimeMs()
+        val lead = (current - position).coerceAtLeast(0L)
+        if (lead > DANMAKU_SEEK_SYNC_THRESHOLD_MS) {
+            overrideState(position, isPlaying, rate)
+            return
+        }
+        clock = ClockState(
+            positionMs = maxOf(position, current),
+            isPlaying = isPlaying,
+            speed = rate,
+            // Hold an ahead-of-player frame briefly instead of rewinding it or
+            // carrying a growing offset through repeated pause/resume cycles.
+            elapsedMs = elapsedRealtime() + if (isPlaying && rate > 0f) {
+                ceil(lead / rate.toDouble()).toLong()
+            } else 0L
+        )
+    }
+
     override fun getCurrentTimeMs(): Long {
         val current = clock
         if (!current.isPlaying) return current.positionMs
@@ -127,8 +153,27 @@ private fun resolveDanmakuTextSize(
     return fontSize.coerceIn(18, 36).toFloat() * (density - 0.6f).coerceAtLeast(1f)
 }
 
-internal fun DanmakuContext.applyConfig(config: DanmakuConfig, previous: DanmakuConfig? = null) {
+internal fun DanmakuContext.applyConfig(
+    config: DanmakuConfig,
+    context: Context,
+    previous: DanmakuConfig? = null
+) {
     if (previous?.opacity != config.opacity) setDanmakuTransparency(config.opacity)
+    if (previous?.fontWeight != config.fontWeight) {
+        val weight = config.fontWeight.coerceIn(300, 700)
+        // A null typeface preserves the original TextPaint default for "普通".
+        val typeface = if (weight == 400) null else {
+            TypefaceCompat.create(context, Typeface.DEFAULT, weight, false)
+        }
+        if (mFont !== typeface) {
+            setTypeface(typeface)
+            mGlobalFlagValues.updateMeasureFlag()
+            mGlobalFlagValues.updateVisibleFlag()
+            // DFM's TYPEFACE notification does not discard existing text bitmaps.
+            // Reapply the same style to rebuild them using the new font weight.
+            setDanmakuStyle(IDisplayer.DANMAKU_STYLE_STROKEN, DANMAKU_STROKE_WIDTH)
+        }
+    }
     if (previous?.textScale != config.textScale) {
         setScaleTextSize(config.textScale.coerceIn(0.5f, 2f) * 0.6f)
     }

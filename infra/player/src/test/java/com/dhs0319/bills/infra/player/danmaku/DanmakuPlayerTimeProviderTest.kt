@@ -48,6 +48,48 @@ class DanmakuPlayerTimeProviderTest {
     }
 
     @Test
+    fun pauseDoesNotRewindAndResumeWaitsForPlayerToCatchUp() {
+        var now = 0L
+        val clock = DanmakuPlayerTimeProvider(1_000L, true, 1f, elapsedRealtime = { now })
+        now = 500L
+        clock.transitionPlayback(1_420L, false, 1f)
+        assertEquals(1_500L, clock.getCurrentTimeMs())
+        now = 2_000L
+        assertEquals(1_500L, clock.getCurrentTimeMs())
+        clock.transitionPlayback(1_420L, true, 1f)
+        now = 2_079L
+        assertEquals(1_500L, clock.getCurrentTimeMs())
+        now = 2_100L
+        assertEquals(1_520L, clock.getCurrentTimeMs())
+    }
+
+    @Test
+    fun resumeCatchUpRespectsSpeedAndDoesNotAccumulatePauseOffsets() {
+        var now = 0L
+        val clock = DanmakuPlayerTimeProvider(1_000L, true, 2f, elapsedRealtime = { now })
+        repeat(5) { cycle ->
+            now += 500
+            val playerPosition = 2_000L + cycle * 1_000L
+            clock.transitionPlayback(playerPosition - 80, false, 2f)
+            now += 1_000
+            clock.transitionPlayback(playerPosition - 80, true, 2f)
+            now += 40
+            assertEquals(playerPosition, clock.getCurrentTimeMs())
+        }
+    }
+
+    @Test
+    fun largeDriftAndExplicitSeekStillAnchorToPlayerPosition() {
+        var now = 0L
+        val clock = DanmakuPlayerTimeProvider(5_000L, true, 1f, elapsedRealtime = { now })
+        now = 100
+        clock.transitionPlayback(2_000L, false, 1f)
+        assertEquals(2_000L, clock.getCurrentTimeMs())
+        clock.overrideState(1_000L, false, 1f)
+        assertEquals(1_000L, clock.getCurrentTimeMs())
+    }
+
+    @Test
     fun negativePositionSpeedAndElapsedDeltaAreClamped() {
         var now = 100L
         val clock = DanmakuPlayerTimeProvider(-1L, true, -2f, elapsedRealtime = { now })

@@ -2,6 +2,7 @@ package com.dhs0319.bills.feature.settings
 
 import com.dhs0319.bills.feature.settings.navigation.APPEARANCE_ROUTE
 import com.dhs0319.bills.feature.settings.navigation.AUDIO_VIDEO_ROUTE
+import com.dhs0319.bills.feature.settings.navigation.DANMAKU_SETTINGS_ROUTE
 import com.dhs0319.bills.feature.settings.navigation.FEED_SETTINGS_ROUTE
 import com.dhs0319.bills.feature.settings.navigation.INTERACTION_ROUTE
 import com.dhs0319.bills.feature.settings.navigation.OTHER_SETTINGS_ROUTE
@@ -17,7 +18,6 @@ val appearanceEntries = listOf(
     SettingEntry("字体大小", "调整应用字体大小", APPEARANCE_ROUTE),
     SettingEntry("动画速度", "调整界面动画速度", APPEARANCE_ROUTE),
     SettingEntry("过渡动画", "调整页面切换动画样式", APPEARANCE_ROUTE),
-    SettingEntry("圆角风格", "调整界面圆角风格", APPEARANCE_ROUTE),
 )
 
 val performanceEntries = listOf(
@@ -39,6 +39,21 @@ val audioVideoEntries = listOf(
     SettingEntry("自动播放", "进入视频详情页时自动加载并播放视频", AUDIO_VIDEO_ROUTE),
     SettingEntry("后台视频播放", "视频和直播切到后台或锁屏后继续播放", AUDIO_VIDEO_ROUTE),
     SettingEntry("后台音频播放", "FM 等纯音频切到后台或锁屏后继续播放", AUDIO_VIDEO_ROUTE),
+)
+
+val danmakuEntries = listOf(
+    SettingEntry("弹幕绘制方式", "软件绘制 硬件绘制", DANMAKU_SETTINGS_ROUTE),
+    SettingEntry("弹幕显示区域", "滚动弹幕显示范围，1/4屏 半屏 3/4屏 满屏", DANMAKU_SETTINGS_ROUTE),
+    SettingEntry("弹幕不透明度", "调整弹幕透明度", DANMAKU_SETTINGS_ROUTE),
+    SettingEntry("弹幕字体大小", "调整弹幕字号", DANMAKU_SETTINGS_ROUTE),
+    SettingEntry("弹幕字体粗细", "细体 普通 适中 半粗 粗体", DANMAKU_SETTINGS_ROUTE),
+    SettingEntry("弹幕速度", "调整弹幕移动速度", DANMAKU_SETTINGS_ROUTE),
+    SettingEntry("弹幕密度", "稀疏 标准 密集，控制同屏数量与防重叠", DANMAKU_SETTINGS_ROUTE),
+    SettingEntry("智能云屏蔽", "按等级过滤低权重弹幕", DANMAKU_SETTINGS_ROUTE),
+    SettingEntry("重复弹幕合并", "短时间内相同内容只显示一次", DANMAKU_SETTINGS_ROUTE),
+    SettingEntry("滚动弹幕", "显示或隐藏滚动弹幕", DANMAKU_SETTINGS_ROUTE),
+    SettingEntry("顶部弹幕", "显示或隐藏顶部固定弹幕", DANMAKU_SETTINGS_ROUTE),
+    SettingEntry("底部弹幕", "显示或隐藏底部固定弹幕", DANMAKU_SETTINGS_ROUTE),
 )
 
 val interactionEntries = listOf(
@@ -64,4 +79,4 @@ val privacyEntries = listOf(
 
 val allSettingEntries =
     appearanceEntries + performanceEntries + otherEntries + audioVideoEntries +
-        interactionEntries + feedEntries + privacyEntries
+        danmakuEntries + interactionEntries + feedEntries + privacyEntries

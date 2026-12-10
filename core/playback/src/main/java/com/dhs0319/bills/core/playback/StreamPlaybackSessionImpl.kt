@@ -112,6 +112,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
     private var currentVideoCdnMode = VideoCdnMode.Backup2
     private var selectionJob: Job? = null
     private var pendingVideoSource: EngineSource? = null
+    private var pendingVideoSeekToMs: Long? = null
     private var selectionGeneration = 0L
     private var liveOpenGeneration = 0L
     private var liveLoadJob: Job? = null
@@ -174,14 +175,13 @@ class StreamPlaybackSessionImpl @Inject constructor(
             playerSettings.state
                 .map { it.danmaku.enabled to it.danmaku.weightFilterLevel }
                 .distinctUntilChanged()
-                .collect { (enabled, _) ->
-                    if (_currentTarget.value !is StreamPlaybackTarget.Video) return@collect
-                    // 屏蔽等级在加载时过滤；变化后重新加载当前段及预取段。
-                    danmakuSession.clear()
-                    if (enabled) {
-                        syncDanmakuSource(vodSession.value)
-                        danmakuSession.onProgress(currentPlaybackProgress().positionMs)
+                .collect { (enabled, weightFilterLevel) ->
+                    if (_currentTarget.value !is StreamPlaybackTarget.Video) {
+                        danmakuSession.configure(enabled, weightFilterLevel)
+                        return@collect
                     }
+                    syncDanmakuSource(vodSession.value)
+                    danmakuSession.configure(enabled, weightFilterLevel, currentPlaybackPositionMs())
                 }
         }
         runtimeScope.launch {
@@ -369,7 +369,13 @@ class StreamPlaybackSessionImpl @Inject constructor(
 
     override fun seekTo(positionMs: Long) {
         if (_currentTarget.value !is StreamPlaybackTarget.Video) return
-        playerEngine.seekTo(positionMs)
+        val targetPositionMs = positionMs.coerceAtLeast(0L)
+        val state = vodSession.value
+        if (state.waitingForPlay || state.isPreparing || state.playbackSource == null) {
+            pendingVideoSeekToMs = targetPositionMs
+            return
+        }
+        playerEngine.seekTo(targetPositionMs)
         danmakuSession.seekTo(currentPlaybackPositionMs())
     }
 
@@ -541,7 +547,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
                     durationMs = source.durationMs
                 )
                     ?: throw NoPlayableStreamException("暂无可用播放流")
-                val startMs = resolveStartMs(playbackRequest, source, localResume)
+                val startMs = pendingVideoSeekToMs ?: resolveStartMs(playbackRequest, source, localResume)
                 if (openId.get() != token) return@coroutineScope
 
                 val playbackState = vodSession.value.copy(
@@ -553,7 +559,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
                 vodSession.value = playbackState.copy(isPreparing = true)
                 playerEngine.setSource(
                     source = engineSource,
-                    startPositionMs = startMs,
+                    startPositionMs = pendingVideoSeekToMs ?: startMs,
                     playWhenReady = nextPlayWhenReady,
                     metadata = vodSession.value.toMediaMetadata(),
                     requestStartedAtMs = requestStartedAtMs
@@ -561,6 +567,10 @@ class StreamPlaybackSessionImpl @Inject constructor(
                 if (openId.get() != token) return@coroutineScope
 
                 vodSession.value = vodSession.value.copy(isPreparing = false)
+                pendingVideoSeekToMs?.let { positionMs ->
+                    pendingVideoSeekToMs = null
+                    seekTo(positionMs)
+                }
                 refreshVideoState()
                 runtimeScope.launch {
                     if (openId.get() != token) return@launch
@@ -628,6 +638,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
         selectionGeneration++
         selectionJob = null
         pendingVideoSource = null
+        pendingVideoSeekToMs = null
         videoLoadScope = nextState?.let {
             CoroutineScope(runtimeScope.coroutineContext + SupervisorJob(runtimeScope.coroutineContext[Job]))
         }
@@ -895,7 +906,6 @@ class StreamPlaybackSessionImpl @Inject constructor(
         if (state.detail == null) return
         val ids = state.ids.takeIf { it.danmakuReady } ?: return
         val source = state.playbackSource ?: return
-        if (!playerSettings.state.first().danmaku.enabled) return
         danmakuSession.setSource(ids, source.durationMs)
     }
 

@@ -84,6 +84,7 @@ import com.dhs0319.bills.core.designsystem.component.PlayerGestureLayer
 import com.dhs0319.bills.core.designsystem.component.PlayerGestureState
 import com.dhs0319.bills.core.designsystem.component.DragType
 import com.dhs0319.bills.core.model.DanmakuConfig
+import com.dhs0319.bills.core.model.DanmakuCanvasMode
 import com.dhs0319.bills.core.model.PlaybackState
 import com.dhs0319.bills.core.model.PlayerOverlayPrefs
 import com.dhs0319.bills.core.model.PlayerSettingsState
@@ -225,8 +226,7 @@ internal fun VideoPlayerPane(
                 player = player,
                 state = state,
                 settingsState = settingsState,
-                resizeMode = resizeMode,
-                showDanmaku = !settingsVisible
+                resizeMode = resizeMode
             )
         }
 
@@ -610,8 +610,7 @@ private fun VideoPlaybackSurface(
     player: Player?,
     state: VideoPlaybackState,
     settingsState: PlayerSettingsState,
-    resizeMode: Int,
-    showDanmaku: Boolean
+    resizeMode: Int
 ) {
     val context = LocalContext.current
     val playerView = remember(context) {
@@ -649,17 +648,13 @@ private fun VideoPlaybackSurface(
         modifier = Modifier.fillMaxSize()
     )
 
-    if (settingsState.danmaku.enabled) {
-        val danmakuConfig = remember(settingsState.danmaku, showDanmaku) {
-            if (showDanmaku) settingsState.danmaku else settingsState.danmaku.copy(enabled = false)
-        }
-        VideoDanmakuLayer(
-            viewModel = viewModel,
-            state = state,
-            danmakuConfig = danmakuConfig,
-            playerView = playerView
-        )
-    }
+    VideoDanmakuLayer(
+        viewModel = viewModel,
+        state = state,
+        danmakuConfig = settingsState.danmaku,
+        canvasMode = settingsState.danmakuCanvasMode,
+        playerView = playerView
+    )
 }
 
 @UnstableApi
@@ -668,6 +663,7 @@ private fun VideoDanmakuLayer(
     viewModel: VideoViewModel,
     state: VideoPlaybackState,
     danmakuConfig: DanmakuConfig,
+    canvasMode: DanmakuCanvasMode,
     playerView: PlayerView
 ) {
     val danmakuState by viewModel.danmakuState.collectAsStateWithLifecycle()
@@ -676,7 +672,8 @@ private fun VideoDanmakuLayer(
         initialConfig = danmakuConfig,
         initialPositionMs = positionMs,
         initialIsPlaying = state.isPlaying,
-        initialSpeed = state.speed
+        initialSpeed = state.speed,
+        canvasMode = canvasMode
     )
 
     DanmakuLayer(

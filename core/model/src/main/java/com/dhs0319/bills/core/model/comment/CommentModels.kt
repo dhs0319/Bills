@@ -47,22 +47,13 @@ enum class CommentSort {
 }
 
 @Immutable
-data class CommentFilterTag(
-    val name: String
-)
-
-@Immutable
 data class CommentPage(
     val subject: CommentSubject,
-    val title: String = "评论",
     val count: Long = 0L,
     val sort: CommentSort = CommentSort.HOT,
     val canSwitchSort: Boolean = true,
-    val filterTags: List<CommentFilterTag> = emptyList(),
-    val selectedFilter: String = COMMENT_FILTER_ALL,
     val items: List<CommentReply> = emptyList(),
-    val nextOffset: String? = null,
-    val endText: String? = null
+    val nextOffset: String? = null
 ) {
     val hasMore: Boolean
         get() = nextOffset != null
@@ -82,6 +73,12 @@ data class CommentReplyDetailPage(
 }
 
 @Immutable
+data class CommentConversationPage(
+    val items: List<CommentReply> = emptyList(),
+    val nextOffset: String? = null
+)
+
+@Immutable
 data class CommentReply(
     val rpid: Long,
     val message: String = "",
@@ -91,13 +88,23 @@ data class CommentReply(
     val timeText: String = "",
     val locationText: String = "",
     val topLabel: String? = null,
-    val replyEntryText: String? = null,
     val parentName: String? = null,
     val user: CommentUser,
     val emotes: List<CommentEmote> = emptyList(),
     val pictures: List<CommentPicture> = emptyList(),
-    val mentions: List<CommentUser> = emptyList()
-)
+    val mentions: List<CommentUser> = emptyList(),
+    val previewReplies: List<CommentReply> = emptyList(),
+    val isUp: Boolean = false,
+    val rootRpid: Long = 0L,
+    val parentRpid: Long = 0L,
+    val dialogRpid: Long = 0L,
+    val parentMid: Long = 0L,
+    val isLiked: Boolean = false
+) {
+    val hasConversation: Boolean
+        // Standalone replies also use their own ID as the dialog ID, so a positive ID alone is insufficient.
+        get() = rpid > 0L && dialogRpid > 0L && dialogRpid != rpid
+}
 
 @Immutable
 data class CommentUser(

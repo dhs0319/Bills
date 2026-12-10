@@ -46,6 +46,7 @@ dependencies {
     api(libs.androidx.window)
 
     implementation(libs.coil.compose)
+    implementation(libs.telephoto.coil3)
     implementation(libs.google.material)
 
     debugImplementation(libs.androidx.compose.ui.tooling)

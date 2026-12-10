@@ -95,12 +95,6 @@ class CommentEmoteRepository @Inject constructor(
         return (0 until tokens.length()).mapNotNull { catalog[tokens.optString(it)] }.distinctBy { it.text }
     }
 
-    fun recordRecent(emote: CommentEmote, packages: List<CommentEmotePackage>): List<CommentEmote> {
-        val items = updatedRecent(emote, recent(packages))
-        writeRecent(authProvider.mid, items)
-        return items
-    }
-
     fun updatedRecent(emote: CommentEmote, current: List<CommentEmote>): List<CommentEmote> =
         (listOf(emote) + current).distinctBy { it.text }.take(RECENT_LIMIT)
 

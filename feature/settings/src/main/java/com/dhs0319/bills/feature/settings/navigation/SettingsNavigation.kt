@@ -8,6 +8,7 @@ import com.dhs0319.bills.feature.settings.SettingsScreen
 import com.dhs0319.bills.feature.settings.about.AboutScreen
 import com.dhs0319.bills.feature.settings.appearance.AppearanceSettingsScreen
 import com.dhs0319.bills.feature.settings.audioVideo.AudioVideoSettingsScreen
+import com.dhs0319.bills.feature.settings.danmaku.DanmakuSettingsScreen
 import com.dhs0319.bills.feature.settings.errorlog.ErrorLogScreen
 import com.dhs0319.bills.feature.settings.feed.FeedSettingsScreen
 import com.dhs0319.bills.feature.settings.interaction.InteractionSettingsScreen
@@ -22,6 +23,7 @@ const val OTHER_SETTINGS_ROUTE = "settings/other"
 const val PRIVACY_ROUTE = "settings/privacy"
 const val FEED_SETTINGS_ROUTE = "settings/feed"
 const val AUDIO_VIDEO_ROUTE = "settings/audio_video"
+const val DANMAKU_SETTINGS_ROUTE = "settings/danmaku"
 const val INTERACTION_ROUTE = "settings/interaction"
 const val ERROR_LOG_ROUTE = "settings/error_log"
 const val ABOUT_ROUTE = "settings/about"
@@ -38,6 +40,7 @@ fun NavGraphBuilder.settingsScreen(
             onNavigateToOther = { navController.navigate(OTHER_SETTINGS_ROUTE) },
             onNavigateToFeed = { navController.navigate(FEED_SETTINGS_ROUTE) },
             onNavigateToAudioVideo = { navController.navigate(AUDIO_VIDEO_ROUTE) },
+            onNavigateToDanmaku = { navController.navigate(DANMAKU_SETTINGS_ROUTE) },
             onNavigateToInteraction = { navController.navigate(INTERACTION_ROUTE) },
             onNavigateToPrivacy = { navController.navigate(PRIVACY_ROUTE) },
             onNavigateToAbout = { navController.navigate(ABOUT_ROUTE) }
@@ -58,6 +61,10 @@ fun NavGraphBuilder.settingsScreen(
 
     composable(AUDIO_VIDEO_ROUTE) {
         AudioVideoSettingsScreen(onBack = { navController.popBackStack() })
+    }
+
+    composable(DANMAKU_SETTINGS_ROUTE) {
+        DanmakuSettingsScreen(onBack = { navController.popBackStack() })
     }
 
     composable(INTERACTION_ROUTE) {

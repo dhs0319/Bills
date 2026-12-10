@@ -1,23 +1,22 @@
 package com.dhs0319.bills.core.designsystem.component
 
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.rememberTransformableState
-import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -26,37 +25,51 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.runtime.rememberCoroutineScope
-import com.dhs0319.bills.core.common.media.ImageSaver
 import com.dhs0319.bills.core.common.log.Logger
+import com.dhs0319.bills.core.common.media.ImageSaver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import me.saket.telephoto.zoomable.ZoomSpec
+import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
+import me.saket.telephoto.zoomable.rememberZoomableImageState
+import me.saket.telephoto.zoomable.rememberZoomableState
 
 @Immutable
 data class PreviewImage(
     val url: String,
     val width: Float = 0f,
     val height: Float = 0f
-)
+) {
+    val aspectRatio: Float?
+        get() {
+            if (!width.isFinite() || !height.isFinite() || width <= 0f || height <= 0f) return null
+            return (width / height).takeIf { it.isFinite() && it > 0f }
+        }
+
+    val isLongImage: Boolean
+        get() = aspectRatio?.let { it <= 1f / 3f } == true
+
+    val isWideImage: Boolean
+        get() = aspectRatio?.let { it >= 3f } == true
+}
 
 @Composable
 fun PreviewImageGrid(
@@ -66,23 +79,23 @@ fun PreviewImageGrid(
     if (images.isEmpty()) return
 
     var previewIdx by remember { mutableIntStateOf(-1) }
-    val columns = remember(images.size) { previewGridColumns(images.size) }
-    val rows = remember(images, columns) { images.withIndex().chunked(columns) }
+    val columns = previewGridColumns(images.size)
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        rows.forEach { rowImages ->
+        for (rowStart in images.indices step columns) {
+            val rowEnd = minOf(rowStart + columns, images.size)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                rowImages.forEach { item ->
+                for (index in rowStart until rowEnd) {
                     PreviewGridItem(
-                        image = item.value,
+                        image = images[index],
                         single = images.size == 1,
-                        onClick = { previewIdx = item.index },
+                        onClick = { previewIdx = index },
                         modifier = if (images.size == 1) {
                             Modifier.fillMaxWidth(0.72f)
                         } else {
@@ -91,7 +104,7 @@ fun PreviewImageGrid(
                     )
                 }
                 if (images.size > 1) {
-                    repeat(columns - rowImages.size) {
+                    repeat(columns - (rowEnd - rowStart)) {
                         Spacer(modifier = Modifier.weight(1f))
                     }
                 }
@@ -115,13 +128,7 @@ private fun PreviewGridItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val ratio = remember(image.width, image.height, single) {
-        if (single) {
-            previewSingleImageRatio(image)
-        } else {
-            1f
-        }
-    }
+    val ratio = if (single) previewSingleImageRatio(image) else 1f
     BiliAsyncImage(
         url = image.url,
         contentDescription = "图片",
@@ -134,7 +141,6 @@ private fun PreviewGridItem(
     )
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PreviewImageDialog(
     images: List<PreviewImage>,
@@ -147,37 +153,22 @@ fun PreviewImageDialog(
         initialPage = startIdx,
         pageCount = { images.size }
     )
-    var currentScale by remember(startIdx) { mutableFloatStateOf(1f) }
+    var isCurrentPageZoomed by remember(startIdx) { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = Color.Black.copy(alpha = 0.96f)
+            color = Color.Black
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                HorizontalPager(
-                    state = pagerState,
-                    userScrollEnabled = currentScale <= 1.01f,
-                    modifier = Modifier.fillMaxSize()
-                ) { page ->
-                    PreviewImagePage(
-                        image = images[page],
-                        active = pagerState.currentPage == page,
-                        onDismiss = onDismiss,
-                        onScaleChange = { scale ->
-                            if (pagerState.currentPage == page) {
-                                currentScale = scale
-                            }
-                        }
-                    )
-                }
-
+            Column(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .statusBarsPadding()
                         .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -203,7 +194,12 @@ fun PreviewImageDialog(
                             if (currentImage != null) {
                                 scope.launch {
                                     val result = withContext(Dispatchers.IO) {
-                                        runCatching { ImageSaver.saveUrl(context, currentImage.url) }
+                                        runCatching {
+                                            ImageSaver.saveUrl(
+                                                context,
+                                                currentImage.url
+                                            )
+                                        }
                                     }
                                     result.onSuccess {
                                         context.showAppToast("已保存到相册")
@@ -222,95 +218,101 @@ fun PreviewImageDialog(
                         )
                     }
                 }
+
+                HorizontalPager(
+                    state = pagerState,
+                    userScrollEnabled = !isCurrentPageZoomed,
+                    modifier = Modifier.fillMaxWidth().weight(1f)
+                ) { page ->
+                    PreviewImagePage(
+                        image = images[page],
+                        active = pagerState.currentPage == page,
+                        onDismiss = onDismiss,
+                        onZoomChange = { zoomed ->
+                            if (pagerState.currentPage == page) {
+                                isCurrentPageZoomed = zoomed
+                            }
+                        }
+                    )
+                }
             }
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PreviewImagePage(
     image: PreviewImage,
     active: Boolean,
     onDismiss: () -> Unit,
-    onScaleChange: (Float) -> Unit
+    onZoomChange: (Boolean) -> Unit
 ) {
-    val density = LocalDensity.current
-    var scale by remember(image.url) { mutableFloatStateOf(1f) }
-    var offset by remember(image.url) { mutableStateOf(Offset.Zero) }
-
-    LaunchedEffect(active) {
-        if (!active) {
-            scale = 1f
-            offset = Offset.Zero
+    var requestVersion by remember(image.url) { mutableIntStateOf(0) }
+    key(image.url, requestVersion) {
+        val scope = rememberCoroutineScope()
+        val zoomableState = rememberZoomableState(zoomSpec = ZoomSpec(maxZoomFactor = 5f))
+        val imageState = rememberZoomableImageState(zoomableState)
+        var loadFailed by remember { mutableStateOf(false) }
+        val originalRequest = rememberBiliImageRequest(image.url, BiliImageVariant.Original)
+        val request = remember(originalRequest) {
+            originalRequest?.newBuilder()
+                ?.listener(onError = { _, _ -> loadFailed = true })
+                ?.build()
         }
-    }
-    LaunchedEffect(scale, active) {
-        if (active) {
-            onScaleChange(scale)
-        }
-    }
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .clipToBounds()
-    ) {
-        val widthPx = with(density) { maxWidth.toPx() }
-        val heightPx = with(density) { maxHeight.toPx() }
-        val tfState = rememberTransformableState { _, zoomChange, panChange, _ ->
-            val nextScale = (scale * zoomChange).coerceIn(1f, 5f)
-            scale = nextScale
-            offset = if (nextScale <= 1f) {
-                Offset.Zero
+        LaunchedEffect(active, zoomableState) {
+            if (active) {
+                snapshotFlow { (zoomableState.zoomFraction ?: 0f) > 0.01f }
+                    .collect { onZoomChange(it) }
             } else {
-                clampOffset(
-                    offset = offset + panChange,
-                    maxX = widthPx * (nextScale - 1f) / 2f,
-                    maxY = heightPx * (nextScale - 1f) / 2f
-                )
+                zoomableState.resetZoom(animationSpec = snap())
             }
         }
 
-        BiliAsyncImage(
-            url = image.url,
-            contentDescription = "图片预览",
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp)
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = offset.x
-                    translationY = offset.y
-                }
-                .clickable {
-                    if (scale > 1f) {
-                        scale = 1f
-                        offset = Offset.Zero
+        Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
+            ZoomableAsyncImage(
+                model = request,
+                contentDescription = when {
+                    image.isLongImage -> "长图预览，可上下拖动和缩放"
+                    image.isWideImage -> "宽图预览，可左右拖动和缩放"
+                    else -> "图片预览，可缩放"
+                },
+                state = imageState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                contentScale = when {
+                    image.isLongImage -> ContentScale.FillWidth
+                    image.isWideImage -> ContentScale.FillHeight
+                    else -> ContentScale.Fit
+                },
+                alignment = when {
+                    image.isLongImage -> Alignment.TopCenter
+                    image.isWideImage -> Alignment.CenterStart
+                    else -> Alignment.Center
+                },
+                onClick = {
+                    if ((zoomableState.zoomFraction ?: 0f) > 0.01f) {
+                        scope.launch { zoomableState.resetZoom() }
                     } else {
                         onDismiss()
                     }
                 }
-                .transformable(
-                    state = tfState,
-                    canPan = { scale > 1f }
-                ),
-            contentScale = ContentScale.Fit,
-            variant = BiliImageVariant.PreviewThumb
-        )
+            )
+            if (loadFailed || request == null) {
+                TextButton(
+                    onClick = { requestVersion++ },
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
+                    Text("图片加载失败，点击重试", color = Color.White)
+                }
+            } else if (!imageState.isImageDisplayed) {
+                CircularProgressIndicator(
+                    modifier = Modifier.align(Alignment.Center),
+                    color = Color.White
+                )
+            }
+        }
     }
-}
-
-private fun clampOffset(
-    offset: Offset,
-    maxX: Float,
-    maxY: Float
-): Offset {
-    return Offset(
-        x = offset.x.coerceIn(-maxX, maxX),
-        y = offset.y.coerceIn(-maxY, maxY)
-    )
 }
 
 private fun previewGridColumns(count: Int): Int {
@@ -322,9 +324,5 @@ private fun previewGridColumns(count: Int): Int {
 }
 
 private fun previewSingleImageRatio(image: PreviewImage): Float {
-    return if (image.width > 0f && image.height > 0f) {
-        (image.width / image.height).coerceIn(0.75f, 1.8f)
-    } else {
-        4f / 3f
-    }
+    return image.aspectRatio?.coerceIn(0.75f, 1.8f) ?: (4f / 3f)
 }

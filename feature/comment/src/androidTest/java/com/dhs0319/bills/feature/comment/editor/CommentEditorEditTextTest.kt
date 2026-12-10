@@ -8,6 +8,7 @@ import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.view.ContextThemeWrapper
 import android.view.View
+import android.view.ViewGroup
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.text.TextRange
@@ -31,7 +32,7 @@ class CommentEditorEditTextTest {
         return result!!.getOrThrow()
     }
 
-    private fun editor(value: String, onChange: (TextFieldValue) -> Unit = {}): CommentEditorEditText {
+    private fun editor(value: String, emoteSize: Int = 40, onChange: (TextFieldValue) -> Unit = {}): CommentEditorEditText {
         val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light_NoActionBar)
         val imageFile = File(context.cacheDir, "inline-emote-test.png")
         val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.MAGENTA) }
@@ -42,7 +43,7 @@ class CommentEditorEditTextTest {
             bind(
                 TextFieldValue(value, TextRange(value.length)),
                 listOf(CommentEmote("[doge]", Uri.fromFile(imageFile).toString())),
-                emptyList(), 40, Color.BLUE, onChange
+                emptyList(), emoteSize, Color.BLUE, onChange
             )
         }
     }
@@ -63,6 +64,56 @@ class CommentEditorEditTextTest {
     private fun imageCatalog(view: CommentEditorEditText) = listOf(
         CommentEmote("[doge]", Uri.fromFile(File(view.context.cacheDir, "inline-emote-test.png")).toString())
     )
+
+    private fun measureEditorHeight(view: CommentEditorEditText): Int {
+        view.layoutParams = ViewGroup.LayoutParams(600, ViewGroup.LayoutParams.WRAP_CONTENT)
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(2_000, View.MeasureSpec.AT_MOST)
+        )
+        view.layout(0, 0, view.measuredWidth, view.measuredHeight)
+        return view.measuredHeight
+    }
+
+    @Test fun insertingDifferentEmotePackagesKeepsTheEditorHeight() = onMain {
+        val view = editor("")
+        try {
+            val ordinary = imageCatalog(view).single()
+            val catalog = listOf(ordinary, ordinary.copy(text = "[large]", size = 2))
+            for (textSize in listOf(20f, 30f, 40f)) {
+                val lineHeight = textSize * 1.5f
+                view.applyAppearance(CommentEditorAppearance(
+                    textColor = Color.BLACK,
+                    hintColor = Color.GRAY,
+                    highlightColor = Color.BLUE,
+                    cursorColor = Color.BLACK,
+                    textSize = textSize,
+                    lineHeight = lineHeight,
+                    padding = 16
+                ))
+                view.bind(TextFieldValue(), catalog, emptyList(), lineHeight.toInt(), Color.BLUE) {}
+                val emptyHeight = measureEditorHeight(view)
+                for (message in listOf("1", "1[large]", "1[doge]", "[doge][large]", "")) {
+                    view.bind(TextFieldValue(message, TextRange(message.length)), catalog, emptyList(), lineHeight.toInt(), Color.BLUE) {}
+                    assertEquals("Height changed for $message at text size $textSize", emptyHeight, measureEditorHeight(view))
+                }
+            }
+        } finally { view.releaseImages() }
+    }
+
+    @Test fun emotesOnTheFirstAndLastLinesKeepMultilineEditorHeight() = onMain {
+        val view = editor("1\n2\n3\n4\n5")
+        try {
+            val plainHeight = measureEditorHeight(view)
+            val ordinary = imageCatalog(view).single()
+            val catalog = listOf(ordinary, ordinary.copy(text = "[large]", size = 2))
+            val message = "1[large]\n2[doge]\n3\n4[large]\n5[doge]"
+            view.bind(TextFieldValue(message, TextRange(message.length)), catalog, emptyList(), 40, Color.BLUE) {}
+
+            assertEquals(plainHeight, measureEditorHeight(view))
+            assertEquals(5, view.lineCount)
+        } finally { view.releaseImages() }
+    }
 
     @Test fun repeatedBindingsAndCursorChangesKeepTheExistingImageSpan() = onMain {
         val view = editor("前[doge]后")
@@ -130,13 +181,13 @@ class CommentEditorEditTextTest {
     }
 
     @Test fun resizingImagesInvalidatesTheCachedSpanWithoutChangingTheMessage() = onMain {
-        val view = editor("[doge]")
+        val view = editor("[doge]", emoteSize = 12)
         try {
             val previous = view.text!!.getSpans(0, view.length(), EditorImageSpan::class.java).single()
-            view.bind(TextFieldValue("[doge]", TextRange(6)), imageCatalog(view), emptyList(), 80, Color.BLUE) {}
+            view.bind(TextFieldValue("[doge]", TextRange(6)), imageCatalog(view), emptyList(), 20, Color.BLUE) {}
             val resized = view.text!!.getSpans(0, view.length(), EditorImageSpan::class.java).single()
             assertNotSame(previous, resized)
-            assertEquals(80, resized.getSize(Paint(), "[doge]", 0, 6, null))
+            assertEquals(20, resized.getSize(Paint(), "[doge]", 0, 6, null))
             assertEquals("[doge]", view.text.toString())
             assertEquals(6, view.selectionStart)
         } finally { view.releaseImages() }

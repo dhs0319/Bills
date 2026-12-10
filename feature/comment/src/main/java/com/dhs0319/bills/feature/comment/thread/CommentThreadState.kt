@@ -10,7 +10,7 @@ data class CommentThreadState(
     val rootRpid: Long,
     val root: CommentReply,
     val count: Long = 0L,
-    val sort: CommentSort = CommentSort.HOT,
+    val sort: CommentSort = CommentSort.TIME,
     val canSwitchSort: Boolean = true,
     val loading: Boolean = false,
     val loadingMore: Boolean = false,

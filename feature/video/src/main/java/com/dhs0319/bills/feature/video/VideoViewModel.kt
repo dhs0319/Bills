@@ -31,10 +31,12 @@ import com.dhs0319.bills.core.video.VideoDetailRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -52,6 +54,7 @@ class VideoViewModel @Inject constructor(
     private val _watchLaterMessage = MutableStateFlow<String?>(null)
     val watchLaterMessage = _watchLaterMessage.asStateFlow()
     private val addingToWatchLater = mutableSetOf<Long>()
+    private var commentSeekJob: Job? = null
 
     val player: StateFlow<Player?> = playbackController.player
     val videoState: StateFlow<VideoPlaybackState> = playbackController.videoState
@@ -263,6 +266,26 @@ class VideoViewModel @Inject constructor(
 
     fun seekTo(positionMs: Long) {
         playbackController.seekTo(positionMs)
+    }
+
+    fun seekToFromComment(positionMs: Long, onLocated: (Long) -> Unit) {
+        commentSeekJob?.cancel()
+        val target = playbackController.currentTarget.value as? StreamPlaybackTarget.Video ?: return
+        val shouldStartPlayback = videoState.value.waitingForPlay
+        playbackController.seekTo(positionMs)
+        if (shouldStartPlayback) playbackController.play()
+        commentSeekJob = viewModelScope.launch {
+            val state = videoState.first { state ->
+                playbackController.currentTarget.value != target ||
+                    state.error != null ||
+                    (!state.isPreparing && (state.playerError != null ||
+                        (!state.waitingForPlay && state.playbackSource != null)))
+            }
+            if (playbackController.currentTarget.value != target || state.error != null || state.playerError != null) {
+                return@launch
+            }
+            onLocated(playbackProgress.value.positionMs)
+        }
     }
 
     fun setSpeed(speed: Float) {

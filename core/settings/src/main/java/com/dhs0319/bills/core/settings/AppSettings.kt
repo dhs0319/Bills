@@ -10,13 +10,13 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.dhs0319.bills.core.designsystem.theme.AnimationSpeed
-import com.dhs0319.bills.core.designsystem.theme.CornerStyle
 import com.dhs0319.bills.core.designsystem.theme.DEFAULT_PULL_REFRESH_DISTANCE_DP
 import com.dhs0319.bills.core.designsystem.theme.FrameRateMode
 import com.dhs0319.bills.core.designsystem.theme.ThemeConfig
 import com.dhs0319.bills.core.designsystem.theme.ThemeMode
 import com.dhs0319.bills.core.designsystem.theme.TransitionStyle
 import com.dhs0319.bills.core.model.DanmakuConfig
+import com.dhs0319.bills.core.model.DanmakuCanvasMode
 import com.dhs0319.bills.core.model.PlayerBufferProfile
 import com.dhs0319.bills.core.model.PlayerBufferSettings
 import com.dhs0319.bills.core.model.PlayerInteractionPrefs
@@ -61,7 +61,6 @@ class AppSettings @Inject constructor(
     private val animationSpeedKey = stringPreferencesKey("animation_speed")
     private val transitionStyleKey = stringPreferencesKey("transition_style")
     private val frameRateModeKey = stringPreferencesKey("frame_rate_mode")
-    private val cornerStyleKey = stringPreferencesKey("corner_style")
     private val hdFeedKey = booleanPreferencesKey("hd_feed")
     private val personalizedRcmdKey = booleanPreferencesKey("personalized_rcmd")
     private val lessonsModeKey = booleanPreferencesKey("lessons_mode")
@@ -89,9 +88,7 @@ class AppSettings @Inject constructor(
                 ?: defaultThemeConfig.animationSpeed,
             transitionStyle = prefs[transitionStyleKey].toTransitionStyleOrDefault(),
             preferredFrameRate = prefs[frameRateModeKey]?.let { FrameRateMode.valueOf(it) }
-                ?: defaultThemeConfig.preferredFrameRate,
-            cornerStyle = prefs[cornerStyleKey]?.let { CornerStyle.valueOf(it) }
-                ?: defaultThemeConfig.cornerStyle
+                ?: defaultThemeConfig.preferredFrameRate
         )
     }.distinctUntilChanged()
 
@@ -133,10 +130,6 @@ class AppSettings @Inject constructor(
 
     suspend fun updateFrameRateMode(mode: FrameRateMode) {
         context.appSettingsDataStore.edit { it[frameRateModeKey] = mode.name }
-    }
-
-    suspend fun updateCornerStyle(style: CornerStyle) {
-        context.appSettingsDataStore.edit { it[cornerStyleKey] = style.name }
     }
 
     val hdFeed: Flow<Boolean> = context.appSettingsDataStore.data.map { it[hdFeedKey] ?: false }
@@ -261,9 +254,12 @@ class AppSettings @Inject constructor(
     private val playerOverlayShowNetworkSpeedKey = booleanPreferencesKey("player_overlay_show_network_speed")
     private val playerOverlayShowBatteryKey = booleanPreferencesKey("player_overlay_show_battery")
     private val danmakuEnabledKey = booleanPreferencesKey("danmaku_enabled")
+    private val danmakuCanvasModeKey = stringPreferencesKey("danmaku_canvas_mode")
+    private val legacyDanmakuCanvasModeKey = stringPreferencesKey("danmaku_canvas_mode_experiment")
     private val danmakuAreaPercentKey = intPreferencesKey("danmaku_area_percent")
     private val danmakuOpacityKey = floatPreferencesKey("danmaku_opacity")
     private val danmakuTextScaleKey = floatPreferencesKey("danmaku_text_scale")
+    private val danmakuFontWeightKey = intPreferencesKey("danmaku_font_weight")
     private val danmakuSpeedKey = floatPreferencesKey("danmaku_speed")
     private val danmakuDensityKey = intPreferencesKey("danmaku_density")
     private val danmakuWeightFilterLevelKey = intPreferencesKey("danmaku_weight_filter_level")
@@ -340,11 +336,17 @@ class AppSettings @Inject constructor(
                     ?: defaultOverlayPrefs.showNetworkSpeed,
                 showBattery = prefs[playerOverlayShowBatteryKey] ?: defaultOverlayPrefs.showBattery
             ),
+            danmakuCanvasMode = DanmakuCanvasMode.fromStoredValue(
+                prefs[danmakuCanvasModeKey] ?: prefs[legacyDanmakuCanvasModeKey]
+            ).supportedOn(android.os.Build.VERSION.SDK_INT),
             danmaku = DanmakuConfig(
                 enabled = prefs[danmakuEnabledKey] ?: defaultDanmakuConfig.enabled,
                 areaPercent = prefs[danmakuAreaPercentKey] ?: defaultDanmakuConfig.areaPercent,
                 opacity = prefs[danmakuOpacityKey] ?: defaultDanmakuConfig.opacity,
                 textScale = prefs[danmakuTextScaleKey] ?: defaultDanmakuConfig.textScale,
+                fontWeight = (
+                    prefs[danmakuFontWeightKey] ?: defaultDanmakuConfig.fontWeight
+                ).coerceIn(300, 700),
                 speed = prefs[danmakuSpeedKey] ?: defaultDanmakuConfig.speed,
                 densityLevel = prefs[danmakuDensityKey] ?: defaultDanmakuConfig.densityLevel,
                 weightFilterLevel = (
@@ -476,12 +478,20 @@ class AppSettings @Inject constructor(
         context.appSettingsDataStore.edit { it[videoCdnModeKey] = mode.name }
     }
 
+    suspend fun setDanmakuCanvasMode(mode: DanmakuCanvasMode) {
+        context.appSettingsDataStore.edit {
+            it[danmakuCanvasModeKey] = mode.supportedOn(android.os.Build.VERSION.SDK_INT).name
+            it.remove(legacyDanmakuCanvasModeKey)
+        }
+    }
+
     suspend fun setDanmaku(config: DanmakuConfig) {
         context.appSettingsDataStore.edit {
             it[danmakuEnabledKey] = config.enabled
             it[danmakuAreaPercentKey] = config.areaPercent.coerceIn(25, 100)
             it[danmakuOpacityKey] = config.opacity.coerceIn(0.1f, 1f)
             it[danmakuTextScaleKey] = config.textScale.coerceIn(0.5f, 2f)
+            it[danmakuFontWeightKey] = config.fontWeight.coerceIn(300, 700)
             it[danmakuSpeedKey] = config.speed.coerceIn(0.5f, 2f)
             it[danmakuDensityKey] = config.densityLevel.coerceIn(0, 2)
             it[danmakuWeightFilterLevelKey] = config.weightFilterLevel.coerceIn(0, 10)

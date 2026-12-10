@@ -34,7 +34,11 @@ import com.dhs0319.bills.core.model.CommentEmote
 import com.dhs0319.bills.core.model.CommentUser
 
 private val COMMENT_EMOTE_REGEX = Regex("(\\[[^]]+])")
+private val COMMENT_TIMESTAMP_REGEX = Regex(
+    """(?<![0-9:：])(?:[0-9]{1,3}[:：][0-5][0-9][:：][0-5][0-9]|[0-9]{1,3}[:：][0-5][0-9])(?![0-9:：])"""
+)
 private const val MENTION_TAG = "comment_mention"
+private const val TIMESTAMP_TAG = "comment_timestamp"
 
 internal data class ParsedCommentText(
     val text: AnnotatedString,
@@ -48,8 +52,12 @@ internal data class ParsedCommentEmote(
 
 /** Build once for a conversation and share the lookup across its message bubbles. */
 class CommentEmoteCatalog(emotes: List<CommentEmote>) {
-    internal val byToken: Map<String, CommentEmote> = emotes.filter { it.url.isNotBlank() }.associateBy(CommentEmote::text)
+    internal val byToken: Map<String, CommentEmote> = buildMap {
+        emotes.forEach { if (it.url.isNotBlank()) put(it.text, it) }
+    }
 }
+
+private val EMPTY_EMOTE_CATALOG = CommentEmoteCatalog(emptyList())
 
 @Composable
 @Suppress("DEPRECATION")
@@ -64,27 +72,54 @@ fun CommentRichText(
     onTap: (() -> Unit)? = null,
     mentions: List<CommentUser> = emptyList(),
     onOpenUser: ((CommentUser) -> Unit)? = null,
-    emoteCatalog: CommentEmoteCatalog? = null
+    emoteCatalog: CommentEmoteCatalog? = null,
+    onTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    prefix: AnnotatedString = AnnotatedString(""),
+    prefixInlineContent: Map<String, InlineTextContent> = emptyMap(),
+    onSeekTo: ((Long) -> Unit)? = null
 ) {
     val mentionColor = MaterialTheme.colorScheme.primary
-    val catalog = emoteCatalog ?: remember(emotes) { CommentEmoteCatalog(emotes) }
+    val catalog = emoteCatalog ?: if (emotes.isEmpty()) EMPTY_EMOTE_CATALOG
+    else remember(emotes) { CommentEmoteCatalog(emotes) }
     val parsed = remember(text, catalog, mentions, mentionColor) {
         parseCommentText(text, catalog, mentions, mentionColor)
+    }
+    val timestampLinksEnabled = onSeekTo != null
+    val displayText = remember(prefix, parsed.text, timestampLinksEnabled, mentionColor) {
+        val message = if (timestampLinksEnabled) {
+            annotateCommentTimestamps(parsed.text, mentionColor)
+        } else {
+            parsed.text
+        }
+        if (prefix.isEmpty()) message else prefix + message
     }
     var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnOpenUser by rememberUpdatedState(onOpenUser)
+    val currentOnSeekTo by rememberUpdatedState(onSeekTo)
     val currentMentions by rememberUpdatedState(mentions)
-    val textModifier = modifier.pointerInput(text, parsed.text, copyLabel) {
+    val textModifier = modifier.pointerInput(text, displayText, copyLabel) {
         detectTapGestures(
             onTap = { position ->
                 val offset = layoutResult?.getOffsetForPosition(position)
-                val mid = offset?.let { parsed.text.getStringAnnotations(MENTION_TAG, it, it).firstOrNull()?.item?.toLongOrNull() }
+                val mid = offset?.let { displayText.getStringAnnotations(MENTION_TAG, it, it).firstOrNull()?.item?.toLongOrNull() }
                 val user = currentMentions.firstOrNull { it.mid == mid }
-                if (user != null && currentOnOpenUser != null) currentOnOpenUser?.invoke(user)
-                else currentOnTap?.invoke()
+                val tappedOffset = offset?.let { nearest ->
+                    listOf(nearest, nearest - 1).firstOrNull {
+                        it in displayText.text.indices && layoutResult?.getBoundingBox(it)?.contains(position) == true
+                    }
+                }
+                val timestampMs = tappedOffset?.let {
+                    displayText.getStringAnnotations(TIMESTAMP_TAG, it, it)
+                        .firstOrNull()?.item?.toLongOrNull()
+                }
+                when {
+                    user != null && currentOnOpenUser != null -> currentOnOpenUser?.invoke(user)
+                    timestampMs != null && currentOnSeekTo != null -> currentOnSeekTo?.invoke(timestampMs)
+                    else -> currentOnTap?.invoke()
+                }
             },
             onLongPress = {
                 clipboard.setText(AnnotatedString(text))
@@ -100,7 +135,7 @@ fun CommentRichText(
                 placeholder = Placeholder(
                     width = emoteSize(item.emote, baseSize),
                     height = emoteSize(item.emote, baseSize),
-                    placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter
+                    placeholderVerticalAlign = PlaceholderVerticalAlign.TextBottom
                 )
             ) {
                 BiliAsyncImage(
@@ -113,15 +148,49 @@ fun CommentRichText(
             }
         }
     }
+    val combinedInlineContent = remember(inlineContent, prefixInlineContent) {
+        if (prefixInlineContent.isEmpty()) inlineContent else inlineContent + prefixInlineContent
+    }
     Text(
-        text = parsed.text,
-        inlineContent = inlineContent,
+        text = displayText,
+        inlineContent = combinedInlineContent,
         style = style,
         maxLines = maxLines,
         overflow = overflow,
         modifier = textModifier,
-        onTextLayout = { layoutResult = it }
+        onTextLayout = {
+            layoutResult = it
+            onTextLayout?.invoke(it)
+        }
     )
+}
+
+internal fun buildReplyParentPrefix(parent: CommentUser, color: Color): AnnotatedString {
+    val builder = AnnotatedString.Builder()
+    builder.append("回复 ")
+    val nameStart = builder.length
+    builder.append("@${parent.name}")
+    builder.addStyle(SpanStyle(color = color), nameStart, builder.length)
+    builder.addStringAnnotation(MENTION_TAG, parent.mid.toString(), nameStart, builder.length)
+    builder.append("：")
+    return builder.toAnnotatedString()
+}
+
+internal fun annotateCommentTimestamps(text: AnnotatedString, color: Color): AnnotatedString {
+    if (':' !in text.text && '：' !in text.text) return text
+    var builder: AnnotatedString.Builder? = null
+    COMMENT_TIMESTAMP_REGEX.findAll(text.text).forEach { match ->
+        val start = match.range.first
+        val end = match.range.last + 1
+        if (text.getStringAnnotations(start, end).isNotEmpty()) return@forEach
+        val positionMs = match.value.split(':', '：').fold(0L) { seconds, part ->
+            seconds * 60L + part.toLong()
+        } * 1_000L
+        val annotated = builder ?: AnnotatedString.Builder(text).also { builder = it }
+        annotated.addStyle(SpanStyle(color = color), start, end)
+        annotated.addStringAnnotation(TIMESTAMP_TAG, positionMs.toString(), start, end)
+    }
+    return builder?.toAnnotatedString() ?: text
 }
 
 internal fun parseCommentText(
@@ -138,14 +207,16 @@ internal fun parseCommentText(
     mentionColor: Color = Color.Unspecified
 ): ParsedCommentText {
     val emoteMap = catalog.byToken
-    if ((emoteMap.isEmpty() || '[' !in text) && mentions.isEmpty()) {
+    val hasEmotes = emoteMap.isNotEmpty() && '[' in text
+    val hasMentions = mentions.isNotEmpty() && '@' in text
+    if (!hasEmotes && !hasMentions) {
         return ParsedCommentText(AnnotatedString(text), emptyList())
     }
     val builder = AnnotatedString.Builder()
     val parsedEmotes = mutableListOf<ParsedCommentEmote>()
     val seenEmoteIds = mutableSetOf<String>()
     var lastIndex = 0
-    COMMENT_EMOTE_REGEX.findAll(text).forEach { match ->
+    if (hasEmotes) COMMENT_EMOTE_REGEX.findAll(text).forEach { match ->
         val emote = emoteMap[match.value] ?: return@forEach
         if (match.range.first > lastIndex) {
             builder.append(text.substring(lastIndex, match.range.first))
@@ -160,7 +231,11 @@ internal fun parseCommentText(
     if (lastIndex < text.length) {
         builder.append(text.substring(lastIndex))
     }
-    val users = mentions.filter { it.mid > 0L && it.name.isNotBlank() }.sortedByDescending { it.name.length }
+    val users = if (hasMentions) {
+        mentions.filter { it.mid > 0L && it.name.isNotBlank() }.sortedByDescending { it.name.length }
+    } else {
+        emptyList()
+    }
     var mentionIndex = if (users.isEmpty()) -1 else text.indexOf('@')
     while (mentionIndex >= 0) {
         val start = mentionIndex

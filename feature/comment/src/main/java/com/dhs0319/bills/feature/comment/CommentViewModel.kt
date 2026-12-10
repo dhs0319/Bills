@@ -8,7 +8,7 @@ import com.dhs0319.bills.core.auth.AuthRepository
 import com.dhs0319.bills.core.comment.CommentRepository
 import com.dhs0319.bills.core.comment.CommentEmoteRepository
 import com.dhs0319.bills.core.comment.ImageAttachmentHandler
-import com.dhs0319.bills.core.model.COMMENT_FILTER_ALL
+import com.dhs0319.bills.core.common.log.Logger
 import com.dhs0319.bills.core.model.CommentPage
 import com.dhs0319.bills.core.model.CommentEmote
 import com.dhs0319.bills.core.model.CommentReply
@@ -31,11 +31,16 @@ import com.dhs0319.bills.feature.comment.editor.startMentionPicker
 import com.dhs0319.bills.feature.comment.editor.updateMentionQuery
 import com.dhs0319.bills.feature.comment.editor.replaceSelection
 import com.dhs0319.bills.feature.comment.thread.CommentThreadState
+import com.dhs0319.bills.feature.comment.thread.CommentConversationState
+import com.dhs0319.bills.feature.comment.thread.withPage
+import com.dhs0319.bills.feature.comment.thread.withPublishedReply
+import com.dhs0319.bills.feature.comment.thread.withoutReply
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import java.util.LinkedHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -64,19 +69,40 @@ class CommentViewModel @Inject constructor(
     val msg = _msg.asSharedFlow()
 
     private var reqId = 0L
+    private var pageJob: Job? = null
+    private var threadJob: Job? = null
     private var emoteJob: Job? = null
     private var mentionJob: Job? = null
+    private var conversationJob: Job? = null
+    private val replyLikes = mutableMapOf<Long, CommentReplyLikeState>()
+    private val pendingReplyLikes = mutableMapOf<Long, CommentReplyLikeState>()
+    private var replyLikeSession = 0L
+    private val recentWrites = Channel<Pair<Long, List<CommentEmote>>>(Channel.CONFLATED)
 
     init {
         viewModelScope.launch {
+            for ((mid, recent) in recentWrites) {
+                try {
+                    emoteRepo.persistRecent(mid, recent)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Logger.e("CommentViewModel", error) { "save recent comment emotes failed" }
+                }
+            }
+        }
+        viewModelScope.launch {
             authRepo.currentMidFlow.collectLatest { mid ->
-                if (_uiState.value.currentMid != mid) {
+                val accountChanged = _uiState.value.currentMid != mid
+                if (accountChanged) {
+                    resetReplyLikes()
                     emoteJob?.cancel()
                     mentionJob?.cancel()
                     _editorState.value = CommentEditorState()
                 }
                 _uiState.update { cur ->
-                    cur.copy(currentMid = mid)
+                    val next = if (accountChanged) cur.withoutReplyLikeSelections() else cur
+                    next.copy(currentMid = mid)
                 }
             }
         }
@@ -85,8 +111,12 @@ class CommentViewModel @Inject constructor(
     fun bind(subject: CommentSubject?) {
         val state = _uiState.value
         if (state.subject == subject) return
+        resetReplyLikes()
+        cancelConversationRequest()
         val currentMid = state.currentMid
         if (subject == null) {
+            pageJob?.cancel()
+            threadJob?.cancel()
             reqId += 1L
             _uiState.value = CommentUiState(currentMid = currentMid)
             _editorState.value = CommentEditorState()
@@ -103,12 +133,15 @@ class CommentViewModel @Inject constructor(
         }
         refresh(
             subject = subject,
-            sort = CommentSort.HOT,
-            filter = COMMENT_FILTER_ALL
+            sort = CommentSort.HOT
         )
     }
 
     fun bindDetail(record: PublishedRecord?) {
+        pageJob?.cancel()
+        threadJob?.cancel()
+        resetReplyLikes()
+        cancelConversationRequest()
         val currentMid = _uiState.value.currentMid
         if (record == null) {
             reqId += 1L
@@ -137,7 +170,7 @@ class CommentViewModel @Inject constructor(
                         face = record.senderAvatar
                     )
                 ),
-                sort = CommentSort.HOT,
+                sort = CommentSort.TIME,
                 loading = true,
                 highlightRpid = record.itemId
             )
@@ -146,7 +179,7 @@ class CommentViewModel @Inject constructor(
             subject = subject,
             rootRpid = rootRpid,
             rpid = record.itemId,
-            sort = CommentSort.HOT,
+            sort = CommentSort.TIME,
             offset = "",
             append = false
         )
@@ -158,8 +191,7 @@ class CommentViewModel @Inject constructor(
         if (state.sort == sort && state.items.isNotEmpty()) return
         refresh(
             subject = subject,
-            sort = sort,
-            filter = state.selectedFilter
+            sort = sort
         )
     }
 
@@ -175,15 +207,15 @@ class CommentViewModel @Inject constructor(
                 loadMoreError = null
             )
         }
-        viewModelScope.launch {
+        pageJob = viewModelScope.launch {
             val result = runCatching {
                 repo.fetchMainPage(
                     subject = subject,
                     sort = state.sort,
-                    filterTag = state.selectedFilter,
                     offset = nextOffset
                 )
             }
+            ensureActive()
             if (callId != reqId) return@launch
             result.fold(
                 onSuccess = { page ->
@@ -193,15 +225,11 @@ class CommentViewModel @Inject constructor(
                             loadingMore = false,
                             error = null,
                             loadMoreError = null,
-                            title = page.title,
                             count = page.count,
                             sort = page.sort,
                             canSwitchSort = page.canSwitchSort,
-                            filterTags = page.filterTags,
-                            selectedFilter = page.selectedFilter,
-                            items = mergeReplies(cur.items, page.items),
-                            nextOffset = page.nextOffset,
-                            endText = page.endText
+                            items = mergeReplies(cur.items, page.items.withReplyLikes(replyLikes)),
+                            nextOffset = page.nextOffset
                         )
                     }
                 },
@@ -220,7 +248,8 @@ class CommentViewModel @Inject constructor(
     fun openReplyThread(reply: CommentReply) {
         val state = _uiState.value
         val subject = state.subject ?: return
-        val sort = CommentSort.HOT
+        closeConversation()
+        val sort = CommentSort.TIME
         _uiState.update {
             it.copy(
                 threadPane = CommentThreadState(
@@ -244,9 +273,63 @@ class CommentViewModel @Inject constructor(
     }
 
     fun closeReplyThread() {
+        threadJob?.cancel()
+        cancelConversationRequest()
         _uiState.update {
-            it.copy(threadPane = null)
+            it.copy(threadPane = null, conversationPane = null)
         }
+    }
+
+    fun openConversation(reply: CommentReply) {
+        val state = _uiState.value
+        val subject = state.subject ?: return
+        val thread = state.threadPane ?: return
+        if (!reply.hasConversation) return
+        _uiState.update {
+            it.copy(
+                conversationPane = CommentConversationState(
+                    rootRpid = thread.rootRpid,
+                    dialogRpid = reply.dialogRpid,
+                    selectedReply = reply,
+                    loading = true
+                )
+            )
+        }
+        fetchConversation(subject, thread.rootRpid, reply.dialogRpid, offset = "", append = false)
+    }
+
+    fun closeConversation() {
+        cancelConversationRequest()
+        _uiState.update { it.copy(conversationPane = null) }
+    }
+
+    fun retryConversation() {
+        val state = _uiState.value
+        val subject = state.subject ?: return
+        val conversation = state.conversationPane ?: return
+        if (conversation.loading || conversation.loadingMore) return
+        _uiState.update {
+            it.copy(
+                conversationPane = conversation.copy(
+                    loading = true,
+                    error = null,
+                    loadMoreError = null
+                )
+            )
+        }
+        fetchConversation(subject, conversation.rootRpid, conversation.dialogRpid, offset = "", append = false)
+    }
+
+    fun loadMoreConversation() {
+        val state = _uiState.value
+        val subject = state.subject ?: return
+        val conversation = state.conversationPane ?: return
+        val offset = conversation.nextOffset ?: return
+        if (conversation.loading || conversation.loadingMore) return
+        _uiState.update {
+            it.copy(conversationPane = conversation.copy(loadingMore = true, loadMoreError = null))
+        }
+        fetchConversation(subject, conversation.rootRpid, conversation.dialogRpid, offset, append = true)
     }
 
     fun loadMoreReplyThread() {
@@ -301,6 +384,49 @@ class CommentViewModel @Inject constructor(
         )
     }
 
+    fun toggleReplyLike(reply: CommentReply) {
+        val state = _uiState.value
+        val subject = state.subject ?: return
+        val rpid = reply.rpid
+        if (rpid <= 0L || rpid in state.busyReplyIds) return
+        if (state.currentMid <= 0L) {
+            _msg.tryEmit("请先登录")
+            return
+        }
+        val original = replyLikes[rpid] ?: reply.likeState()
+        val next = original.toggled()
+        val session = replyLikeSession
+        pendingReplyLikes[rpid] = original
+        replyLikes[rpid] = next
+        _uiState.update {
+            it.copy(busyReplyIds = it.busyReplyIds + rpid).withReplyLikes(mapOf(rpid to next))
+        }
+        fun isCurrent(): Boolean = session == replyLikeSession
+        fun rollback() {
+            if (!isCurrent()) return
+            replyLikes[rpid] = original
+            _uiState.update { it.withReplyLikes(mapOf(rpid to original)) }
+        }
+        viewModelScope.launch {
+            try {
+                repo.setReplyLiked(subject, rpid, next.isLiked)
+            } catch (error: CancellationException) {
+                rollback()
+                throw error
+            } catch (error: Exception) {
+                if (isCurrent()) {
+                    rollback()
+                    _msg.tryEmit(error.message?.takeIf(String::isNotBlank) ?: "点赞操作失败，请重试")
+                }
+            } finally {
+                if (isCurrent()) {
+                    pendingReplyLikes.remove(rpid)
+                    _uiState.update { it.copy(busyReplyIds = it.busyReplyIds - rpid) }
+                }
+            }
+        }
+    }
+
     fun translateReply(rpid: Long) {
         val state = _uiState.value
         val subject = state.subject ?: return
@@ -312,6 +438,7 @@ class CommentViewModel @Inject constructor(
             val result = runCatching {
                 repo.fetchTranslatedReply(subject, rpid)
             }
+            ensureActive()
             if (_uiState.value.subject != subject) return@launch
             _uiState.update {
                 it.copy(busyReplyIds = it.busyReplyIds - rpid)
@@ -322,25 +449,7 @@ class CommentViewModel @Inject constructor(
                         translated == null -> _msg.tryEmit("评论已不存在")
                         translated.isBlank() -> _msg.tryEmit("切换语言为英文以支持中文翻译") // TODO:支持动态 x-bili-locale-bin, 从而实现汉译英汉,英译日等
                         else -> {
-                            _uiState.update { cur ->
-                                cur.copy(
-                                    items = updateTranslatedReplies(cur.items, rpid, translated),
-                                    threadPane = cur.threadPane?.let { thread ->
-                                        thread.copy(
-                                            root = if (thread.root.rpid == rpid) {
-                                                thread.root.copy(translatedMessage = translated)
-                                            } else {
-                                                thread.root
-                                            },
-                                            items = updateTranslatedReplies(
-                                                thread.items,
-                                                rpid,
-                                                translated
-                                            )
-                                        )
-                                    }
-                                )
-                            }
+                            _uiState.update { it.withReplyTranslation(rpid, translated) }
                         }
                     }
                 },
@@ -365,6 +474,7 @@ class CommentViewModel @Inject constructor(
             val result = runCatching {
                 repo.fetchReplyInfo(rpid)
             }
+            ensureActive()
             if (_uiState.value.subject != subject) return@launch
             _uiState.update {
                 it.copy(busyReplyIds = it.busyReplyIds - rpid)
@@ -399,6 +509,7 @@ class CommentViewModel @Inject constructor(
             val result = runCatching {
                 repo.deleteReply(subject, reply.rpid)
             }
+            ensureActive()
             if (_uiState.value.subject != subject) return@launch
             _uiState.update {
                 it.copy(busyReplyIds = it.busyReplyIds - reply.rpid)
@@ -423,7 +534,13 @@ class CommentViewModel @Inject constructor(
             return
         }
         showEditor(
-            target = state.threadPane?.let { thread ->
+            target = state.conversationPane?.let { conversation ->
+                CommentEditorTarget(
+                    rootRpid = conversation.rootRpid,
+                    parentRpid = conversation.selectedReply.rpid,
+                    parentName = conversation.selectedReply.user.name.ifBlank { null }
+                )
+            } ?: state.threadPane?.let { thread ->
                 CommentEditorTarget(
                     rootRpid = thread.rootRpid,
                     parentRpid = thread.root.rpid,
@@ -558,10 +675,11 @@ class CommentViewModel @Inject constructor(
     fun insertEditorEmote(emote: CommentEmote) {
         val editor = _editorState.value
         if (editor.loading || editor.uploading || !emote.available) return
-        val recent = emoteRepo.recordRecent(emote, editor.emotes.packages)
+        val recent = emoteRepo.updatedRecent(emote, editor.emotes.recent)
         _editorState.update {
             it.replaceSelection(emote.text).copy(emotes = it.emotes.copy(recent = recent))
         }
+        recentWrites.trySend(_uiState.value.currentMid to recent)
     }
 
     fun deleteEditorText() {
@@ -713,9 +831,12 @@ class CommentViewModel @Inject constructor(
 
     private fun refresh(
         subject: CommentSubject,
-        sort: CommentSort,
-        filter: String
+        sort: CommentSort
     ) {
+        pageJob?.cancel()
+        threadJob?.cancel()
+        cancelConversationRequest()
+        replyLikes.keys.retainAll(pendingReplyLikes.keys)
         val callId = reqId + 1L
         reqId = callId
         val currentMid = _uiState.value.currentMid
@@ -723,21 +844,25 @@ class CommentViewModel @Inject constructor(
             subject = subject,
             currentMid = currentMid,
             loading = true,
-            sort = sort,
-            selectedFilter = filter
+            busyReplyIds = pendingReplyLikes.keys.toSet(),
+            sort = sort
         )
-        viewModelScope.launch {
+        pageJob = viewModelScope.launch {
             val result = runCatching {
                 repo.fetchMainPage(
                     subject = subject,
-                    sort = sort,
-                    filterTag = filter
+                    sort = sort
                 )
             }
+            ensureActive()
             if (callId != reqId) return@launch
             result.fold(
                 onSuccess = { page ->
-                    _uiState.value = page.toUiState(currentMid = _uiState.value.currentMid)
+                    _uiState.update {
+                        page.toUiState(currentMid = it.currentMid)
+                            .copy(busyReplyIds = it.busyReplyIds)
+                            .withReplyLikes(replyLikes)
+                    }
                 },
                 onFailure = { err ->
                     _uiState.update {
@@ -751,6 +876,64 @@ class CommentViewModel @Inject constructor(
         }
     }
 
+    private fun resetReplyLikes() {
+        val pending = pendingReplyLikes.toMap()
+        replyLikeSession += 1L
+        replyLikes.clear()
+        pendingReplyLikes.clear()
+        _uiState.update {
+            it.withReplyLikes(pending).copy(busyReplyIds = it.busyReplyIds - pending.keys)
+        }
+    }
+
+    private fun cancelConversationRequest() {
+        conversationJob?.cancel()
+        conversationJob = null
+    }
+
+    private fun fetchConversation(
+        subject: CommentSubject,
+        rootRpid: Long,
+        dialogRpid: Long,
+        offset: String,
+        append: Boolean
+    ) {
+        cancelConversationRequest()
+        conversationJob = viewModelScope.launch {
+            val result = runCatching {
+                repo.fetchReplyConversation(subject, rootRpid, dialogRpid, offset)
+            }
+            ensureActive()
+            _uiState.update { current ->
+                val conversation = current.conversationPane
+                    ?.takeIf { it.rootRpid == rootRpid && it.dialogRpid == dialogRpid }
+                    ?: return@update current
+                result.fold(
+                    onSuccess = { page ->
+                        current.copy(
+                            conversationPane = conversation.withPage(
+                                page = page.copy(items = page.items.withReplyLikes(replyLikes)),
+                                append = append,
+                                knownReplies = current.threadPane?.let { listOf(it.root) + it.items }.orEmpty()
+                            )
+                        )
+                    },
+                    onFailure = { error ->
+                        val message = error.message ?: if (append) "加载更多对话失败" else "加载对话失败"
+                        current.copy(
+                            conversationPane = conversation.copy(
+                                loading = false,
+                                loadingMore = false,
+                                error = if (append) conversation.error else message,
+                                loadMoreError = if (append) message else null
+                            )
+                        )
+                    }
+                )
+            }
+        }
+    }
+
     private fun fetchReplyThread(
         subject: CommentSubject,
         rootRpid: Long,
@@ -759,7 +942,8 @@ class CommentViewModel @Inject constructor(
         offset: String,
         append: Boolean
     ) {
-        viewModelScope.launch {
+        threadJob?.cancel()
+        threadJob = viewModelScope.launch {
             val result = runCatching {
                 repo.fetchReplyDetail(
                     subject = subject,
@@ -769,22 +953,25 @@ class CommentViewModel @Inject constructor(
                     offset = offset
                 )
             }
-            if (_uiState.value.subject != subject) return@launch
+            ensureActive()
             result.fold(
                 onSuccess = { page ->
                     _uiState.update { cur ->
                         val thread = cur.threadPane
-                            ?.takeIf { it.rootRpid == rootRpid && it.root.rpid == rpid }
+                            ?.takeIf {
+                                it.rootRpid == rootRpid && it.root.rpid == rpid && it.sort == sort
+                            }
                             ?: return@update cur
+                        val pageItems = page.items.withReplyLikes(replyLikes)
                         val items = if (append) {
-                            mergeReplies(thread.items, page.items)
+                            mergeReplies(thread.items, pageItems)
                         } else {
                             val curMap = thread.items.associateBy { it.rpid }
-                            page.items.map { reply -> reply.copy(translatedMessage = curMap[reply.rpid]?.translatedMessage ?: reply.translatedMessage) }
+                            pageItems.mapChanged { it.withTranslation(curMap[it.rpid]?.translatedMessage) }
                         }
                         cur.copy(
                             threadPane = thread.copy(
-                                root = page.root.copy(translatedMessage = thread.root.translatedMessage ?: page.root.translatedMessage),
+                                root = page.root.withTranslation(thread.root.translatedMessage).withReplyLikes(replyLikes),
                                 count = page.count,
                                 sort = page.sort,
                                 canSwitchSort = page.canSwitchSort,
@@ -806,7 +993,9 @@ class CommentViewModel @Inject constructor(
                     }
                     _uiState.update { cur ->
                         val thread = cur.threadPane
-                            ?.takeIf { it.rootRpid == rootRpid && it.root.rpid == rpid }
+                            ?.takeIf {
+                                it.rootRpid == rootRpid && it.root.rpid == rpid && it.sort == sort
+                            }
                             ?: return@update cur
                         cur.copy(
                             threadPane = if (append) {
@@ -845,20 +1034,11 @@ class CommentViewModel @Inject constructor(
         state: CommentUiState,
         reply: CommentReply
     ): CommentEditorTarget {
-        val thread = state.threadPane
-        return if (thread == null || thread.root.rpid == reply.rpid) {
-            CommentEditorTarget(
-                rootRpid = thread?.rootRpid ?: reply.rpid,
-                parentRpid = reply.rpid,
-                parentName = reply.user.name.ifBlank { null }
-            )
-        } else {
-            CommentEditorTarget(
-                rootRpid = thread.rootRpid,
-                parentRpid = reply.rpid,
-                parentName = reply.user.name.ifBlank { null }
-            )
-        }
+        return CommentEditorTarget(
+            rootRpid = state.conversationPane?.rootRpid ?: state.threadPane?.rootRpid ?: reply.rpid,
+            parentRpid = reply.rpid,
+            parentName = reply.user.name.ifBlank { null }
+        )
     }
 
     private fun CommentPage.toUiState(currentMid: Long): CommentUiState {
@@ -866,19 +1046,15 @@ class CommentViewModel @Inject constructor(
             subject = subject,
             currentMid = currentMid,
             loading = false,
-            title = title,
             count = count,
             sort = sort,
             canSwitchSort = canSwitchSort,
-            filterTags = filterTags,
-            selectedFilter = selectedFilter,
             items = items,
-            nextOffset = nextOffset,
-            endText = endText
+            nextOffset = nextOffset
         )
     }
 
-        private fun mergeReplies(
+    private fun mergeReplies(
         current: List<CommentReply>,
         append: List<CommentReply>
     ): List<CommentReply> {
@@ -891,31 +1067,31 @@ class CommentViewModel @Inject constructor(
             items[reply.rpid] = if (cur == null) {
                 reply
             } else {
-                reply.copy(translatedMessage = cur.translatedMessage ?: reply.translatedMessage)
+                reply.withTranslation(cur.translatedMessage)
             }
         }
         return items.values.toList()
     }
 
-    private fun updateTranslatedReplies(
-        items: List<CommentReply>,
-        rpid: Long,
-        translated: String
-    ): List<CommentReply> {
-        if (items.isEmpty()) return items
-        var changed = false
-        val next = items.map { reply ->
-            if (reply.rpid == rpid) {
-                changed = true
-                reply.copy(translatedMessage = translated)
-            } else {
-                reply
-            }
+    private fun insertPublishedReply(
+        state: CommentUiState,
+        target: CommentEditorTarget,
+        reply: CommentReply
+    ): CommentUiState {
+        val conversation = state.conversationPane?.takeIf {
+            it.rootRpid == target.rootRpid &&
+                (it.selectedReply.rpid == target.parentRpid || it.items.any { item -> item.rpid == target.parentRpid })
         }
-        return if (changed) next else items
+        val published = reply.copy(
+            rootRpid = reply.rootRpid.takeIf { it > 0L } ?: target.rootRpid,
+            parentRpid = reply.parentRpid.takeIf { it > 0L } ?: target.parentRpid,
+            dialogRpid = reply.dialogRpid.takeIf { it > 0L } ?: conversation?.dialogRpid ?: 0L
+        )
+        val next = insertPublishedReplyInThread(state, target, published)
+        return next.copy(conversationPane = next.conversationPane?.withPublishedReply(published))
     }
 
-    private fun insertPublishedReply(
+    private fun insertPublishedReplyInThread(
         state: CommentUiState,
         target: CommentEditorTarget,
         reply: CommentReply
@@ -935,8 +1111,7 @@ class CommentViewModel @Inject constructor(
         val thread = state.threadPane
         if (thread != null && thread.rootRpid == target.rootRpid) {
             val nextRoot = thread.root.copy(
-                replyCount = thread.root.replyCount + 1L,
-                replyEntryText = null
+                replyCount = thread.root.replyCount + 1L
             )
             val insertIndex = if (target.parentRpid == target.rootRpid) {
                 0
@@ -947,7 +1122,7 @@ class CommentViewModel @Inject constructor(
                 count = nextCount,
                 items = state.items.map { item ->
                     if (item.rpid == thread.rootRpid) {
-                        nextRoot
+                        nextRoot.copy(previewReplies = item.previewReplies)
                     } else {
                         item
                     }
@@ -967,8 +1142,7 @@ class CommentViewModel @Inject constructor(
             items = state.items.map { item ->
                 if (item.rpid == target.rootRpid) {
                     item.copy(
-                        replyCount = item.replyCount + 1L,
-                        replyEntryText = null
+                        replyCount = item.replyCount + 1L
                     )
                 } else {
                     item
@@ -981,19 +1155,35 @@ class CommentViewModel @Inject constructor(
         state: CommentUiState,
         reply: CommentReply
     ): CommentUiState {
+        val next = removeDeletedReplyInThread(state, reply)
+        val conversation = next.conversationPane ?: return next
+        if (reply.rpid == conversation.rootRpid) return next.copy(conversationPane = null)
+        val updated = conversation.withoutReply(reply.rpid)
+        return next.copy(
+            conversationPane = updated.takeUnless {
+                it.items.isEmpty() && !it.hasMore && !it.loading && it.error == null
+            }
+        )
+    }
+
+    private fun removeDeletedReplyInThread(
+        state: CommentUiState,
+        reply: CommentReply
+    ): CommentUiState {
         val thread = state.threadPane
         if (thread != null && thread.root.rpid != reply.rpid) {
             val nextThreadItems = thread.items.filterNot { it.rpid == reply.rpid }
-            if (nextThreadItems.size != thread.items.size) {
+            if (nextThreadItems.size != thread.items.size || state.conversationPane?.items?.any { it.rpid == reply.rpid } == true) {
                 val nextRoot = thread.root.copy(
-                    replyCount = (thread.root.replyCount - 1L).coerceAtLeast(0L),
-                    replyEntryText = null
+                    replyCount = (thread.root.replyCount - 1L).coerceAtLeast(0L)
                 )
                 return state.copy(
                     count = (state.count - 1L).coerceAtLeast(0L),
                     items = state.items.map { item ->
                         if (item.rpid == thread.rootRpid) {
-                            nextRoot
+                            nextRoot.copy(
+                                previewReplies = item.previewReplies.filterNot { it.rpid == reply.rpid }
+                            )
                         } else {
                             item
                         }
