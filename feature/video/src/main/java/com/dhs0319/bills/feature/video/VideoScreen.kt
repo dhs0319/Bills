@@ -69,6 +69,7 @@ fun VideoScreen(
     onSearchTag: (String) -> Unit,
     onOpenDownloadCache: () -> Unit,
     onStartDownload: (VideoDownloadRequest) -> Unit,
+    onOpenAudioOnly: (String, String, String) -> Unit,
     viewModel: VideoViewModel,
     hostExpanded: Boolean = true
 ) {
@@ -197,7 +198,17 @@ fun VideoScreen(
                 onToggleFull = { isFull = !isFull },
                 onBackClick = handleBack,
                 onGoHome = onGoHome,
-                onShowPlaybackSettings = { showPlaybackSettings = true }
+                onShowPlaybackSettings = { showPlaybackSettings = true },
+                onOpenAudioOnly = {
+                    val detail = videoState.detail
+                    viewModel.switchToAudioOnly {
+                        onOpenAudioOnly(
+                            detail?.title.orEmpty(),
+                            detail?.owner?.name.orEmpty(),
+                            detail?.cover.orEmpty()
+                        )
+                    }
+                }
             )
         }
     ) { summaryModifier, tabsModifier ->

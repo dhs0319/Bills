@@ -82,6 +82,7 @@ fun NavGraphBuilder.videoScreen(
     onSearchTag: (String) -> Unit,
     onOpenDownloadCache: () -> Unit,
     onStartDownload: (VideoDownloadRequest) -> Unit,
+    onOpenAudioOnly: (String, String, String) -> Unit,
 ) {
     composable(
         route = VIDEO_ROUTE_PATTERN,
@@ -142,6 +143,7 @@ fun NavGraphBuilder.videoScreen(
             },
             onOpenDownloadCache = onOpenDownloadCache,
             onStartDownload = onStartDownload,
+            onOpenAudioOnly = onOpenAudioOnly,
             viewModel = videoViewModel,
         )
     }

@@ -28,6 +28,7 @@ android {
 dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:listen"))
+    implementation(project(":core:playback"))
     implementation(project(":core:settings"))
     implementation(project(":core:common"))
     implementation(project(":core:designsystem"))

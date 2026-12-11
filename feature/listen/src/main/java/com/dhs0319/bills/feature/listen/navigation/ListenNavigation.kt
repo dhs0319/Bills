@@ -9,6 +9,7 @@ import androidx.navigation.navArgument
 import com.dhs0319.bills.feature.listen.detail.ListenDetailScreen
 
 const val LISTEN_DETAIL_ROUTE = "listen_detail"
+const val AUDIO_ONLY_DETAIL_ROUTE = "audio_only_detail"
 
 fun NavController.navigateToListenDetail(
     oid: Long,
@@ -22,6 +23,12 @@ fun NavController.navigateToListenDetail(
     val encodedAuthor = Uri.encode(author)
     val encodedCover = Uri.encode(cover)
     navigate("$LISTEN_DETAIL_ROUTE/$oid/$itemType/$subId/$encodedTitle/$encodedAuthor/$encodedCover")
+}
+
+fun NavController.navigateToAudioOnlyDetail(title: String, author: String, cover: String) {
+    navigate(
+        "$AUDIO_ONLY_DETAIL_ROUTE/${Uri.encode(title)}/${Uri.encode(author)}/${Uri.encode(cover)}"
+    )
 }
 
 fun NavGraphBuilder.listenDetailScreen(
@@ -52,6 +59,31 @@ fun NavGraphBuilder.listenDetailScreen(
             author = author,
             cover = cover,
             onBack = onBack
+        )
+    }
+}
+
+fun NavGraphBuilder.audioOnlyDetailScreen(onBack: () -> Unit) {
+    composable(
+        route = "$AUDIO_ONLY_DETAIL_ROUTE/{title}/{author}/{cover}",
+        arguments = listOf(
+            navArgument("title") { type = NavType.StringType },
+            navArgument("author") { type = NavType.StringType },
+            navArgument("cover") { type = NavType.StringType }
+        )
+    ) { backStackEntry ->
+        val title = backStackEntry.arguments?.getString("title")?.let { Uri.decode(it) }.orEmpty()
+        val author = backStackEntry.arguments?.getString("author")?.let { Uri.decode(it) }.orEmpty()
+        val cover = backStackEntry.arguments?.getString("cover")?.let { Uri.decode(it) }.orEmpty()
+        ListenDetailScreen(
+            oid = 0L,
+            itemType = 0,
+            subId = 0L,
+            title = title,
+            author = author,
+            cover = cover,
+            onBack = onBack,
+            audioOnlySource = true
         )
     }
 }

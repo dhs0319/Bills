@@ -240,6 +240,12 @@ class VideoViewModel @Inject constructor(
         playbackController.switchVideoAudio(audioId)
     }
 
+    fun switchToAudioOnly(onReady: () -> Unit) {
+        viewModelScope.launch {
+            if (playbackController.switchVideoToAudioOnly()) onReady()
+        }
+    }
+
     internal fun loadSubtitleTracks() {
         subtitles.setSource(videoState.value.ids)
         subtitles.loadTracks()

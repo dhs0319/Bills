@@ -1,12 +1,13 @@
 package com.dhs0319.bills.feature.listen.detail
 
 import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -22,20 +23,26 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -58,15 +66,22 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.materialsymbols.MaterialSymbols
+import com.composables.icons.materialsymbols.outlined.Queue_music
+import com.composables.icons.materialsymbols.outlined.Skip_next
+import com.composables.icons.materialsymbols.outlined.Skip_previous
+import com.composables.icons.materialsymbols.outlined.Timer
 import com.composables.icons.materialsymbols.outlinedfilled.Play_arrow
 import coil3.compose.AsyncImage
+import com.dhs0319.bills.core.designsystem.component.SleepTimerSettings
 import com.dhs0319.bills.core.designsystem.component.BiliImageVariant
+import com.dhs0319.bills.core.designsystem.component.AnimatedLiveBadge
 import com.dhs0319.bills.core.designsystem.component.UploaderBadge
 import com.dhs0319.bills.core.designsystem.component.rememberBiliImageRequest
 import com.dhs0319.bills.core.designsystem.icon.AppIcons
 import com.dhs0319.bills.core.designsystem.icon.MirroredSymbols
 import com.dhs0319.bills.core.designsystem.theme.BiliTheme
 import com.dhs0319.bills.core.model.PlaybackProgress
+import com.dhs0319.bills.core.model.VideoSleepTimerState
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -80,12 +95,23 @@ fun ListenDetailScreen(
     author: String,
     cover: String,
     onBack: () -> Unit,
+    audioOnlySource: Boolean = false,
     viewModel: ListenDetailViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val sleepTimerState by viewModel.sleepTimerState.collectAsStateWithLifecycle()
+    val leavePage = {
+        if (audioOnlySource) viewModel.restoreVideoAudio(onBack) else onBack()
+    }
 
-    LaunchedEffect(oid, itemType, subId) {
-        viewModel.load(oid, itemType, subId, title, author, cover)
+    BackHandler(enabled = audioOnlySource, onBack = leavePage)
+
+    LaunchedEffect(oid, itemType, subId, title, author, cover, audioOnlySource) {
+        if (audioOnlySource) {
+            viewModel.loadCurrentAudio()
+        } else {
+            viewModel.load(oid, itemType, subId, title, author, cover)
+        }
     }
 
     ListenDetailPage(
@@ -93,10 +119,12 @@ fun ListenDetailScreen(
         author = author,
         cover = cover,
         state = state,
+        sleepTimerState = sleepTimerState,
         progressFlow = viewModel.playbackProgress,
-        onBack = onBack,
+        onBack = leavePage,
         onSeek = viewModel::seekTo,
-        onTogglePlayPause = viewModel::togglePlayPause
+        onTogglePlayPause = viewModel::togglePlayPause,
+        onSetSleepTimer = viewModel::setSleepTimer
     )
 }
 
@@ -107,11 +135,19 @@ private fun ListenDetailPage(
     author: String,
     cover: String,
     state: ListenDetailUiState,
+    sleepTimerState: VideoSleepTimerState,
     progressFlow: Flow<PlaybackProgress>,
     onBack: () -> Unit,
     onSeek: (Long) -> Unit,
-    onTogglePlayPause: () -> Unit
+    onTogglePlayPause: () -> Unit,
+    onSetSleepTimer: (Int, Boolean) -> Unit
 ) {
+    var showPlaylist by remember { mutableStateOf(false) }
+    var showSleepTimer by remember { mutableStateOf(false) }
+    val playlist = remember(title, author, cover) {
+        listOf(ListenPlaylistItem(title = title, author = author, cover = cover))
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
@@ -121,6 +157,19 @@ private fun ListenDetailPage(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(MirroredSymbols.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { showSleepTimer = true }) {
+                        Icon(
+                            imageVector = MaterialSymbols.Outlined.Timer,
+                            contentDescription = "定时播放",
+                            tint = if (sleepTimerState.durationMinutes > 0) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
                     }
                 }
             )
@@ -157,9 +206,26 @@ private fun ListenDetailPage(
                 progressFlow = progressFlow,
                 onSeek = onSeek,
                 onTogglePlayPause = onTogglePlayPause,
+                playlistSize = playlist.size,
+                onOpenPlaylist = { showPlaylist = true },
                 modifier = contentModifier
             )
         }
+    }
+
+    if (showPlaylist) {
+        ListenPlaylistSheet(
+            playlistItems = playlist,
+            onDismiss = { showPlaylist = false }
+        )
+    }
+
+    if (showSleepTimer) {
+        ListenSleepTimerSheet(
+            state = sleepTimerState,
+            onSetSleepTimer = onSetSleepTimer,
+            onDismiss = { showSleepTimer = false }
+        )
     }
 }
 
@@ -172,6 +238,8 @@ private fun ListenPlayerContent(
     progressFlow: Flow<PlaybackProgress>,
     onSeek: (Long) -> Unit,
     onTogglePlayPause: () -> Unit,
+    playlistSize: Int,
+    onOpenPlaylist: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     BoxWithConstraints(
@@ -194,13 +262,19 @@ private fun ListenPlayerContent(
         }
         val controls: @Composable () -> Unit = {
             if (availableHeight < 240.dp) {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    progress(Modifier.weight(1f))
-                    ListenPlayPauseButton(state = state, compact = true, onClick = onTogglePlayPause)
+                    progress(Modifier)
+                    ListenTransportControls(
+                        state = state,
+                        canSwitchTracks = playlistSize > 1,
+                        compact = true,
+                        onTogglePlayPause = onTogglePlayPause
+                    )
+                    PlaylistButton(itemCount = playlistSize, onClick = onOpenPlaylist)
                 }
             } else {
                 Column(
@@ -209,7 +283,13 @@ private fun ListenPlayerContent(
                     verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 24.dp)
                 ) {
                     progress(Modifier)
-                    ListenPlayPauseButton(state = state, compact = compact, onClick = onTogglePlayPause)
+                    ListenTransportControls(
+                        state = state,
+                        canSwitchTracks = playlistSize > 1,
+                        compact = compact,
+                        onTogglePlayPause = onTogglePlayPause
+                    )
+                    PlaylistButton(itemCount = playlistSize, onClick = onOpenPlaylist)
                 }
             }
         }
@@ -341,45 +421,160 @@ private fun ListenMetadata(
 }
 
 @Composable
-private fun ListenPlayPauseButton(state: ListenDetailUiState, compact: Boolean, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        enabled = state.audioUrl != null,
-        modifier = Modifier.widthIn(min = if (compact) 112.dp else 144.dp)
-            .heightIn(min = if (compact) 48.dp else 56.dp),
-        shape = MaterialTheme.shapes.extraLarge,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-        ),
-        contentPadding = PaddingValues(
-            horizontal = if (compact) 16.dp else 24.dp,
-            vertical = if (compact) 12.dp else 16.dp
-        )
+private fun ListenTransportControls(
+    state: ListenDetailUiState,
+    canSwitchTracks: Boolean,
+    compact: Boolean,
+    onTogglePlayPause: () -> Unit
+) {
+    val disabledColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 24.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+        IconButton(onClick = {}, enabled = canSwitchTracks, modifier = Modifier.size(48.dp)) {
+            Icon(
+                imageVector = MaterialSymbols.Outlined.Skip_previous,
+                contentDescription = "上一首",
+                tint = if (canSwitchTracks) MaterialTheme.colorScheme.onSurface else disabledColor
+            )
+        }
+        FilledIconButton(
+            onClick = onTogglePlayPause,
+            enabled = state.audioUrl != null,
+            modifier = Modifier.size(if (compact) 56.dp else 68.dp),
+            shape = CircleShape,
+            colors = IconButtonDefaults.filledIconButtonColors(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                disabledContentColor = disabledColor
+            )
+        ) {
             if (state.isPreparing) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(if (compact) 20.dp else 24.dp),
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                     strokeWidth = 2.dp
                 )
             } else {
                 Icon(
                     imageVector = if (state.playWhenReady) AppIcons.Pause else MaterialSymbols.OutlinedFilled.Play_arrow,
-                    contentDescription = null
+                    contentDescription = if (state.playWhenReady) "暂停" else "播放",
+                    modifier = Modifier.size(if (compact) 24.dp else 30.dp)
                 )
             }
         }
+        IconButton(onClick = {}, enabled = canSwitchTracks, modifier = Modifier.size(48.dp)) {
+            Icon(
+                imageVector = MaterialSymbols.Outlined.Skip_next,
+                contentDescription = "下一首",
+                tint = if (canSwitchTracks) MaterialTheme.colorScheme.onSurface else disabledColor
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlaylistButton(itemCount: Int, onClick: () -> Unit) {
+    TextButton(onClick = onClick) {
+        Icon(MaterialSymbols.Outlined.Queue_music, contentDescription = null)
         Spacer(Modifier.width(8.dp))
-        Text(
-            text = if (state.isPreparing) "加载中" else if (state.playWhenReady) "暂停" else "播放",
-            style = MaterialTheme.typography.titleSmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+        Text("播放列表 · $itemCount")
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ListenPlaylistSheet(
+    playlistItems: List<ListenPlaylistItem>,
+    onDismiss: () -> Unit
+) {
+    val maxListHeight = (LocalConfiguration.current.screenHeightDp * 0.5f).dp
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("播放列表", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = "${playlistItems.size} 首内容",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = maxListHeight),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(playlistItems) { item ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.medium)
+                            .background(MaterialTheme.colorScheme.secondaryContainer)
+                            .clickable(onClick = onDismiss)
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AsyncImage(
+                            model = rememberBiliImageRequest(item.cover, BiliImageVariant.PlayerCover),
+                            contentDescription = null,
+                            modifier = Modifier.size(48.dp).clip(MaterialTheme.shapes.small),
+                            contentScale = ContentScale.Crop
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = item.title.ifBlank { "视频音频" },
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = item.author,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        AnimatedLiveBadge(
+                            modifier = Modifier.size(20.dp),
+                            contentDescription = "正在播放"
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ListenSleepTimerSheet(
+    state: VideoSleepTimerState,
+    onSetSleepTimer: (Int, Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        SleepTimerSettings(
+            state = state,
+            onSetSleepTimer = onSetSleepTimer,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)
         )
     }
 }
+
+private data class ListenPlaylistItem(val title: String, val author: String, val cover: String)
 
 @Composable
 private fun ListenProgress(
@@ -464,10 +659,12 @@ private fun ListenDetailPagePreview() {
             author = "钞能力毛毛",
             cover = "",
             state = ListenDetailUiState(audioUrl = "preview", durationMs = 908_000L, playWhenReady = true),
+            sleepTimerState = VideoSleepTimerState(),
             progressFlow = progress,
             onBack = {},
             onSeek = {},
-            onTogglePlayPause = {}
+            onTogglePlayPause = {},
+            onSetSleepTimer = { _, _ -> }
         )
     }
 }

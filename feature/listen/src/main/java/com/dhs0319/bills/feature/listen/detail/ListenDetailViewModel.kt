@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dhs0319.bills.core.common.log.Logger
 import com.dhs0319.bills.core.listen.ListenRepository
+import com.dhs0319.bills.core.playback.VideoPlaybackController
 import com.dhs0319.bills.core.model.PlaybackState
 import com.dhs0319.bills.core.settings.AppSettings
 import com.dhs0319.bills.feature.listen.playback.ListenPlaybackTarget
@@ -27,6 +28,7 @@ import kotlinx.coroutines.launch
 class ListenDetailViewModel @Inject constructor(
     private val listenRepo: ListenRepository,
     private val playerEngine: PlayerEngine,
+    private val videoPlaybackController: VideoPlaybackController,
     private val appSettings: AppSettings
 ) : ViewModel() {
 
@@ -36,6 +38,7 @@ class ListenDetailViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(ListenDetailUiState())
     val uiState = _uiState.asStateFlow()
+    val sleepTimerState = videoPlaybackController.sleepTimerState
 
     private var currentOid = -1L
     private var currentItemType = -1
@@ -157,6 +160,44 @@ class ListenDetailViewModel @Inject constructor(
         }
     }
 
+    fun loadCurrentAudio() {
+        loadJob?.cancel()
+        loadJob = null
+        val source = playerEngine.currentSource.value as? EngineSource.Progressive
+        val segment = source?.takeIf { it.isAudioOnly }?.segments?.firstOrNull()
+        if (source == null || segment == null) {
+            activeSource = null
+            _uiState.value = ListenDetailUiState(errorMessage = "当前没有可播放的音频")
+            return
+        }
+
+        activeSource = source
+        val state = playerEngine.playbackState.value
+        val progress = playerEngine.playbackProgress.value
+        _uiState.value = ListenDetailUiState(
+            audioUrl = segment.url,
+            isPreparing = state.playbackState == PlaybackState.Buffering,
+            playWhenReady = state.playWhenReady && state.playbackState != PlaybackState.Ended && state.errorMessage == null,
+            initialPositionMs = progress.positionMs,
+            durationMs = progress.durationMs.takeIf { it > 0L } ?: segment.durationMs ?: 0L,
+            errorMessage = state.errorMessage
+        )
+    }
+
+    fun restoreVideoAudio(onRestored: () -> Unit) {
+        viewModelScope.launch {
+            try {
+                videoPlaybackController.restoreVideoFromAudioOnly()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.e(TAG, e) { "restore video after audio playback failed msg=${e.message}" }
+            } finally {
+                onRestored()
+            }
+        }
+    }
+
     fun togglePlayPause() {
         if (_uiState.value.playWhenReady) {
             playerEngine.pause()
@@ -167,6 +208,10 @@ class ListenDetailViewModel @Inject constructor(
 
     fun seekTo(positionMs: Long) {
         playerEngine.seekTo(positionMs)
+    }
+
+    fun setSleepTimer(minutes: Int, isCustom: Boolean = false) {
+        videoPlaybackController.setSleepTimer(minutes, isCustom)
     }
 
     override fun onCleared() {

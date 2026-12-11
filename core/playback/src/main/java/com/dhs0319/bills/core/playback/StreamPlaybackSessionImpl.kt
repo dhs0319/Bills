@@ -101,7 +101,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
     override val playbackProgress: StateFlow<PlaybackProgress> = playerEngine.playbackProgress
     override val downloadSpeedBytesPerSecond: StateFlow<Long> = playerEngine.downloadSpeedBytesPerSecond
     private val sleepTimer = VideoSleepTimer(runtimeScope, SystemClock::elapsedRealtime) {
-        if (_currentTarget.value is StreamPlaybackTarget.Video) pause()
+        if (_currentTarget.value is StreamPlaybackTarget.Video || hasAudioOnlySource()) pause()
     }
     override val sleepTimerState: StateFlow<VideoSleepTimerState> = sleepTimer.state
     private val prepMu = Mutex()
@@ -114,6 +114,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
     private var pendingVideoSource: EngineSource? = null
     private var pendingVideoSeekToMs: Long? = null
     private var selectionGeneration = 0L
+    private var videoAudioHandoff: VideoAudioHandoff? = null
     private var liveOpenGeneration = 0L
     private var liveLoadJob: Job? = null
     private var livePlayWhenReady = true
@@ -362,10 +363,13 @@ class StreamPlaybackSessionImpl @Inject constructor(
 
     override fun setSleepTimer(minutes: Int, isCustom: Boolean) {
         sleepTimer.set(
-            minutes = if (_currentTarget.value is StreamPlaybackTarget.Video) minutes else 0,
+            minutes = if (_currentTarget.value is StreamPlaybackTarget.Video || hasAudioOnlySource()) minutes else 0,
             isCustom = isCustom
         )
     }
+
+    private fun hasAudioOnlySource(): Boolean =
+        (playerEngine.currentSource.value as? EngineSource.Progressive)?.isAudioOnly == true
 
     override fun seekTo(positionMs: Long) {
         if (_currentTarget.value !is StreamPlaybackTarget.Video) return
@@ -402,6 +406,112 @@ class StreamPlaybackSessionImpl @Inject constructor(
         applyVideoSelection(state = state.copy(currentAudio = audio))
     }
 
+    override suspend fun switchVideoToAudioOnly(): Boolean {
+        val target = _currentTarget.value as? StreamPlaybackTarget.Video ?: return false
+        val state = vodSession.value
+        val playbackSource = state.playbackSource ?: return false
+        val videoSource = playerEngine.currentSource.value ?: return false
+        if (videoSource.isAudioOnly || state.isPreparing || state.waitingForPlay) return false
+
+        val audio = state.currentAudio ?: return false
+        val dashSource = videoSource as? EngineSource.SingleFileDash
+        val audioUrl = dashSource?.audioUrl?.takeIf(String::isNotBlank)
+            ?: audio.url.takeIf(String::isNotBlank)
+            ?: return false
+        val audioBackups = if (dashSource?.audioUrl == audioUrl) {
+            dashSource.audioBackupUrls
+        } else {
+            audio.backupUrls
+        }
+        val audioSource = EngineSource.Progressive(
+            segments = listOf(
+                EngineSource.ProgressiveSegment(
+                    url = audioUrl,
+                    durationMs = playbackSource.durationMs,
+                    backupUrls = audioBackups
+                )
+            ),
+            isAudioOnly = true
+        )
+        val positionMs = currentPlaybackPositionMs()
+        val playWhenReady = currentPlayWhenReady()
+        val speed = playerEngine.playbackState.value.speed
+        val videoMetadata = player.value?.currentMediaItem?.mediaMetadata
+            ?: state.toMediaMetadata()
+        val audioMetadata = videoMetadata?.buildUpon()
+            ?.setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+            ?.build()
+        val handoff = VideoAudioHandoff(
+            target = target,
+            openId = openId.get(),
+            videoSource = videoSource,
+            audioSource = audioSource,
+            videoMetadata = videoMetadata,
+            speed = speed
+        )
+
+        selectionGeneration++
+        selectionJob?.cancel()
+        selectionJob = null
+        pendingVideoSource = null
+        videoAudioHandoff = handoff
+        try {
+            playerEngine.setSource(
+                source = audioSource,
+                startPositionMs = positionMs,
+                playWhenReady = playWhenReady,
+                metadata = audioMetadata
+            )
+            playerEngine.setSpeed(speed)
+            if (videoAudioHandoff !== handoff || openId.get() != handoff.openId ||
+                _currentTarget.value != handoff.target || playerEngine.currentSource.value !== audioSource
+            ) {
+                if (videoAudioHandoff === handoff) videoAudioHandoff = null
+                return false
+            }
+            nextPlayWhenReady = playWhenReady
+            refreshVideoState()
+            return true
+        } catch (e: CancellationException) {
+            if (videoAudioHandoff === handoff) videoAudioHandoff = null
+            throw e
+        } catch (e: Exception) {
+            if (videoAudioHandoff === handoff) videoAudioHandoff = null
+            Logger.e(TAG, e) { "switch video to audio-only failed msg=${e.message}" }
+            try {
+                playerEngine.setSource(videoSource, positionMs, playWhenReady, videoMetadata)
+                playerEngine.setSpeed(speed)
+            } catch (restoreError: Exception) {
+                Logger.e(TAG, restoreError) { "restore video after audio-only failure failed msg=${restoreError.message}" }
+            }
+            return false
+        }
+    }
+
+    override suspend fun restoreVideoFromAudioOnly(): Boolean {
+        val handoff = videoAudioHandoff ?: return false
+        if (openId.get() != handoff.openId || _currentTarget.value != handoff.target ||
+            playerEngine.currentSource.value !== handoff.audioSource
+        ) {
+            if (videoAudioHandoff === handoff) videoAudioHandoff = null
+            return false
+        }
+
+        val positionMs = currentPlaybackPositionMs()
+        val playWhenReady = currentPlayWhenReady()
+        playerEngine.setSource(
+            source = handoff.videoSource,
+            startPositionMs = positionMs,
+            playWhenReady = playWhenReady,
+            metadata = handoff.videoMetadata
+        )
+        playerEngine.setSpeed(handoff.speed)
+        if (videoAudioHandoff === handoff) videoAudioHandoff = null
+        nextPlayWhenReady = playWhenReady
+        refreshVideoState()
+        return true
+    }
+
     override fun switchLiveQuality(quality: Int) {
         val route = (_currentTarget.value as? StreamPlaybackTarget.Live)?.route ?: return
         if (_liveState.value.playbackSource?.currentQn == quality) return
@@ -434,6 +544,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
             syncSessionState()
             return
         }
+        videoAudioHandoff = null
         val reuseDetail = currentState.takeIf {
             request.ids.aid > 0L && request.ids.cid > 0L &&
                 !it.detailLoading && it.detailError == null && it.detail != null &&
@@ -627,6 +738,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
         nextState: PlayerSessionState? = null,
         finalizeReportAsync: Boolean = false
     ) {
+        if (videoAudioHandoff?.target?.target != nextTarget) videoAudioHandoff = null
         if (nextTarget == null) setSleepTimer(0)
         val playbackState = playerEngine.playbackState.value
         val progress = currentPlaybackProgress()
@@ -733,6 +845,15 @@ class StreamPlaybackSessionImpl @Inject constructor(
             .setArtworkUri(videoDetail.cover?.takeIf(String::isNotBlank)?.let(android.net.Uri::parse))
             .build()
     }
+
+    private data class VideoAudioHandoff(
+        val target: StreamPlaybackTarget.Video,
+        val openId: Long,
+        val videoSource: EngineSource,
+        val audioSource: EngineSource.Progressive,
+        val videoMetadata: MediaMetadata?,
+        val speed: Float
+    )
 
     private fun applyVideoSelection(
         state: PlayerSessionState

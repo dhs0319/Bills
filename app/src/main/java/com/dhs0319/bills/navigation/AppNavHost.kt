@@ -143,8 +143,11 @@ import com.dhs0319.bills.feature.im.navigation.navigateToImConversation
 import com.dhs0319.bills.feature.im.navigation.navigateToMsgFeed
 import com.dhs0319.bills.feature.im.navigation.navigateToNewFollowers
 import com.dhs0319.bills.feature.im.navigation.navigateToReceivedLikes
+import com.dhs0319.bills.feature.listen.navigation.audioOnlyDetailScreen
+import com.dhs0319.bills.feature.listen.navigation.AUDIO_ONLY_DETAIL_ROUTE
 import com.dhs0319.bills.feature.listen.navigation.listenDetailScreen
 import com.dhs0319.bills.feature.listen.navigation.LISTEN_DETAIL_ROUTE
+import com.dhs0319.bills.feature.listen.navigation.navigateToAudioOnlyDetail
 import com.dhs0319.bills.feature.listen.navigation.navigateToListenDetail
 import com.dhs0319.bills.feature.listen.playback.ListenPlaybackTarget
 import com.dhs0319.bills.feature.live.LiveViewModel
@@ -290,6 +293,9 @@ fun AppNavHost(
         playbackHostViewModel.close()
         rootNavController.navigateToListenDetail(oid, itemType, subId, title, author, cover)
     }
+    val openAudioOnlyDetail: (String, String, String) -> Unit = { title, author, cover ->
+        rootNavController.navigateToAudioOnlyDetail(title, author, cover)
+    }
     val openArticle: (String, Int) -> Unit = { opusId, opusType ->
         playbackHostViewModel.minimize()
         rootNavController.navigateToDynamicDetail(opusId, opusType)
@@ -374,6 +380,7 @@ fun AppNavHost(
                 onSearchTag = { tag -> rootNavController.navigateToSearch(keyword = tag) },
                 onOpenDownloadCache = rootNavController::navigateToDownload,
                 onStartDownload = downloadViewModel::enqueueDownload,
+                onOpenAudioOnly = openAudioOnlyDetail,
             )
 
             loginScreen(
@@ -486,6 +493,9 @@ fun AppNavHost(
             listenDetailScreen(
                 onBack = { rootNavController.popBackStack() }
             )
+            audioOnlyDetailScreen(
+                onBack = { rootNavController.popBackStack() }
+            )
 
             imConversationScreen(
                 onBack = { rootNavController.popBackStack() },
@@ -556,14 +566,24 @@ private fun AudioPlaybackOverlay(
     val enabled by backgroundAudioPlaybackEnabled.collectAsStateWithLifecycle(initialValue = false)
     if (!enabled) return
     val currentEntry by navController.currentBackStackEntryAsState()
-    if (currentEntry?.destination?.route?.startsWith("$LISTEN_DETAIL_ROUTE/") == true) return
+    val currentRoute = currentEntry?.destination?.route
+    if (currentRoute?.startsWith("$LISTEN_DETAIL_ROUTE/") == true ||
+        currentRoute?.startsWith("$AUDIO_ONLY_DETAIL_ROUTE/") == true
+    ) return
     AudioPlaybackHost(
         viewModel = hiltViewModel(),
         modifier = modifier,
         onOpenDetails = { metadata ->
-            ListenPlaybackTarget.from(metadata)?.let { target ->
+            val target = ListenPlaybackTarget.from(metadata)
+            if (target != null) {
                 navController.navigateToListenDetail(
                     target.oid, target.itemType, target.subId, target.title, target.author, target.cover
+                )
+            } else {
+                navController.navigateToAudioOnlyDetail(
+                    metadata.title?.toString().orEmpty(),
+                    metadata.artist?.toString().orEmpty(),
+                    metadata.artworkUri?.toString().orEmpty()
                 )
             }
         }

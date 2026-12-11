@@ -61,6 +61,7 @@ import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Aspect_ratio
+import com.composables.icons.materialsymbols.outlined.Headphones
 import com.composables.icons.materialsymbols.outlined.Subtitles
 import com.composables.icons.materialsymbols.outlined.Subtitles_off
 import com.composables.icons.materialsymbols.outlinedfilled.Home
@@ -129,7 +130,8 @@ internal fun VideoPlayerPane(
     onToggleFull: () -> Unit,
     onBackClick: () -> Unit,
     onGoHome: () -> Unit,
-    onShowPlaybackSettings: () -> Unit
+    onShowPlaybackSettings: () -> Unit,
+    onOpenAudioOnly: () -> Unit
 ) {
     val useSidebar = shouldShowPlaybackSidebar(isFull)
     val danmakuOn = settingsState.danmaku.enabled
@@ -384,6 +386,18 @@ internal fun VideoPlayerPane(
                                     Icon(
                                         imageVector = MaterialSymbols.Outlined.Aspect_ratio,
                                         contentDescription = "画面尺寸：${videoResizeModeText(currentResizeMode)}，点击切换为${videoResizeModeText(nextResizeMode)}",
+                                        tint = Color.White
+                                    )
+                                }
+                            }
+                            if (state.currentAudio?.url?.isNotBlank() == true) {
+                                IconButton(
+                                    onClick = onOpenAudioOnly,
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = MaterialSymbols.Outlined.Headphones,
+                                        contentDescription = "纯音频播放",
                                         tint = Color.White
                                     )
                                 }
