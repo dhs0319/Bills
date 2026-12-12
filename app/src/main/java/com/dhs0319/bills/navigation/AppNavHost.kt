@@ -426,6 +426,12 @@ fun AppNavHost(
             watchLaterScreen(
                 onBack = { rootNavController.popBackStack() },
                 onOpenVideo = openVideo,
+                onPlayAll = { tab, asc, page ->
+                    videoViewModel.playWatchLater(tab, asc, page)?.let { target ->
+                        playbackHostViewModel.hide()
+                        rootNavController.navigateToVideo(target, expandWatchLater = true)
+                    }
+                },
                 onLogin = openLogin
             )
             favoriteScreen(

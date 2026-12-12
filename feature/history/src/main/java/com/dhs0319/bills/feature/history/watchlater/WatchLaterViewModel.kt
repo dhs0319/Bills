@@ -7,6 +7,7 @@ import com.dhs0319.bills.core.common.log.Logger
 import com.dhs0319.bills.core.history.WatchLaterRepository
 import com.dhs0319.bills.core.model.WatchLaterCursor
 import com.dhs0319.bills.core.model.WatchLaterItem
+import com.dhs0319.bills.core.model.WatchLaterPage
 import com.dhs0319.bills.core.model.WatchLaterTab
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -15,210 +16,145 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-data class WatchLaterUiState(
+internal data class WatchLaterKey(
     val tab: WatchLaterTab = WatchLaterTab.UNFINISHED,
-    val items: List<WatchLaterItem> = emptyList(),
-    val countText: String? = null,
-    val asc: Boolean = false,
+    val asc: Boolean = false
+)
+
+internal data class WatchLaterUiState(
+    val key: WatchLaterKey = WatchLaterKey(),
+    val pages: Map<WatchLaterKey, WatchLaterPage> = emptyMap(),
+    val isLoggedIn: Boolean = false,
     val isLoading: Boolean = false,
-    val isRefreshing: Boolean = false,
     val isLoadingMore: Boolean = false,
-    val hasMore: Boolean = false,
     val errorMessage: String? = null,
-    val errorOnLoadMore: Boolean = false,
-    val isLoggedIn: Boolean = false
+    val errorOnLoadMore: Boolean = false
 ) {
-    val canLoadMore: Boolean
-        get() = isLoggedIn && hasMore && !isLoading && !isRefreshing && !isLoadingMore
+    val page = pages[key]
+    val items get() = page?.items.orEmpty()
+    val hasMore get() = page?.hasMore == true
+    val canRefresh get() = isLoggedIn && !isLoading && !isLoadingMore
+    val canLoadMore get() = canRefresh && hasMore
+
+    fun forKey(next: WatchLaterKey): WatchLaterUiState {
+        return WatchLaterUiState(
+            key = next,
+            pages = pages,
+            isLoggedIn = isLoggedIn,
+            isLoading = isLoggedIn && next !in pages
+        )
+    }
 }
 
 @HiltViewModel
-class WatchLaterViewModel @Inject constructor(
-    private val repo: WatchLaterRepository,
-    private val authRepo: AuthRepository
+class WatchLaterViewModel internal constructor(
+    currentMid: StateFlow<Long>,
+    private val fetchPage: suspend (WatchLaterTab, Boolean, WatchLaterCursor) -> WatchLaterPage,
+    private val removeVideo: suspend (Long) -> Unit
 ) : ViewModel() {
-
-    private val _uiState = MutableStateFlow(
-        WatchLaterUiState(isLoggedIn = authRepo.currentMidFlow.value > 0L)
+    @Inject constructor(repo: WatchLaterRepository, authRepo: AuthRepository) : this(
+        authRepo.currentMidFlow, repo::fetchPage, repo::removeVideo
     )
-    val uiState: StateFlow<WatchLaterUiState> = _uiState.asStateFlow()
 
-    private val cache = mutableMapOf<WatchLaterCacheKey, WatchLaterCache>()
+    private val _uiState = MutableStateFlow(WatchLaterUiState(isLoggedIn = currentMid.value > 0L))
+    internal val uiState = _uiState.asStateFlow()
     private val deletingItems = mutableSetOf<Long>()
     private val removedItems = mutableMapOf<Long, Long>()
     private val _actionMessage = MutableStateFlow<String?>(null)
-    val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
-    private var currentStartKey = ""
-    private var splitKey = ""
+    val actionMessage = _actionMessage.asStateFlow()
     private var loadJob: Job? = null
     private var authVersion = 0L
 
     init {
         viewModelScope.launch {
-            authRepo.currentMidFlow.collect { mid ->
-                authVersion += 1L
+            currentMid.collect { mid ->
+                authVersion++
                 loadJob?.cancel()
-                cache.clear()
                 deletingItems.clear()
                 removedItems.clear()
-                currentStartKey = ""
-                splitKey = ""
                 _actionMessage.value = null
-                val state = _uiState.value
-                _uiState.value = WatchLaterUiState(tab = state.tab, asc = state.asc, isLoggedIn = mid > 0L)
-                if (mid > 0L) refresh()
+                val state = WatchLaterUiState(key = _uiState.value.key, isLoggedIn = mid > 0L)
+                if (state.isLoggedIn) load(state) else _uiState.value = state
             }
         }
     }
 
     fun selectTab(tab: WatchLaterTab) {
-        val state = _uiState.value
-        if (state.tab == tab) return
-        if (!state.isLoggedIn) {
-            _uiState.update { it.copy(tab = tab) }
-            return
-        }
-        loadJob?.cancel()
-        val key = WatchLaterCacheKey(tab, state.asc)
-        val cached = cache[key]
-        if (cached != null) {
-            currentStartKey = cached.nextStartKey
-            splitKey = cached.splitKey
-            _uiState.value = state.copy(
-                tab = tab,
-                items = cached.items,
-                countText = cached.countText,
-                hasMore = cached.hasMore,
-                isLoading = false,
-                isRefreshing = false,
-                isLoadingMore = false,
-                errorMessage = null,
-                errorOnLoadMore = false
-            )
-            return
-        }
-        currentStartKey = ""
-        splitKey = ""
-        _uiState.update {
-            it.copy(
-                tab = tab,
-                items = emptyList(),
-                countText = null,
-                isLoading = true,
-                isRefreshing = false,
-                isLoadingMore = false,
-                hasMore = false,
-                errorMessage = null,
-                errorOnLoadMore = false
-            )
-        }
-        loadJob = viewModelScope.launch {
-            load(tab = tab, asc = state.asc, reset = true, refreshing = false)
-        }
-    }
-
-    fun previewState(tab: WatchLaterTab): WatchLaterUiState {
-        val state = _uiState.value
-        if (state.tab == tab) return state
-        if (!state.isLoggedIn) return WatchLaterUiState(tab = tab, asc = state.asc)
-        val cached = cache[WatchLaterCacheKey(tab, state.asc)]
-            ?: return WatchLaterUiState(tab = tab, asc = state.asc, isLoading = true, isLoggedIn = true)
-        return WatchLaterUiState(
-            tab = tab,
-            asc = state.asc,
-            items = cached.items,
-            countText = cached.countText,
-            hasMore = cached.hasMore,
-            isLoggedIn = true
-        )
-    }
-
-    fun observeTab(tab: WatchLaterTab): Flow<WatchLaterUiState> {
-        return uiState.map { state ->
-            if (state.tab == tab) state else previewState(tab)
-        }.distinctUntilChanged()
+        select(_uiState.value.key.copy(tab = tab))
     }
 
     fun selectSort(asc: Boolean) {
         val state = _uiState.value
-        if (!state.isLoggedIn || state.asc == asc || state.isLoading || state.isRefreshing || state.isLoadingMore) return
-        val key = WatchLaterCacheKey(state.tab, asc)
-        val cached = cache[key]
-        if (cached != null) {
-            currentStartKey = cached.nextStartKey
-            splitKey = cached.splitKey
-            _uiState.value = state.copy(
-                asc = asc,
-                items = cached.items,
-                countText = cached.countText,
-                hasMore = cached.hasMore,
-                errorMessage = null,
-                errorOnLoadMore = false
-            )
-            return
-        }
-        currentStartKey = ""
-        _uiState.update {
-            it.copy(
-                asc = asc,
-                items = emptyList(),
-                countText = null,
-                isLoading = true,
-                isRefreshing = false,
-                isLoadingMore = false,
-                hasMore = false,
-                errorMessage = null,
-                errorOnLoadMore = false
-            )
-        }
-        loadJob = viewModelScope.launch {
-            load(tab = state.tab, asc = asc, reset = true, refreshing = false)
-        }
+        if (state.canRefresh) select(state.key.copy(asc = asc))
+    }
+
+    private fun select(key: WatchLaterKey) {
+        val state = _uiState.value
+        if (state.key == key) return
+        loadJob?.cancel()
+        val next = state.forKey(key)
+        if (next.isLoading) load(next) else _uiState.value = next
     }
 
     fun refresh() {
         val state = _uiState.value
-        if (!state.isLoggedIn || state.isLoading || state.isRefreshing || state.isLoadingMore) return
-        val hasItems = state.items.isNotEmpty()
-        currentStartKey = ""
-        splitKey = ""
-        _uiState.update {
-            it.copy(
-                items = if (hasItems) it.items else emptyList(),
-                countText = if (hasItems) it.countText else null,
-                isLoading = !hasItems,
-                isRefreshing = hasItems,
-                isLoadingMore = false,
-                hasMore = if (hasItems) it.hasMore else false,
-                errorMessage = null,
-                errorOnLoadMore = false
-            )
-        }
-        loadJob = viewModelScope.launch {
-            load(tab = state.tab, asc = state.asc, reset = true, refreshing = hasItems)
-        }
+        if (state.canRefresh) load(state)
     }
 
-    fun loadMore() {
+    fun loadMore(tab: WatchLaterTab) {
         val state = _uiState.value
-        if (!state.canLoadMore) return
-        _uiState.update {
-            it.copy(
-                isLoadingMore = true,
-                errorMessage = null,
-                errorOnLoadMore = false
-            )
-        }
+        if (state.key.tab == tab && state.canLoadMore) load(state, append = true)
+    }
+
+    private fun load(state: WatchLaterUiState, append: Boolean = false) {
+        val key = state.key
+        val cursor = if (append) checkNotNull(state.page).cursor else WatchLaterCursor()
+        _uiState.value = state.copy(
+            isLoading = !append,
+            isLoadingMore = append,
+            errorMessage = null,
+            errorOnLoadMore = false
+        )
         loadJob = viewModelScope.launch {
-            load(tab = state.tab, asc = state.asc, reset = false, refreshing = false)
+            try {
+                val page = fetchPage(key.tab, key.asc, cursor)
+                currentCoroutineContext().ensureActive()
+                // Deletions may have completed while this page was in flight.
+                val current = _uiState.value
+                val incoming = if (removedItems.isEmpty()) page.items else page.items.filter { item ->
+                    val removedAt = removedItems[item.aid]
+                    removedAt == null || item.addedAtSec > removedAt
+                }
+                val items = when {
+                    !append || current.items.isEmpty() -> incoming
+                    incoming.isEmpty() -> current.items
+                    else -> current.items + incoming
+                }
+                val updated = if (items === page.items) page else page.copy(items = items)
+                _uiState.value = current.copy(
+                    pages = current.pages + (key to updated),
+                    isLoading = false,
+                    isLoadingMore = false
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                Logger.e(TAG, e) { "加载稍后再看失败" }
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        isLoadingMore = false,
+                        errorMessage = e.message ?: "加载稍后再看失败",
+                        errorOnLoadMore = append
+                    )
+                }
+            }
         }
     }
 
@@ -229,16 +165,17 @@ class WatchLaterViewModel @Inject constructor(
         val version = authVersion
         viewModelScope.launch {
             try {
-                repo.removeVideo(aid)
+                removeVideo(aid)
                 if (version != authVersion) return@launch
-                removedItems[aid] = maxOf(
-                    removedItems[aid] ?: Long.MIN_VALUE,
-                    item.addedAtSec
-                )
-                cache.replaceAll { _, cached ->
-                    cached.copy(items = withoutRemovedItems(cached.items))
+                val removedAt = maxOf(removedItems[aid] ?: Long.MIN_VALUE, item.addedAtSec)
+                removedItems[aid] = removedAt
+                _uiState.update { state ->
+                    val pages = state.pages.mapValues { (_, page) ->
+                        fun matches(video: WatchLaterItem) = video.aid == aid && video.addedAtSec <= removedAt
+                        if (page.items.none(::matches)) page else page.copy(items = page.items.filterNot(::matches))
+                    }
+                    state.copy(pages = pages)
                 }
-                _uiState.update { it.copy(items = withoutRemovedItems(it.items)) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -254,82 +191,6 @@ class WatchLaterViewModel @Inject constructor(
     fun consumeActionMessage() {
         _actionMessage.value = null
     }
-
-    private fun withoutRemovedItems(items: List<WatchLaterItem>): List<WatchLaterItem> {
-        return items.filter { item ->
-            val removedAt = removedItems[item.aid]
-            removedAt == null || item.addedAtSec > removedAt
-        }
-    }
-
-    private suspend fun load(
-        tab: WatchLaterTab,
-        asc: Boolean,
-        reset: Boolean,
-        refreshing: Boolean
-    ) {
-        try {
-            val reqCursor = WatchLaterCursor(
-                startKey = if (reset) "" else currentStartKey,
-                splitKey = splitKey
-            )
-            val page = repo.fetchPage(tab, asc, reqCursor)
-            currentCoroutineContext().ensureActive()
-            currentStartKey = page.cursor.startKey
-            splitKey = page.cursor.splitKey
-            val items = withoutRemovedItems(
-                if (reset) page.items else _uiState.value.items + page.items
-            )
-            cache[WatchLaterCacheKey(tab, asc)] = WatchLaterCache(
-                items = items,
-                nextStartKey = currentStartKey,
-                splitKey = splitKey,
-                countText = page.countText,
-                hasMore = page.hasMore
-            )
-            _uiState.update {
-                if (it.tab != tab || it.asc != asc) return@update it
-                it.copy(
-                    items = items,
-                    countText = page.countText,
-                    isLoading = false,
-                    isRefreshing = false,
-                    isLoadingMore = false,
-                    hasMore = page.hasMore,
-                    errorMessage = null,
-                    errorOnLoadMore = false
-                )
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            currentCoroutineContext().ensureActive()
-            Logger.e(TAG, e) { "加载稍后再看失败" }
-            _uiState.update {
-                if (it.tab != tab || it.asc != asc) return@update it
-                it.copy(
-                    isLoading = false,
-                    isRefreshing = false,
-                    isLoadingMore = false,
-                    errorMessage = e.message ?: "加载稍后再看失败",
-                    errorOnLoadMore = !reset && !refreshing
-                )
-            }
-        }
-    }
-
-    private data class WatchLaterCacheKey(
-        val tab: WatchLaterTab,
-        val asc: Boolean
-    )
-
-    private data class WatchLaterCache(
-        val items: List<WatchLaterItem>,
-        val nextStartKey: String,
-        val splitKey: String,
-        val countText: String?,
-        val hasMore: Boolean
-    )
 
     private companion object {
         const val TAG = "WatchLaterViewModel"

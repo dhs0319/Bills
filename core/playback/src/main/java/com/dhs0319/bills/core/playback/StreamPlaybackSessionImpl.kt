@@ -4,6 +4,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import android.os.SystemClock
+import com.dhs0319.bills.core.auth.AuthRepository
 import com.dhs0319.bills.core.common.AuthProvider
 import com.dhs0319.bills.core.common.log.Logger
 import com.dhs0319.bills.core.common.network.isNetworkConnectionFailure
@@ -11,6 +12,7 @@ import com.dhs0319.bills.core.settings.AppSettings
 import com.dhs0319.bills.core.video.VideoDetailRepository
 import com.dhs0319.bills.core.danmaku.VodDanmakuRepository
 import com.dhs0319.bills.core.history.PlaybackHistoryRepository
+import com.dhs0319.bills.core.history.WatchLaterRepository
 import com.dhs0319.bills.core.live.LiveRepository
 import com.dhs0319.bills.core.playback.LivePlaybackController
 import com.dhs0319.bills.core.playback.StreamPlaybackSession
@@ -30,6 +32,7 @@ import com.dhs0319.bills.core.model.PlaybackHistoryKey
 import com.dhs0319.bills.core.model.PlaybackProgress
 import com.dhs0319.bills.core.model.PlaybackRequest
 import com.dhs0319.bills.core.model.PlaybackSource
+import com.dhs0319.bills.core.model.PlaybackState
 import com.dhs0319.bills.core.model.PlaybackStream
 import com.dhs0319.bills.core.model.PlayerSessionState
 import com.dhs0319.bills.core.model.ResolvedVideoIds
@@ -39,6 +42,9 @@ import com.dhs0319.bills.core.model.VideoDetailResult
 import com.dhs0319.bills.core.model.VideoPlaybackState
 import com.dhs0319.bills.core.model.VideoSleepTimerState
 import com.dhs0319.bills.core.model.VideoTarget
+import com.dhs0319.bills.core.model.WatchLaterPage
+import com.dhs0319.bills.core.model.WatchLaterTab
+import com.dhs0319.bills.core.model.isSameEntry
 import com.dhs0319.bills.core.model.VideoCdnMode
 import com.dhs0319.bills.core.model.selectPlaybackCdn
 import com.dhs0319.bills.core.model.toReportParams
@@ -65,6 +71,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -82,6 +89,8 @@ class StreamPlaybackSessionImpl @Inject constructor(
     private val reporter: PlaybackReporter,
     private val authProvider: AuthProvider,
     private val playbackHistoryRepo: PlaybackHistoryRepository,
+    watchLaterRepository: WatchLaterRepository,
+    authRepository: AuthRepository,
     private val liveRepository: LiveRepository,
     private val playerEngine: PlayerEngine
 ) : StreamPlaybackSession, VideoPlaybackController, LivePlaybackController {
@@ -89,6 +98,8 @@ class StreamPlaybackSessionImpl @Inject constructor(
     //  engine
     override val player: StateFlow<Player?> = playerEngine.player
     private val runtimeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val queue = WatchLaterQueue(runtimeScope, watchLaterRepository::fetchPage)
+    override val watchLaterQueue = queue.state
 
     // danmaku
     private val danmakuSession = VodDanmakuSession(scope = runtimeScope, repository = danmakuRepository)
@@ -131,19 +142,25 @@ class StreamPlaybackSessionImpl @Inject constructor(
 
     init {
         runtimeScope.launch {
-            videoState
-                .combine(
-                    playerSettings.state
-                        .map { it.playback.autoPlayNextPart }
-                        .distinctUntilChanged()
-                ) { state, autoPlayNextPart -> state to autoPlayNextPart }
-                .collect { (state, autoPlayNextPart) ->
-                    if (!autoPlayNextPart || !nextPlayWhenReady) return@collect
-                    val target = (_currentTarget.value as? StreamPlaybackTarget.Video)?.target
-                        ?: return@collect
-                    val nextTarget = nextVideoTarget(target, state) ?: return@collect
-                    openVideoInternal(target = nextTarget, seekToMs = 0L, autoPlay = true)
-                }
+            authRepository.currentMidFlow.drop(1).collect { queue.clear() }
+        }
+        runtimeScope.launch {
+            val endedVideo = videoState.map { state ->
+                state.takeIf { it.playbackState == PlaybackState.Ended }
+            }.distinctUntilChanged()
+            combine(
+                endedVideo,
+                playerSettings.state.map { it.playback.autoPlayNextPart }.distinctUntilChanged(),
+                watchLaterQueue
+            ) { state, autoParts, playlist ->
+                if (state == null || (!autoParts && playlist == null)) null else Triple(state, autoParts, playlist)
+            }.filterNotNull().collect { (state, autoParts, playlist) ->
+                if (!nextPlayWhenReady || state !== videoState.value || playlist !== watchLaterQueue.value) return@collect
+                val target = (_currentTarget.value as? StreamPlaybackTarget.Video)?.target ?: return@collect
+                val next = nextVideoTarget(target, state, autoParts, playlist) ?: return@collect
+                if (playlist != null) queue.select(playlist.index + 1)
+                openVideoInternal(target = next, seekToMs = if (playlist == null) 0L else null, autoPlay = true)
+            }
         }
         runtimeScope.launch {
             playerEngine.playbackState.collect { state ->
@@ -207,6 +224,25 @@ class StreamPlaybackSessionImpl @Inject constructor(
     }
 
     override fun openVideo(target: VideoTarget) {
+        val playlist = watchLaterQueue.value
+        if (playlist != null && !target.isSameEntry(playlist.current.target)) queue.clear()
+        launchVideo(target)
+    }
+
+    override fun playWatchLater(tab: WatchLaterTab, asc: Boolean, page: WatchLaterPage): VideoTarget? {
+        val first = queue.start(tab, asc, page) ?: return null
+        launchVideo(first, autoPlay = true)
+        return first
+    }
+
+    override fun selectWatchLater(index: Int) {
+        val target = queue.select(index) ?: return
+        launchVideo(target, autoPlay = true)
+    }
+
+    override fun loadMoreWatchLater() = queue.loadMore()
+
+    private fun launchVideo(target: VideoTarget, autoPlay: Boolean? = null) {
         liveOpenGeneration++
         liveLoadJob?.cancel()
         liveLoadJob = null
@@ -220,7 +256,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
             ) {
                 setSleepTimer(0)
             }
-            openVideoInternal(target)
+            openVideoInternal(target, autoPlay = autoPlay)
         }
     }
 
@@ -229,6 +265,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
         preferredQuality: Int,
         reportEntry: Boolean
     ) {
+        queue.clear()
         val live = _currentTarget.value as? StreamPlaybackTarget.Live
         if (
             live?.route?.roomId == route.roomId &&
@@ -312,6 +349,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
     }
 
     override fun close() {
+        queue.clear()
         runtimeScope.launch {
             when (_currentTarget.value) {
                 is StreamPlaybackTarget.Video -> finishVideoPlayback(invalidateOpen = true, releasePlayer = true)
@@ -536,7 +574,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
         val currentVideoTarget = (_currentTarget.value as? StreamPlaybackTarget.Video)?.target
         val currentState = vodSession.value
         if (
-            currentVideoTarget == target &&
+            autoPlay != true && currentVideoTarget == target &&
             currentState.error == null &&
             (currentState.playbackSource != null || currentState.isPreparing || currentState.waitingForPlay)
         ) {
@@ -697,6 +735,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
                     videoLoadScope = null
                     nextPlayWhenReady = true
                     _currentTarget.value = null
+                    queue.clear()
                     setSleepTimer(0)
                     vodSession.value = PlayerSessionState(biz = PlayBiz.UGC)
                     _videoState.value = VideoPlaybackState(biz = PlayBiz.UGC)

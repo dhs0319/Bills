@@ -4,6 +4,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -26,6 +29,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -35,6 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -47,9 +53,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,6 +65,7 @@ import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Cloud_off
 import com.composables.icons.materialsymbols.outlined.Delete
 import com.composables.icons.materialsymbols.outlined.Play_circle
+import com.composables.icons.materialsymbols.outlined.Playlist_play
 import com.composables.icons.materialsymbols.outlined.Schedule
 import com.composables.icons.materialsymbols.outlined.Subtitles
 import com.composables.icons.materialsymbols.outlinedfilled.Arrow_drop_down
@@ -64,7 +73,6 @@ import com.composables.icons.materialsymbols.outlinedfilled.Check
 import com.composables.icons.materialsymbols.outlinedfilled.More_vert
 import com.dhs0319.bills.core.designsystem.component.showAppToast
 import com.dhs0319.bills.core.designsystem.icon.MirroredSymbols
-import com.dhs0319.bills.core.common.compactCount
 import com.dhs0319.bills.core.designsystem.component.AdaptiveMediaGrid
 import com.dhs0319.bills.core.designsystem.component.AdaptivePagerSlidingTabRow
 import com.dhs0319.bills.core.designsystem.component.BiliPullToRefreshBox
@@ -79,19 +87,24 @@ import com.dhs0319.bills.core.designsystem.component.pageBackgroundTopBarColors
 import com.dhs0319.bills.core.designsystem.component.rememberHorizontalVideoCardColumnCount
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.model.WatchLaterItem
+import com.dhs0319.bills.core.model.WatchLaterPage
 import com.dhs0319.bills.core.model.WatchLaterTab
 import com.dhs0319.bills.feature.history.component.LOAD_MORE_SKELETON_COUNT
 import com.dhs0319.bills.feature.history.component.formatVideoDuration
+
+private val GridSpacing = 6.dp
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun WatchLaterScreen(
     onBack: () -> Unit,
     onOpenVideo: (VideoTarget) -> Unit,
+    onPlayAll: (WatchLaterTab, Boolean, WatchLaterPage) -> Unit,
     onLogin: () -> Unit,
     viewModel: WatchLaterViewModel = hiltViewModel()
 ) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val state = viewModel.uiState.collectAsStateWithLifecycle()
+    val asc by remember(state) { derivedStateOf { state.value.key.asc } }
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
     val context = LocalContext.current
     LaunchedEffect(actionMessage) {
@@ -105,10 +118,10 @@ fun WatchLaterScreen(
     val tabs = remember { WatchLaterTab.entries.map { it.title } }
     val onSelectSort = remember(viewModel) { viewModel::selectSort }
     val pagerState = rememberPagerState(
-        initialPage = state.tab.ordinal,
+        initialPage = remember(viewModel) { state.value.key.tab.ordinal },
         pageCount = { WatchLaterTab.entries.size }
     )
-    val gridStates = key(state.asc) {
+    val gridStates = key(asc) {
         WatchLaterTab.entries.map { rememberLazyStaggeredGridState() }
     }
     LaunchedEffect(pagerState) {
@@ -131,11 +144,10 @@ fun WatchLaterScreen(
                 },
                 actions = {
                     WatchLaterSortDropdown(
-                        asc = state.asc,
+                        asc = asc,
                         onSelect = onSelectSort,
                         modifier = Modifier.padding(end = 4.dp),
-                        enabled = state.isLoggedIn && !state.isLoading && !state.isRefreshing &&
-                            !state.isLoadingMore && !pagerState.isScrollInProgress
+                        enabled = state.value.canRefresh && !pagerState.isScrollInProgress
                     )
                 },
                 colors = pageBackgroundTopBarColors(),
@@ -153,20 +165,25 @@ fun WatchLaterScreen(
                 pagerState = pagerState
             )
 
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.weight(1f)
-            ) { page ->
-                WatchLaterPage(
-                    tab = WatchLaterTab.entries[page],
-                    pagerState = pagerState,
-                    gridState = gridStates[page],
-                    columns = columns,
-                    isTablet = isTablet,
-                    viewModel = viewModel,
-                    onLogin = onLogin,
-                    onOpenVideo = onOpenVideo
-                )
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                val cardWidth = (maxWidth - GridSpacing * (columns + 1)) / columns
+                HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+                    val tab = WatchLaterTab.entries[page]
+                    val current = state.value
+                    WatchLaterPage(
+                        pageState = if (current.key.tab == tab) current else current.forKey(WatchLaterKey(tab, asc)),
+                        selected = current.key.tab == tab,
+                        pagerState = pagerState,
+                        gridState = gridStates[page],
+                        columns = columns,
+                        cardWidth = cardWidth,
+                        isTablet = isTablet,
+                        viewModel = viewModel,
+                        onLogin = onLogin,
+                        onOpenVideo = onOpenVideo
+                    )
+                }
+                WatchLaterPlayAllButton(state, pagerState, onPlayAll)
             }
         }
     }
@@ -174,35 +191,49 @@ fun WatchLaterScreen(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
+private fun BoxScope.WatchLaterPlayAllButton(
+    state: State<WatchLaterUiState>,
+    pagerState: PagerState,
+    onPlayAll: (WatchLaterTab, Boolean, WatchLaterPage) -> Unit
+) {
+    val current = state.value
+    val page = current.page ?: return
+    val hasVideo = remember(page.items) { page.items.any { it.isOpenable } }
+    if (!hasVideo || pagerState.isScrollInProgress || current.key.tab.ordinal != pagerState.settledPage) return
+    ExtendedFloatingActionButton(
+        onClick = { onPlayAll(current.key.tab, current.key.asc, page) },
+        modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp),
+        icon = { Icon(MaterialSymbols.Outlined.Playlist_play, contentDescription = null) },
+        text = { Text("播放全部") }
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun WatchLaterPage(
-    tab: WatchLaterTab,
+    pageState: WatchLaterUiState,
+    selected: Boolean,
     pagerState: PagerState,
     gridState: LazyStaggeredGridState,
     columns: Int,
+    cardWidth: Dp,
     isTablet: Boolean,
     viewModel: WatchLaterViewModel,
     onLogin: () -> Unit,
     onOpenVideo: (VideoTarget) -> Unit
 ) {
-    val pageStates = remember(viewModel, tab) { viewModel.observeTab(tab) }
-    val pageState by pageStates.collectAsStateWithLifecycle(
-        initialValue = viewModel.previewState(tab)
-    )
-    val isActivePage by remember(pagerState, tab) {
-        derivedStateOf {
-            !pagerState.isScrollInProgress && tab.ordinal == pagerState.settledPage
-        }
-    }
+    val tab = pageState.key.tab
+    val isActivePage = selected && !pagerState.isScrollInProgress && tab.ordinal == pagerState.settledPage
     val onRefresh = remember(viewModel, pagerState, tab) {
         {
             if (!pagerState.isScrollInProgress && pagerState.settledPage == tab.ordinal &&
-                viewModel.uiState.value.tab == tab
+                viewModel.uiState.value.key.tab == tab
             ) {
                 viewModel.refresh()
             }
         }
     }
-    val onLoadMore = remember(viewModel) { viewModel::loadMore }
+    val onLoadMore = remember(viewModel, tab) { { viewModel.loadMore(tab) } }
     val onRemoveItem = remember(viewModel) { viewModel::removeItem }
 
     if (!pageState.isLoggedIn) {
@@ -213,7 +244,7 @@ private fun WatchLaterPage(
         return
     }
 
-    if (pageState.items.isEmpty() && !pageState.isLoading && !pageState.isRefreshing) {
+    if (pageState.items.isEmpty() && !pageState.isLoading) {
         BiliPullToRefreshBox(
             isRefreshing = false,
             onRefresh = onRefresh,
@@ -241,13 +272,15 @@ private fun WatchLaterPage(
 
     AdaptiveMediaGrid(
         items = pageState.items,
-        isRefreshing = pageState.isRefreshing || pageState.isLoading,
+        isRefreshing = pageState.isLoading,
         isLoadingMore = pageState.isLoadingMore,
         onRefresh = onRefresh,
         onLoadMore = onLoadMore,
         modifier = Modifier.fillMaxSize(),
         state = gridState,
         columns = columns,
+        horizontalSpacing = GridSpacing,
+        contentPadding = PaddingValues(start = GridSpacing, end = GridSpacing, bottom = 88.dp),
         loadMoreEnabled = pageState.canLoadMore &&
             pageState.errorMessage == null && isActivePage,
         prefetchScreens = 1,
@@ -267,20 +300,26 @@ private fun WatchLaterPage(
             )
         },
         endReached = pageState.items.isNotEmpty() && !pageState.hasMore &&
-            !pageState.isRefreshing && pageState.errorMessage == null,
+            !pageState.isLoading && pageState.errorMessage == null,
         key = { _, item -> item.key },
         contentType = { _, item -> item.cardType },
+        isFullLine = WatchLaterItem::isSectionDivider,
         loadingPlaceholderCount = columns * 8,
         loadingContent = {
-            HorizontalVideoCardSkeleton(isTablet = isTablet)
+            HorizontalVideoCardSkeleton(isTablet = isTablet, cardWidth = cardWidth)
         },
         loadMoreContent = {
-            WatchLaterLoadingRows(columns = columns, isTablet = isTablet)
+            WatchLaterLoadingRows(columns, isTablet, cardWidth)
         }
     ) { item ->
+        if (item.isSectionDivider) {
+            WatchLaterSectionDivider(item.title)
+            return@AdaptiveMediaGrid
+        }
         WatchLaterItemCard(
             item = item,
             isTablet = isTablet,
+            cardWidth = cardWidth,
             onDelete = if (item.aid > 0L) {
                 { onRemoveItem(item) }
             } else null,
@@ -292,16 +331,37 @@ private fun WatchLaterPage(
 }
 
 @Composable
-private fun WatchLaterLoadingRows(columns: Int, isTablet: Boolean) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+private fun WatchLaterSectionDivider(title: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        HorizontalDivider(Modifier.weight(1f))
+        Text(
+            text = title,
+            modifier = Modifier.semantics { heading() },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        HorizontalDivider(Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun WatchLaterLoadingRows(columns: Int, isTablet: Boolean, cardWidth: Dp) {
+    Column(verticalArrangement = Arrangement.spacedBy(GridSpacing)) {
         repeat(LOAD_MORE_SKELETON_COUNT) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(GridSpacing)
             ) {
                 repeat(columns) {
                     HorizontalVideoCardSkeleton(
                         modifier = Modifier.weight(1f),
+                        cardWidth = cardWidth,
                         isTablet = isTablet
                     )
                 }
@@ -376,6 +436,7 @@ private fun WatchLaterSortDropdown(
 private fun WatchLaterItemCard(
     item: WatchLaterItem,
     isTablet: Boolean,
+    cardWidth: Dp,
     onClick: () -> Unit,
     onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -405,28 +466,25 @@ private fun WatchLaterItemCard(
         return
     }
 
-    val ownerName = item.ownerName?.takeIf(String::isNotBlank)
-    val badge = item.badge?.takeIf(String::isNotBlank)
-    val viewText = remember(item.viewText) {
-        item.viewText?.takeIf(String::isNotBlank)?.let(::compactCount)
-    }
-    val danmakuText = remember(item.danmakuText) {
-        item.danmakuText?.takeIf(String::isNotBlank)?.let(::compactCount)
-    }
+    val viewText = item.viewText
+    val danmakuText = item.danmakuText
     val progress = remember(item.progressSec, item.durationSec) {
         watchLaterProgress(item.progressSec, item.durationSec)
     }
-    val duration = remember(item.durationSec) { durationText(item.durationSec) }
+    val duration = progress?.timeText ?: remember(item.durationSec) {
+        item.durationSec?.takeIf { it > 0L }?.let(::formatVideoDuration)
+    }
 
     HorizontalVideoCard(
         title = item.title,
         coverUrl = item.cover,
-        durationText = progress?.timeText ?: duration,
-        onClick = onClick.takeIf { item.isOpenable },
+        durationText = duration,
+        onClick = onClick,
+        cardWidth = cardWidth,
         modifier = modifier,
         isTablet = isTablet,
         coverOverlay = { _ ->
-            badge?.let { label ->
+            item.badge?.let { label ->
                 Text(
                     text = label,
                     modifier = Modifier
@@ -458,7 +516,7 @@ private fun WatchLaterItemCard(
         Column(
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            ownerName?.let { name ->
+            item.ownerName?.let { name ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -564,10 +622,4 @@ private fun WatchLaterMoreMenu(onDelete: () -> Unit) {
             )
         }
     }
-}
-
-private fun durationText(sec: Long?): String? {
-    val value = sec ?: return null
-    if (value <= 0L) return null
-    return formatVideoDuration(value)
 }

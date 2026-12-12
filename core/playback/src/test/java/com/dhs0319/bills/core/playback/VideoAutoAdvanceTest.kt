@@ -14,6 +14,7 @@ import com.dhs0319.bills.core.model.VideoSeasonEpisode
 import com.dhs0319.bills.core.model.VideoSeasonSection
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.model.VideoTargetTool
+import com.dhs0319.bills.core.model.WatchLaterItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -160,6 +161,28 @@ class VideoAutoAdvanceTest {
     }
 
     @Test
+    fun watchLaterFollowsTheQueueEvenWhenAnotherPartExists() {
+        val next = VideoTarget.Ugc(aid = 4L, cid = 99L)
+        val queue = WatchLaterQueueState(listOf(queueItem(target), queueItem(next)), 0, false)
+        for (autoParts in listOf(true, false)) {
+            assertEquals(next, nextVideoTarget(target, ended, autoParts, queue))
+            val manual = target.copy(cid = 10L)
+            val state = ended.copy(ids = ended.ids.copy(cid = manual.cid))
+            assertEquals(next, nextVideoTarget(manual, state, autoParts, queue))
+        }
+        assertNull(nextVideoTarget(target, ended, autoPlayNextPart = false))
+        assertNull(nextVideoTarget(target, ended, queue = queue.copy(index = 1)))
+    }
+
+    @Test
+    fun watchLaterNeverFallsBackToPartsAtTheEndOrDuringPagination() {
+        val queue = WatchLaterQueueState(listOf(queueItem(target)), 0, false)
+        assertNull(nextVideoTarget(target, ended, queue = queue))
+        assertNull(nextVideoTarget(target, ended, queue = queue.copy(hasMore = true, loading = true)))
+        assertNull(nextVideoTarget(target, ended, queue = queue.copy(hasMore = true, loadFailed = true)))
+    }
+
+    @Test
     fun otherVideoBusinessesKeepTheirExistingBehavior() {
         assertNull(nextVideoTarget(VideoTarget.Pgc(aid = 1L, cid = 30L, epId = 3L), ended))
         assertNull(nextVideoTarget(target, ended.copy(biz = PlayBiz.PGC)))
@@ -187,3 +210,9 @@ class VideoAutoAdvanceTest {
         )
     }
 }
+
+internal fun queueItem(target: VideoTarget.Ugc) = WatchLaterItem(
+    key = target.aid.toString(), aid = target.aid, cardType = WatchLaterItem.CARD_TYPE_VIDEO,
+    title = "video", addedAtSec = 1L, cover = null, ownerName = null, viewText = null,
+    danmakuText = null, durationSec = null, progressSec = null, badge = null, target = target
+)

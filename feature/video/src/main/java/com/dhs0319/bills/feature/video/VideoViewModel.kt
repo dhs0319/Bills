@@ -23,6 +23,8 @@ import com.dhs0319.bills.core.model.VideoDownloadMeta
 import com.dhs0319.bills.core.model.VideoDownloadRequest
 import com.dhs0319.bills.core.model.VideoPlaybackState
 import com.dhs0319.bills.core.model.VideoTarget
+import com.dhs0319.bills.core.model.WatchLaterPage
+import com.dhs0319.bills.core.model.WatchLaterTab
 import com.dhs0319.bills.core.model.isSameEntry
 import com.dhs0319.bills.feature.video.action.VideoActionController
 import com.dhs0319.bills.feature.video.action.VideoActionUiState
@@ -53,6 +55,7 @@ class VideoViewModel @Inject constructor(
     private val _targetStack = MutableStateFlow<List<VideoTarget>>(emptyList())
     private val _watchLaterMessage = MutableStateFlow<String?>(null)
     val watchLaterMessage = _watchLaterMessage.asStateFlow()
+    internal val watchLaterQueue = playbackController.watchLaterQueue
     private val addingToWatchLater = mutableSetOf<Long>()
     private var commentSeekJob: Job? = null
 
@@ -101,6 +104,19 @@ class VideoViewModel @Inject constructor(
         _targetStack.value = listOf(target)
         openVideo(target)
     }
+
+    fun playWatchLater(tab: WatchLaterTab, asc: Boolean, page: WatchLaterPage): VideoTarget? {
+        val first = playbackController.playWatchLater(tab, asc, page) ?: return null
+        _targetStack.value = listOf(first)
+        return first
+    }
+
+    internal fun selectWatchLater(index: Int) {
+        onVideoOpened()
+        playbackController.selectWatchLater(index)
+    }
+
+    internal fun loadMoreWatchLater() = playbackController.loadMoreWatchLater()
 
     fun openTarget(target: VideoTarget) {
         val current = currentTarget()

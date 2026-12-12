@@ -71,6 +71,7 @@ fun VideoScreen(
     onStartDownload: (VideoDownloadRequest) -> Unit,
     onOpenAudioOnly: (String, String, String) -> Unit,
     viewModel: VideoViewModel,
+    expandWatchLaterOnOpen: Boolean = false,
     hostExpanded: Boolean = true
 ) {
     val videoState by viewModel.videoState.collectAsStateWithLifecycle()
@@ -228,6 +229,10 @@ fun VideoScreen(
                 commentSubject = viewModel.commentSubject,
                 onOpenVideo = openTarget,
                 onAddToWatchLater = viewModel::addToWatchLater,
+                watchLaterQueue = viewModel.watchLaterQueue,
+                expandWatchLaterOnOpen = expandWatchLaterOnOpen,
+                onSelectWatchLater = viewModel::selectWatchLater,
+                onLoadMoreWatchLater = viewModel::loadMoreWatchLater,
                 loadSeasonPublishTimes = loadSeasonPublishTimes,
                 loadPageCovers = loadPageCovers,
                 onOpenSpace = onOpenSpace,

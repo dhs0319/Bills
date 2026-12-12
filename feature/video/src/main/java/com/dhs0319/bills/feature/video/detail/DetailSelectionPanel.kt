@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.anchoredDraggable
 import androidx.compose.foundation.gestures.animateTo
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -67,6 +68,7 @@ internal fun DetailSelectionPanel(
     modifier: Modifier = Modifier,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     showTitle: Boolean = false,
+    overlay: (@Composable BoxScope.(dismiss: () -> Unit) -> Unit)? = null,
     content: @Composable (close: (() -> Unit) -> Unit) -> Unit
 ) {
     val state = remember { AnchoredDraggableState(PanelPosition.Hidden) }
@@ -232,6 +234,7 @@ internal fun DetailSelectionPanel(
                 }
             }
         }
+        overlay?.invoke(this, dismiss)
     }
 }
 
