@@ -48,25 +48,28 @@ class DanmakuOverlayState internal constructor(
         val changedFilter = lastConfig?.let { it.weightFilterLevel != config.weightFilterLevel } == true
         sourceKey = danmakuState.sourceKey
         val reset = changedSource || seek || changedFilter
+        val hadItems = windowState.hasItems
         if (reset) windowState.clear()
         lastSeekEventId = seekEventId
         val visible = config.enabled && hasSource && foreground
-        syncClock(positionMs.coerceAtLeast(0L), isPlaying && hasSource, speed,
-            changedSource || seek ||
-                (lastPlayback?.visible != visible && isPlaying && hasSource))
         val update = if (visible) {
-            prepare()
-            applyConfig(config)
             windowState.update(danmakuState, positionMs.toDanmakuWindowId(), seek)
         } else null
-        if (update != null) {
-            // A ready replacement resets the engine itself. Avoid clearing its
-            // tracks/cache twice and submitting an intermediate empty Surface.
-            session.updateWindows(update.windows, update.reset)
-        } else if (reset && prepared) {
-            session.clear()
+        // Keep the playback clock running while waiting for data, but don't start
+        // DFM's drawing and cache workers for empty VOD windows.
+        val render = visible && windowState.hasItems
+        syncClock(positionMs.coerceAtLeast(0L), isPlaying && hasSource, speed,
+            changedSource || seek ||
+                (lastPlayback?.visible != render && isPlaying && hasSource))
+        if (render) {
+            prepare()
+            applyConfig(config)
+            if (update != null) session.updateWindows(update.windows, update.reset)
+        } else if (hadItems && !windowState.hasItems) {
+            // Transitioning to hidden clears the Surface once in updateRendering.
+            session.clear(redraw = false)
         }
-        syncPlayback(visible, isPlaying && hasSource, changedSource || seek)
+        syncPlayback(render, isPlaying, changedSource || seek)
     }
 
     fun syncLive(
@@ -99,10 +102,13 @@ class DanmakuOverlayState internal constructor(
     }
 
     private fun syncPlayback(visible: Boolean, playing: Boolean, force: Boolean = false) {
+        val previous = lastPlayback
         val next = RenderPlayback(visible, playing, appliedSpeed)
-        if (!force && lastPlayback == next) return
+        if (!force && previous == next) return
         lastPlayback = next
-        if (prepared) session.updatePlayback(visible, playing)
+        // While hidden, the clock still follows seeks and speed changes. Only the
+        // transition into hidden needs to pause the renderer and clear the Surface.
+        if (prepared && (visible || previous?.visible == true)) session.updatePlayback(visible, playing)
     }
 
     private var appliedSpeed = 1f
@@ -122,7 +128,7 @@ class DanmakuOverlayState internal constructor(
     fun clearLiveDanmakus() {
         if (released.get()) return
         windowState.clear()
-        if (prepared) session.clear()
+        if (prepared) session.clear(redraw = true)
     }
 
     fun appendDanmaku(item: DanmakuItem) {
@@ -146,15 +152,21 @@ internal class DanmakuWindowState {
     private var previous: DanmakuWindow? = null
     private var next: DanmakuWindow? = null
 
+    // Include the previous window: a comment may still be crossing the boundary.
+    val hasItems: Boolean
+        get() = !current?.items.isNullOrEmpty() || !previous?.items.isNullOrEmpty() || !next?.items.isNullOrEmpty()
+
     fun update(state: DanmakuSessionState, id: Long, discontinuity: Boolean): WindowUpdate? {
         val ready = state.windowAt(id) ?: return null
         val existing = current
+        val prefetched = state.windowAt(id + 1L)
+        if (!discontinuity && existing == ready && next == prefetched) return null
         val continuous = !discontinuity && existing != null && id in existing.id..existing.id + 1L
         val reset = !continuous || (existing?.id == id && existing != ready)
         val oldWindows = listOfNotNull(previous, existing, next)
         previous = if (reset) null else if (existing?.id == id) previous else existing
         current = ready
-        next = state.windowAt(id + 1L)
+        next = prefetched
         val retained = listOfNotNull(previous, current, next)
         return if (!reset && oldWindows == retained) null else WindowUpdate(retained, reset)
     }

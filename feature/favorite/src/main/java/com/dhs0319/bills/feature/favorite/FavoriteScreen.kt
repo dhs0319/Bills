@@ -37,6 +37,7 @@ import com.dhs0319.bills.core.designsystem.component.CollapsingTopBarScaffold
 import com.dhs0319.bills.core.designsystem.component.HorizontalVideoCardSkeleton
 import com.dhs0319.bills.core.designsystem.component.LoginRequiredState
 import com.dhs0319.bills.core.designsystem.component.PageState
+import com.dhs0319.bills.core.designsystem.component.pageBackgroundTopBarColors
 import com.dhs0319.bills.core.designsystem.component.rememberHorizontalVideoCardColumnCount
 import com.dhs0319.bills.core.model.FavoriteContentItem
 import com.dhs0319.bills.core.model.FavoriteContentTarget
@@ -99,6 +100,7 @@ fun FavoriteScreen(
                         )
                     }
                 },
+                colors = pageBackgroundTopBarColors(),
                 scrollBehavior = scrollBehavior
             )
         }

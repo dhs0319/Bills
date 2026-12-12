@@ -20,7 +20,6 @@ internal class DanmakuRenderSession(
     private val mapper = DefaultDanmakuItemMapper()
     private val parser = WindowParser()
     private val windows = linkedMapOf<Long, RenderedWindow>()
-    private var preparing = false
     private var prepared = false
     private var visible = false
     private var playing = false
@@ -37,8 +36,6 @@ internal class DanmakuRenderSession(
     }
 
     fun prepare() {
-        if (preparing) return
-        preparing = true
         view.setCallback(object : DrawHandler.Callback {
             override fun prepared() {
                 view.dispatch {
@@ -69,11 +66,11 @@ internal class DanmakuRenderSession(
             view.resetItems()
             windows.clear()
         }
-        val retainedById = retained.associateBy { it.id }
         val iterator = windows.iterator()
         while (iterator.hasNext()) {
             val entry = iterator.next()
-            if (entry.value.source != retainedById[entry.key]) {
+            // At most three adjacent windows; no temporary index needed.
+            if (entry.value.source !in retained) {
                 parser.remove(entry.value.items)
                 iterator.remove()
             }
@@ -106,12 +103,14 @@ internal class DanmakuRenderSession(
         view.addDanmaku(danmaku)
     }
 
-    fun clear() = view.dispatch {
+    fun clear(redraw: Boolean) = view.dispatch {
         pendingWindows = null
         windows.clear()
         view.resetItems()
-        view.itemsChanged()
-        view.clear()
+        if (redraw) {
+            view.itemsChanged()
+            view.clear()
+        }
     }
 
     fun release() = view.release()

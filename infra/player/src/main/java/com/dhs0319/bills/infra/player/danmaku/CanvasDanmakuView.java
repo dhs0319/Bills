@@ -18,7 +18,12 @@ package com.dhs0319.bills.infra.player.danmaku;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.PixelFormat;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.HandlerThread;
 import android.os.Looper;
@@ -74,6 +79,8 @@ public class CanvasDanmakuView extends SurfaceView implements IDanmakuView, IDan
     protected int mDrawingThreadType = THREAD_TYPE_NORMAL_PRIORITY;
 
     private final Object mCanvasLock = new Object();
+    private final Paint mBarPaint = new Paint();
+    private volatile Rect mVideoBounds;
 
     private volatile boolean mResumePendingAfterSurfaceRecreated;
 
@@ -88,6 +95,8 @@ public class CanvasDanmakuView extends SurfaceView implements IDanmakuView, IDan
     }
 
     private void init() {
+        mBarPaint.setColor(Color.BLACK);
+        mBarPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_OVER));
         setZOrderMediaOverlay(true);
         setWillNotCacheDrawing(true);
         setDrawingCacheEnabled(false);
@@ -151,10 +160,25 @@ public class CanvasDanmakuView extends SurfaceView implements IDanmakuView, IDan
         }
     }
 
+    void setVideoBounds(int left, int top, int right, int bottom, int playerWidth, int playerHeight) {
+        Rect bounds = mVideoBounds;
+        if (bounds != null && bounds.left == left && bounds.top == top
+                && bounds.right == right && bounds.bottom == bottom) return;
+        // Publish a single immutable snapshot to the drawing thread.
+        mVideoBounds = new Rect(left, top, right, bottom);
+        if (!isViewReady()) return;
+        // A player resize will redraw in surfaceChanged on the correctly sized buffer.
+        Rect surface = mSurfaceHolder.getSurfaceFrame();
+        if (surface.width() != playerWidth || surface.height() != playerHeight) return;
+        if (mRenderingEnabled) forceRender();
+        else clear();
+    }
+
     @Override
     public void surfaceCreated(SurfaceHolder surfaceHolder) {
         isSurfaceCreated = true;
-        clear();
+        // Hidden overlays submit their first clear in the initial surfaceChanged below.
+        if (mRenderingEnabled) clear();
         if (handler != null && getWidth() > 0 && getHeight() > 0) {
             handler.notifyDispSizeChanged(getWidth(), getHeight());
         }
@@ -169,6 +193,7 @@ public class CanvasDanmakuView extends SurfaceView implements IDanmakuView, IDan
 
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        if (!mRenderingEnabled) clear();
         DrawHandler current = handler;
         if (current != null && width > 0 && height > 0) {
             current.notifyDispSizeChanged(width, height);
@@ -606,10 +631,27 @@ public class CanvasDanmakuView extends SurfaceView implements IDanmakuView, IDan
         return mSurfaceHolder.lockHardwareCanvas();
     }
 
+    // The overlay Surface punches through the entire window, beyond the smaller video
+    // Surface. DFM clears each frame, so fill the gaps behind comments even on clear().
+    private void drawVideoBars(Canvas canvas) {
+        Rect bounds = mVideoBounds;
+        if (bounds == null) return;
+        int width = canvas.getWidth();
+        int height = canvas.getHeight();
+        if (bounds.left > 0) canvas.drawRect(0, 0, bounds.left, height, mBarPaint);
+        if (bounds.right < width) canvas.drawRect(bounds.right, 0, width, height, mBarPaint);
+        if (bounds.top > 0) canvas.drawRect(0, 0, width, bounds.top, mBarPaint);
+        if (bounds.bottom < height) canvas.drawRect(0, bounds.bottom, width, height, mBarPaint);
+    }
+
     protected boolean postCanvas(Canvas canvas) {
         try {
-            // Every successful lock must be paired, including concurrent Surface teardown.
-            mSurfaceHolder.unlockCanvasAndPost(canvas);
+            try {
+                drawVideoBars(canvas);
+            } finally {
+                // Every successful lock must be paired, including concurrent Surface teardown.
+                mSurfaceHolder.unlockCanvasAndPost(canvas);
+            }
             return true;
         } catch (RuntimeException error) {
             handleCanvasFailure();
