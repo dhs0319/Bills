@@ -42,6 +42,7 @@ import com.dhs0319.bills.core.designsystem.component.HorizontalVideoCardSkeleton
 import com.dhs0319.bills.core.designsystem.component.ProvideSharedLiveBadgeAnimation
 import com.dhs0319.bills.core.designsystem.component.SearchCapsuleField
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
+import com.dhs0319.bills.core.designsystem.component.pageBackgroundTopBarColors
 import com.dhs0319.bills.core.model.HistoryTarget
 import com.dhs0319.bills.feature.history.component.HistoryItemCard
 
@@ -129,6 +130,7 @@ fun HistorySearchScreen(
                         )
                     }
                 },
+                colors = pageBackgroundTopBarColors(),
                 scrollBehavior = scrollBehavior
             )
         }

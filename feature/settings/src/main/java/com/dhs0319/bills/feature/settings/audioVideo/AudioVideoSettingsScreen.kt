@@ -158,14 +158,14 @@ fun AudioVideoSettingsScreen(
 
             SettingSwitch(
                 title = "后台音频播放",
-                subtitle = "切到后台或锁屏后继续播放音频",
+                subtitle = "退出播放页、切到后台或锁屏后继续播放音频",
                 checked = playerSettings.playback.backgroundAudioPlayback,
                 onCheckedChange = viewModel::updateBackgroundAudioPlayback
             )
 
             SettingSwitch(
                 title = "应用内小窗",
-                subtitle = "允许把视频和直播缩成应用内小窗继续播放",
+                subtitle = "视频和直播可缩成小窗，听视频时显示音频控件",
                 checked = playerSettings.playback.inAppMiniPlayer,
                 onCheckedChange = viewModel::updateInAppMiniPlayer
             )

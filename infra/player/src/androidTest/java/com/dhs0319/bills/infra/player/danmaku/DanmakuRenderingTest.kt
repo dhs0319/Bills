@@ -11,6 +11,7 @@ import android.widget.FrameLayout
 import androidx.compose.runtime.AbstractApplier
 import androidx.compose.runtime.Composition
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
@@ -22,6 +23,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -101,11 +103,68 @@ class DanmakuRenderingTest {
     @Test fun hardwareLateWindowUsesPlayerPositionWhenProgressSnapshotLags() = lateWindowWithStaleProgress(true)
 
     private fun lateWindowWithStaleProgress(hardware: Boolean) = fixture(hardware, initiallyEnabled = false) { f ->
+        withPlayerView(f) { playerView, data ->
+            await { f.view.parent === playerView.overlayFrameLayout && f.view.isViewReady }
+            assertFalse(f.view.isPrepared)
+            f.onMain {
+                data.value = data.value.copy(window = DanmakuWindow(3, listOf(item(900, 739_500))))
+                Snapshot.sendApplyNotifications()
+            }
+            await(timeoutMs = 1_000) { visible(f.view).any { it.text.toString() == "comment-900" } }
+            assertTrue(hasInk(f.view))
+        }
+    }
+
+    @Test fun softwareLetterboxSurvivesSurfaceRecreation() = letterbox(false)
+    @Test fun hardwareLetterboxSurvivesSurfaceRecreation() = letterbox(true)
+
+    private fun letterbox(hardware: Boolean) = fixture(hardware, initiallyEnabled = false) { f ->
+        withPlayerView(f) { playerView, _ ->
+            lateinit var frame: AspectRatioFrameLayout
+            f.onMain {
+                playerView.layoutParams = FrameLayout.LayoutParams(640, 360)
+                frame = playerView.findViewById(androidx.media3.ui.R.id.exo_content_frame)
+                frame.setAspectRatio(9f / 16f)
+            }
+            await { f.view.isViewReady && f.view.width == 640 && frame.width in 201..203 }
+            fun hasBars(pixels: IntArray = pixels(f.view)): Boolean {
+                val row = 320 * 640
+                return pixels[row + frame.left - 1] == Color.BLACK && pixels[row + frame.left] == 0 &&
+                    pixels[row + frame.right - 1] == 0 && pixels[row + frame.right] == Color.BLACK
+            }
+            await(2_000) { hasBars() }
+            f.sync(true)
+            await {
+                val pixels = pixels(f.view)
+                // Scrolling text must remain visible on the opaque right bar.
+                hasBars(pixels) && pixels.indices.any { i ->
+                    i % 640 >= frame.right && Color.alpha(pixels[i]) == 255 && Color.red(pixels[i]) > 0
+                }
+            }
+            f.sync(false)
+            await { f.view.isPaused && hasBars() && pixels(f.view).all { it == Color.BLACK || it == 0 } }
+            f.scenario.onActivity { it.host.removeView(playerView) }
+            await { !f.view.isViewReady }
+            f.scenario.onActivity { it.host.addView(playerView) }
+            await { f.view.isViewReady && hasBars() }
+            f.onMain { frame.setAspectRatio(32f / 9f) }
+            await {
+                val pixels = pixels(f.view)
+                pixels[320] == Color.BLACK && pixels[pixels.lastIndex - 320] == Color.BLACK && pixels[180 * 640] == 0
+            }
+            f.onMain { frame.setAspectRatio(16f / 9f) }
+            await { !hasInk(f.view) }
+            assertBackend(f.view, hardware)
+        }
+    }
+
+    private fun withPlayerView(f: Fixture, block: (PlayerView, MutableState<DanmakuSessionState>) -> Unit) {
         val data = mutableStateOf(DanmakuSessionState(sourceKey = "test-source"))
+        lateinit var playerView: PlayerView
         lateinit var composition: Composition
         lateinit var scope: CoroutineScope
         f.scenario.onActivity { activity ->
-            val playerView = PlayerView(activity).apply {
+            playerView = PlayerView(activity).apply {
                 useController = false
                 player = PositionPlayer(740_000)
             }
@@ -131,13 +190,7 @@ class DanmakuRenderingTest {
             }
         }
         try {
-            await { f.view.isPrepared }
-            f.onMain {
-                data.value = data.value.copy(window = DanmakuWindow(3, listOf(item(900, 739_500))))
-                Snapshot.sendApplyNotifications()
-            }
-            await(timeoutMs = 1_000) { visible(f.view).any { it.text.toString() == "comment-900" } }
-            assertTrue(hasInk(f.view))
+            block(playerView, data)
         } finally {
             f.onMain { composition.dispose(); scope.cancel() }
         }
@@ -149,6 +202,60 @@ class DanmakuRenderingTest {
         assertEquals(0L, f.view.draws.get())
         f.sync(enabled = true)
         await { f.view.isPrepared && f.view.draws.get() > 2 }
+    }
+
+    @Test fun emptyVodDefersWorkersAndWakesOnLateData() = fixture(true, initiallyEnabled = false) { f ->
+        await { f.view.isViewReady }
+        f.data = DanmakuWindow(1, emptyList())
+        f.prefetch = DanmakuWindow(2, emptyList())
+        f.sync(true)
+        SystemClock.sleep(500)
+        assertFalse(f.view.isPrepared)
+        assertEquals(0L, f.view.draws.get())
+        f.position = 2_000
+        f.seekId++
+        f.sync(true, playing = false)
+        f.data = DanmakuWindow(1, listOf(item(975, 1_500)))
+        f.sync(true, playing = false)
+        await { f.view.isPaused && visible(f.view).any { it.text.toString() == "comment-975" } }
+        assertTrue(hasInk(f.view))
+    }
+
+    @Test fun emptyReplacementSleepsUntilDataReturns() = fixture(false) { f ->
+        await { visible(f.view).isNotEmpty() && hasInk(f.view) }
+        f.source = "empty"
+        f.data = DanmakuWindow(1, emptyList())
+        f.sync(true)
+        await(1_000) { f.view.isPaused && !hasInk(f.view) }
+        val locks = f.view.softwareCanvases.get()
+        repeat(5) {
+            f.seekId++
+            f.sync(true)
+        }
+        SystemClock.sleep(300)
+        assertEquals(locks, f.view.softwareCanvases.get())
+        f.data = DanmakuWindow(1, listOf(item(976, f.position.toInt())))
+        f.sync(true)
+        await { !f.view.isPaused && visible(f.view).any { it.text.toString() == "comment-976" } }
+    }
+
+    @Test fun hiddenSeeksDoNotRepaintClearedSurface() = fixture(true) { f ->
+        await { hasInk(f.view) }
+        f.sync(false)
+        await { f.view.isPaused && !hasInk(f.view) }
+        val locks = f.view.hardwareCanvases.get()
+        val updates = f.view.renderingUpdates.get()
+        repeat(5) {
+            f.seekId++
+            f.sync(false)
+        }
+        f.sync(false, speed = 2f)
+        f.sync(false, playing = false)
+        SystemClock.sleep(300)
+        assertEquals(locks, f.view.hardwareCanvases.get())
+        assertEquals(updates, f.view.renderingUpdates.get())
+        f.sync(true)
+        await { !f.view.isPaused && hasInk(f.view) }
     }
 
     @Test fun hardwareFailureRequestsOneReplacementWithoutSoftwareOnSameSurface() {
@@ -204,11 +311,14 @@ class DanmakuRenderingTest {
         await { visible(f.view).isEmpty() && pixels(f.view).all { Color.alpha(it) == 0 } }
     }
 
-    @Test fun prefetchedBoundaryRetainsAnAlreadyVisibleComment() = fixture(false) { f ->
+    @Test fun prefetchedBoundaryRetainsAnAlreadyVisibleComment() = crossBoundary(emptyNext = false)
+    @Test fun emptyNextWindowRetainsAnAlreadyVisibleComment() = crossBoundary(emptyNext = true)
+
+    private fun crossBoundary(emptyNext: Boolean) = fixture(false) { f ->
         f.position = 359_500
         f.seekId++
         f.data = DanmakuWindow(1, listOf(item(600, 359_000)))
-        val next = DanmakuWindow(2, listOf(item(601, 360_100)))
+        val next = DanmakuWindow(2, if (emptyNext) emptyList() else listOf(item(601, 360_100)))
         f.prefetch = next
         f.sync(true)
         await { hasInk(f.view) && visible(f.view).any { it.text.toString() == "comment-600" } }
@@ -216,8 +326,10 @@ class DanmakuRenderingTest {
         f.position = 360_200
         f.data = next
         f.prefetch = DanmakuWindow(3, emptyList())
+        val draws = f.view.draws.get()
         f.sync(true)
-        await { visible(f.view).any { it.text.toString() == "comment-601" } }
+        await { f.view.draws.get() > draws + 3 }
+        if (!emptyNext) await { visible(f.view).any { it.text.toString() == "comment-601" } }
         assertTrue(visible(f.view).any { it === before })
     }
 
@@ -498,14 +610,14 @@ class DanmakuRenderingTest {
         private var anchor = SystemClock.elapsedRealtime()
         private var lastSeek = 0L
 
-        fun sync(enabled: Boolean, playing: Boolean = true, positionOffsetMs: Long = 0) = onMain {
+        fun sync(enabled: Boolean, playing: Boolean = true, positionOffsetMs: Long = 0, speed: Float = 1f) = onMain {
             val now = SystemClock.elapsedRealtime()
             if (this.playing && seekId == lastSeek) position += now - anchor
             lastSeek = seekId
             anchor = now
             this.playing = playing
             overlay.sync(DanmakuSessionState(source, data, prefetch), DanmakuConfig(enabled = enabled),
-                position + positionOffsetMs, playing, 1f, seekId, true)
+                position + positionOffsetMs, playing, speed, seekId, true)
         }
 
         fun syncLive(enabled: Boolean) = onMain {

@@ -44,6 +44,7 @@ import com.dhs0319.bills.core.designsystem.component.showAppToast
 import com.dhs0319.bills.core.designsystem.icon.MirroredSymbols
 import com.dhs0319.bills.core.designsystem.component.BiliPullToRefreshBox
 import com.dhs0319.bills.core.designsystem.component.CollapsingTopBarScaffold
+import com.dhs0319.bills.core.designsystem.component.pageBackgroundTopBarColors
 import com.dhs0319.bills.core.model.FavoriteContentTarget
 import com.dhs0319.bills.feature.favorite.FavoriteLoading
 import com.dhs0319.bills.feature.favorite.item.FavoriteContentList
@@ -80,6 +81,7 @@ fun FavoriteFolderDetailScreen(
                         )
                     }
                 },
+                colors = pageBackgroundTopBarColors(),
                 scrollBehavior = scrollBehavior
             )
         }

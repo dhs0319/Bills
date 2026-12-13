@@ -89,7 +89,6 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
-import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -146,7 +145,6 @@ import com.dhs0319.bills.feature.im.navigation.navigateToReceivedLikes
 import com.dhs0319.bills.feature.listen.navigation.listenDetailScreen
 import com.dhs0319.bills.feature.listen.navigation.LISTEN_DETAIL_ROUTE
 import com.dhs0319.bills.feature.listen.navigation.navigateToListenDetail
-import com.dhs0319.bills.feature.listen.playback.ListenPlaybackTarget
 import com.dhs0319.bills.feature.live.LiveViewModel
 import com.dhs0319.bills.feature.search.navigation.navigateToSearch
 import com.dhs0319.bills.feature.search.navigation.searchScreen
@@ -166,9 +164,6 @@ import com.dhs0319.bills.feature.user.UserViewModel
 import com.dhs0319.bills.feature.video.VideoViewModel
 import com.dhs0319.bills.playback.PlaybackHost
 import com.dhs0319.bills.playback.PlaybackHostViewModel
-import com.dhs0319.bills.playback.PlaybackHostMode
-import com.dhs0319.bills.playback.AudioPlaybackHost
-import kotlinx.coroutines.flow.Flow
 import kotlin.math.sqrt
 
 private const val MAIN_ROUTE = "main"
@@ -245,19 +240,7 @@ fun AppNavHost(
     val videoViewModel: VideoViewModel = hiltViewModel()
     val liveViewModel: LiveViewModel = hiltViewModel()
     val hostMode = playbackHostViewModel.hostMode
-    val closeVideoHost: () -> Unit = {
-        playbackHostViewModel.close()
-    }
-    val dismissPlaybackHost: () -> Unit = {
-        if (playbackHostViewModel.miniPlayerAvailable.value) {
-            playbackHostViewModel.minimize()
-        } else {
-            when (playbackHostViewModel.currentTarget.value) {
-                is StreamPlaybackTarget.Video -> closeVideoHost()
-                is StreamPlaybackTarget.Live, null -> playbackHostViewModel.close()
-            }
-        }
-    }
+    val dismissPlaybackHost = playbackHostViewModel::minimize
     val goHomeFromVideo: () -> Unit = {
         dismissPlaybackHost()
         rootNavController.popBackStack(MAIN_ROUTE, false)
@@ -362,6 +345,7 @@ fun AppNavHost(
             }
 
             videoScreen(
+                navController = rootNavController,
                 videoViewModel = videoViewModel,
                 playbackHostViewModel = playbackHostViewModel,
                 onBack = {
@@ -419,6 +403,12 @@ fun AppNavHost(
             watchLaterScreen(
                 onBack = { rootNavController.popBackStack() },
                 onOpenVideo = openVideo,
+                onPlayAll = { tab, asc, page ->
+                    videoViewModel.playWatchLater(tab, asc, page)?.let { target ->
+                        playbackHostViewModel.hide()
+                        rootNavController.navigateToVideo(target, expandWatchLater = true)
+                    }
+                },
                 onLogin = openLogin
             )
             favoriteScreen(
@@ -472,7 +462,7 @@ fun AppNavHost(
                 navController = rootNavController,
                 onBack = { rootNavController.popBackStack() },
                 viewModel = downloadViewModel,
-                closePlaybackHost = closeVideoHost
+                closePlaybackHost = playbackHostViewModel::close
             )
 
             dynamicDetailScreen(
@@ -515,59 +505,39 @@ fun AppNavHost(
             )
         }
 
+        val currentEntry by rootNavController.currentBackStackEntryAsState()
+        val onDetailPage by remember(rootNavController) {
+            derivedStateOf {
+                val route = currentEntry?.destination?.route
+                route?.substringBefore('?') == VIDEO_ROUTE || route?.startsWith("$LISTEN_DETAIL_ROUTE/") == true
+            }
+        }
         PlaybackHost(
             mode = hostMode,
+            onDetailPage = onDetailPage,
+            audioModifier = Modifier.padding(roundSafePadding),
+            onOpenListen = { target ->
+                rootNavController.navigateToListenDetail(
+                    target.oid, target.itemType, target.subId, target.title, target.author, target.cover
+                )
+            },
             playbackHostViewModel = playbackHostViewModel,
             onExpand = {
                 when (val target = playbackHostViewModel.currentTarget.value) {
-                    is StreamPlaybackTarget.Video -> openVideo(target.target)
+                    is StreamPlaybackTarget.Video -> {
+                        playbackHostViewModel.hide()
+                        rootNavController.navigateToVideo(target.target, resumeSession = true)
+                    }
                     is StreamPlaybackTarget.Live -> playbackHostViewModel.expand()
                     null -> Unit
                 }
             },
             onTogglePlay = playbackHostViewModel::togglePlayPause,
-            onClose = {
-                when (playbackHostViewModel.currentTarget.value) {
-                    is StreamPlaybackTarget.Video -> closeVideoHost()
-                    is StreamPlaybackTarget.Live -> playbackHostViewModel.close()
-                    null -> Unit
-                }
-            },
+            onClose = playbackHostViewModel::close,
             onDismissExpanded = dismissPlaybackHost,
             liveViewModel = liveViewModel
         )
-        AudioPlaybackOverlay(
-            navController = rootNavController,
-            backgroundAudioPlaybackEnabled = navigationViewModel.backgroundAudioPlaybackEnabled,
-            hostMode = hostMode,
-            modifier = Modifier.padding(roundSafePadding)
-        )
     }
-}
-
-@Composable
-private fun AudioPlaybackOverlay(
-    navController: NavHostController,
-    backgroundAudioPlaybackEnabled: Flow<Boolean>,
-    hostMode: PlaybackHostMode,
-    modifier: Modifier = Modifier
-) {
-    if (hostMode == PlaybackHostMode.Expanded) return
-    val enabled by backgroundAudioPlaybackEnabled.collectAsStateWithLifecycle(initialValue = false)
-    if (!enabled) return
-    val currentEntry by navController.currentBackStackEntryAsState()
-    if (currentEntry?.destination?.route?.startsWith("$LISTEN_DETAIL_ROUTE/") == true) return
-    AudioPlaybackHost(
-        viewModel = hiltViewModel(),
-        modifier = modifier,
-        onOpenDetails = { metadata ->
-            ListenPlaybackTarget.from(metadata)?.let { target ->
-                navController.navigateToListenDetail(
-                    target.oid, target.itemType, target.subId, target.title, target.author, target.cover
-                )
-            }
-        }
-    )
 }
 
 @Composable

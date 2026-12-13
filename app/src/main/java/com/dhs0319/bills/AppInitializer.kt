@@ -10,6 +10,7 @@ import com.dhs0319.bills.core.model.PlaybackState
 import com.dhs0319.bills.core.auth.CacheManager
 import com.dhs0319.bills.core.feed.FeedRepository
 import com.dhs0319.bills.core.playback.StreamPlaybackSession
+import com.dhs0319.bills.core.playback.VideoPlaybackController
 import com.dhs0319.bills.infra.coldstart.ColdStartClient
 import com.dhs0319.bills.infra.grpc.GaiaReporter
 import com.dhs0319.bills.infra.crypto.BuvidFetcher
@@ -49,6 +50,7 @@ class AppInitializer @Inject constructor(
     private val appSettings: AppSettings,
     private val cacheManager: CacheManager,
     private val playbackSession: StreamPlaybackSession,
+    private val videoPlaybackController: VideoPlaybackController,
     private val playerEngine: PlayerEngine
 ) {
     companion object {
@@ -167,12 +169,14 @@ class AppInitializer @Inject constructor(
                         serviceStarted = shouldStart
                     }
                     val state = playerEngine.playbackState.value
+                    val timerExpired = playbackSession.sessionState.value.isAudioOnly &&
+                        videoPlaybackController.sleepTimerState.value.hasExpired
                     when (audioPlayback.update(
                         source = source,
                         playWhenReady = state.playWhenReady,
                         enabled = prefs.backgroundAudioPlayback,
                         isForeground = isForeground,
-                        canResume = state.playbackState != PlaybackState.Ended && state.errorMessage == null
+                        canResume = !timerExpired && state.playbackState != PlaybackState.Ended && state.errorMessage == null
                     )) {
                         true -> playerEngine.play()
                         false -> playerEngine.pause()

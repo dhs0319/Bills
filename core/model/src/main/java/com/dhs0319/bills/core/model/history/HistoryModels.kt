@@ -87,8 +87,7 @@ data class WatchLaterCursor(
 data class WatchLaterPage(
     val items: List<WatchLaterItem>,
     val cursor: WatchLaterCursor,
-    val hasMore: Boolean,
-    val countText: String?
+    val hasMore: Boolean
 )
 
 @Immutable
@@ -97,7 +96,6 @@ data class WatchLaterItem(
     val aid: Long,
     val cardType: Int,
     val title: String,
-    val intro: String?,
     val cover: String?,
     val ownerName: String?,
     val viewText: String?,
@@ -110,4 +108,11 @@ data class WatchLaterItem(
 ) {
     val isOpenable: Boolean
         get() = target != null
+
+    val isSectionDivider: Boolean
+        get() = cardType != CARD_TYPE_VIDEO && aid <= 0L && title.isNotBlank()
+
+    companion object {
+        const val CARD_TYPE_VIDEO = 0
+    }
 }

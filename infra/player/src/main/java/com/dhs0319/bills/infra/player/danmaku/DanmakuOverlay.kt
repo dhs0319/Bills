@@ -1,6 +1,7 @@
 package com.dhs0319.bills.infra.player.danmaku
 
 import android.os.Build
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.runtime.Composable
@@ -17,6 +18,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.R as Media3UiR
 import com.dhs0319.bills.core.model.DanmakuCanvasMode
 import com.dhs0319.bills.core.model.DanmakuConfig
 import com.dhs0319.bills.core.model.DanmakuSessionState
@@ -117,7 +119,17 @@ fun DanmakuLayer(
                 )
             }
         }
+        // Media3 centers the video frame inside the full-size player overlay.
+        val frame = playerView.findViewById<View>(Media3UiR.id.exo_content_frame)
+        fun updateBounds() {
+            if (frame == null || frame.width == 0 || frame.height == 0) return
+            view.setVideoBounds(frame.left, frame.top, frame.right, frame.bottom, playerView.width, playerView.height)
+        }
+        val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateBounds() }
+        frame?.addOnLayoutChangeListener(listener)
+        updateBounds()
         onDispose {
+            frame?.removeOnLayoutChangeListener(listener)
             (view.parent as? ViewGroup)?.removeView(view)
         }
     }

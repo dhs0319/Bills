@@ -34,5 +34,9 @@ data class VideoPlaybackState(
     val seekEventId: Long = 0L,
     val playerError: String? = null,
     val detailPlaceholder: VideoDetail? = null,
-    val detailConnectionFailed: Boolean = false
-)
+    val detailConnectionFailed: Boolean = false,
+    val isAudioOnly: Boolean = false
+) {
+    val playRequested: Boolean
+        get() = playWhenReady && playbackState != PlaybackState.Ended && playerError == null
+}

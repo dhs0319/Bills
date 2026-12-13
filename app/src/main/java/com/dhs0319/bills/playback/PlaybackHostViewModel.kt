@@ -1,8 +1,6 @@
 package com.dhs0319.bills.playback
 
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dhs0319.bills.core.settings.AppSettings
@@ -10,8 +8,7 @@ import com.dhs0319.bills.core.playback.LivePlaybackController
 import com.dhs0319.bills.core.playback.StreamPlaybackSession
 import com.dhs0319.bills.core.playback.VideoPlaybackController
 import com.dhs0319.bills.core.model.LiveRoute
-import com.dhs0319.bills.core.model.PlaybackState
-import com.dhs0319.bills.core.model.StreamPlaybackSessionState
+import com.dhs0319.bills.core.model.PlayerPlaybackPrefs
 import com.dhs0319.bills.core.model.StreamPlaybackTarget
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.combine
@@ -33,26 +30,9 @@ class PlaybackHostViewModel @Inject constructor(
     val player = playbackSession.player
     val currentTarget = playbackSession.currentTarget
     val sessionState = playbackSession.sessionState
-    val backgroundPlaybackEnabled = playerSettings.state
-        .map { it.playback.backgroundPlayback }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = false
-        )
-    val miniPlayerAvailable = playerSettings.state
-        .combine(sessionState) { settings, state ->
-            settings.playback.inAppMiniPlayer && when (state.target) {
-                is StreamPlaybackTarget.Video -> !state.waitingForPlay && !state.isFinishedVideo
-                is StreamPlaybackTarget.Live -> true
-                null -> false
-            }
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.Eagerly,
-            initialValue = false
-        )
+    val playbackProgress = videoPlaybackController.playbackProgress
+    val playbackPrefs = playerSettings.state.map { it.playback }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, PlayerPlaybackPrefs())
 
     private val _hostMode = mutableStateOf(PlaybackHostMode.Hidden)
     val hostMode: PlaybackHostMode
@@ -61,22 +41,17 @@ class PlaybackHostViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            // 结束状态只影响可见性，保留 Mini 模式供下一 P 继续使用。
-            combine(currentTarget, playerSettings.state, sessionState) { target, settings, state ->
-                val enabled = settings.playback.inAppMiniPlayer && when (state.target) {
-                    is StreamPlaybackTarget.Video -> !state.waitingForPlay
-                    is StreamPlaybackTarget.Live -> true
-                    null -> false
-                }
-                target to enabled
-            }.collect { (target, enabled) ->
-                if (target == null) {
+            combine(sessionState, playbackPrefs) { state, prefs -> state to prefs }.collect { (state, prefs) ->
+                if (state.target == null) {
                     shouldResumeAfterBackgroundPause = false
                     _hostMode.value = PlaybackHostMode.Hidden
-                    return@collect
-                }
-                if (_hostMode.value == PlaybackHostMode.Mini && !enabled) {
-                    _hostMode.value = PlaybackHostMode.Hidden
+                } else if (_hostMode.value == PlaybackHostMode.Mini && !state.canMinimize(prefs)) {
+                    // Preserve Mini while the next part loads, but never leave audio playing without controls.
+                    if (state.isAudioOnly) {
+                        close()
+                    } else if (!prefs.inAppMiniPlayer || state.waitingForPlay) {
+                        hide()
+                    }
                 }
             }
         }
@@ -87,17 +62,12 @@ class PlaybackHostViewModel @Inject constructor(
     }
 
     fun minimize() {
-        val state = sessionState.value
-        if (
-            currentTarget.value is StreamPlaybackTarget.Video &&
-            (state.waitingForPlay || state.isFinishedVideo)
-        ) {
-            close()
-            return
-        }
-        if (!miniPlayerAvailable.value) return
         if (currentTarget.value == null) return
-        _hostMode.value = PlaybackHostMode.Mini
+        if (sessionState.value.canMinimize(playbackPrefs.value)) {
+            _hostMode.value = PlaybackHostMode.Mini
+        } else {
+            close()
+        }
     }
 
     fun hide() {
@@ -112,7 +82,7 @@ class PlaybackHostViewModel @Inject constructor(
 
     fun togglePlayPause() {
         val state = sessionState.value
-        if (state.playWhenReady && state.playbackState != PlaybackState.Ended && state.playerError == null) {
+        if (state.playRequested) {
             shouldResumeAfterBackgroundPause = false
             playbackSession.pause()
         } else {
@@ -147,7 +117,3 @@ class PlaybackHostViewModel @Inject constructor(
         playbackSession.close()
     }
 }
-
-private val StreamPlaybackSessionState.isFinishedVideo: Boolean
-    get() = target is StreamPlaybackTarget.Video &&
-        playbackState == PlaybackState.Ended && !isPreparing

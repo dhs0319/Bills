@@ -90,6 +90,27 @@ class VodDanmakuSessionTest {
     }
 
     @Test
+    fun disabledSessionStaysIdleAcrossPartsAndResumesAtTheNewPosition() = runTest {
+        val requests = mutableListOf<Pair<Long, Long>>()
+        val session = VodDanmakuSession(backgroundScope, { request ->
+            requests += request.ids.cid to request.segmentIndex
+            segment(request)
+        })
+        session.setSource(ids, 0)
+        session.configure(false, 2)
+        session.clear()
+        session.setSource(ids.copy(cid = 3L), 0)
+        session.onProgress(360_000)
+        session.seekTo(720_000)
+        runCurrent()
+        assertTrue(requests.isEmpty())
+
+        session.configure(true, 2, positionMs = 1_080_000)
+        runCurrent()
+        assertEquals(listOf(3L to 4L, 3L to 5L), requests)
+    }
+
+    @Test
     fun filterChangeInvalidatesCachedWindowsWhileDisabledAndReloadsOnEnable() = runTest {
         val requests = mutableListOf<Long>()
         val session = VodDanmakuSession(backgroundScope, { request ->

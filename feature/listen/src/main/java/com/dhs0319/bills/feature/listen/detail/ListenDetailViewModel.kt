@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dhs0319.bills.core.common.log.Logger
 import com.dhs0319.bills.core.listen.ListenRepository
+import com.dhs0319.bills.core.playback.VideoPlaybackController
 import com.dhs0319.bills.core.model.PlaybackState
 import com.dhs0319.bills.core.settings.AppSettings
 import com.dhs0319.bills.feature.listen.playback.ListenPlaybackTarget
@@ -27,6 +28,7 @@ import kotlinx.coroutines.launch
 class ListenDetailViewModel @Inject constructor(
     private val listenRepo: ListenRepository,
     private val playerEngine: PlayerEngine,
+    private val videoPlaybackController: VideoPlaybackController,
     private val appSettings: AppSettings
 ) : ViewModel() {
 
@@ -36,6 +38,7 @@ class ListenDetailViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(ListenDetailUiState())
     val uiState = _uiState.asStateFlow()
+    val sleepTimerState = videoPlaybackController.sleepTimerState
 
     private var currentOid = -1L
     private var currentItemType = -1
@@ -167,6 +170,10 @@ class ListenDetailViewModel @Inject constructor(
 
     fun seekTo(positionMs: Long) {
         playerEngine.seekTo(positionMs)
+    }
+
+    fun setSleepTimer(minutes: Int, isCustom: Boolean = false) {
+        videoPlaybackController.setSleepTimer(minutes, isCustom)
     }
 
     override fun onCleared() {

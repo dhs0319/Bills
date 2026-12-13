@@ -1,6 +1,7 @@
 package com.dhs0319.bills.core.history
 
 import com.dhs0319.bills.core.common.BiliConstants
+import com.dhs0319.bills.core.common.compactCount
 import com.dhs0319.bills.core.common.media.httpsImageUrlOrNull
 import com.dhs0319.bills.core.auth.AuthStore
 import com.dhs0319.bills.core.model.VideoTarget
@@ -94,8 +95,7 @@ class WatchLaterRepository @Inject constructor(
                     }
                 },
                 cursor = WatchLaterCursor(startKey = nextKey, splitKey = nextSplitKey),
-                hasMore = data.optBoolean("has_more"),
-                countText = data.optString("show_count").blankToNull()
+                hasMore = data.optBoolean("has_more")
             )
         }
     }
@@ -106,7 +106,7 @@ class WatchLaterRepository @Inject constructor(
         val cid = item.optLong("cid")
         val title = item.optString("title")
         val cardType = item.optInt("card_type")
-        val uri = item.optString("uri")
+        val addedAt = item.optLong("add_at")
         val key = buildString {
             append(cardType)
             append(':')
@@ -114,53 +114,52 @@ class WatchLaterRepository @Inject constructor(
             append(':')
             append(cid)
             append(':')
-            append(item.optLong("add_at"))
+            append(addedAt)
         }
-        if (cardType != CARD_TYPE_VIDEO) {
+        if (cardType != WatchLaterItem.CARD_TYPE_VIDEO) {
             return WatchLaterItem(
                 key = key,
                 aid = aid,
                 cardType = cardType,
                 title = title,
-                intro = item.optString("desc").blankToNull(),
-                cover = item.optString("pic").blankToNull().httpsImageUrlOrNull(),
+                cover = null,
                 ownerName = null,
                 viewText = null,
                 danmakuText = null,
                 durationSec = null,
                 progressSec = null,
-                addedAtSec = item.optLong("add_at"),
+                addedAtSec = addedAt,
                 badge = null,
                 target = null
             )
         }
         val owner = item.optJSONObject("owner")
-        val bvid = item.optString("bvid").blankToNull()
+        val ownerName = owner?.optString("name").blankToNull()
+        val cover = item.optString("pic").blankToNull().httpsImageUrlOrNull()
         return WatchLaterItem(
             key = key,
             aid = aid,
             cardType = cardType,
             title = title,
-            intro = item.optString("desc").blankToNull(),
-            cover = item.optString("pic").blankToNull().httpsImageUrlOrNull(),
-            ownerName = owner?.optString("name").blankToNull(),
-            viewText = item.optString("left_text").blankToNull(),
-            danmakuText = item.optString("right_text").blankToNull(),
+            cover = cover,
+            ownerName = ownerName,
+            viewText = item.optString("left_text").blankToNull()?.let(::compactCount),
+            danmakuText = item.optString("right_text").blankToNull()?.let(::compactCount),
             durationSec = item.optLong("duration").takeIf { it > 0L },
             // -1 表示已看完；保留该值供卡片展示完成状态。
             progressSec = item.opt("progress")?.toString()?.toLongOrNull(),
-            addedAtSec = item.optLong("add_at"),
+            addedAtSec = addedAt,
             badge = item.optString("pgc_label").blankToNull(),
             target = buildTarget(
                 aid = aid,
                 cid = cid,
-                uri = uri,
-                bvid = bvid,
+                uri = item.optString("uri"),
+                bvid = item.optString("bvid").blankToNull(),
                 pageCid = item.optJSONObject("page")?.optLong("cid") ?: 0L,
                 title = title,
-                ownerName = owner?.optString("name").blankToNull(),
+                ownerName = ownerName,
                 ownerMid = owner?.optLong("mid")?.takeIf { it > 0L },
-                cover = item.optString("pic").blankToNull().httpsImageUrlOrNull()
+                cover = cover
             )
         )
     }
@@ -200,7 +199,6 @@ class WatchLaterRepository @Inject constructor(
         const val WATCH_LATER_DELETE_ENDPOINT = "/x/v2/history/toview/del"
         const val WATCH_LATER_LIST_ENDPOINT = "/x/v2/history/toview/v2/list"
         const val CSRF_COOKIE_NAME = "bili_jct"
-        const val CARD_TYPE_VIDEO = 0
         val WATCH_LATER_VIDEO_SRC = VideoTargetTool.watchLater()
     }
 }

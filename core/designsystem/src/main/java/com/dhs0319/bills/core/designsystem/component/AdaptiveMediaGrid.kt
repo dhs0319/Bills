@@ -76,6 +76,7 @@ fun <T> AdaptiveMediaGrid(
     ),
     key: (index: Int, item: T) -> Any = { index, _ -> index },
     contentType: (index: Int, item: T) -> Any? = { _, _ -> null },
+    isFullLine: ((T) -> Boolean)? = null,
     loadingContent: @Composable LazyStaggeredGridItemScope.() -> Unit,
     headerContent: (@Composable LazyStaggeredGridItemScope.() -> Unit)? = null,
     separatorIndex: Int? = null,
@@ -206,6 +207,15 @@ fun <T> AdaptiveMediaGrid(
                         contentType = { index ->
                             if (index == validSeparatorIndex) "refresh_separator"
                             else itemIndex(index).let { contentType(it, items[it]) }
+                        },
+                        span = isFullLine?.let { fullLine ->
+                            { index ->
+                                if (index != validSeparatorIndex && fullLine(items[itemIndex(index)])) {
+                                    StaggeredGridItemSpan.FullLine
+                                } else {
+                                    StaggeredGridItemSpan.SingleLane
+                                }
+                            }
                         }
                     ) { index ->
                         if (index == validSeparatorIndex) separatorContent?.invoke(this)

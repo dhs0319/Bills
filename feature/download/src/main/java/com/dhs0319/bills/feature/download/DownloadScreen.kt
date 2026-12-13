@@ -47,6 +47,7 @@ import com.dhs0319.bills.core.designsystem.component.AdaptivePagerSlidingTabRow
 import com.dhs0319.bills.core.designsystem.component.CollapsingTopBarScaffold
 import com.dhs0319.bills.core.designsystem.component.CoverImage
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
+import com.dhs0319.bills.core.designsystem.component.pageBackgroundTopBarColors
 import com.dhs0319.bills.core.model.VideoDownloadKind
 import com.dhs0319.bills.core.model.VideoDownloadOption
 import com.dhs0319.bills.core.model.VideoDownloadOptions
@@ -77,6 +78,7 @@ fun DownloadScreen(
                         )
                     }
                 },
+                colors = pageBackgroundTopBarColors(),
                 scrollBehavior = scrollBehavior
             )
         }

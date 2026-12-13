@@ -68,12 +68,20 @@ private const val VIDEO_ROUTE_PATTERN =
         "&$VIDEO_RESUME_POSITION_ARG={$VIDEO_RESUME_POSITION_ARG}" +
         "&$VIDEO_RESUME_UPDATED_AT_ARG={$VIDEO_RESUME_UPDATED_AT_ARG}"
 
-fun NavController.navigateToVideo(target: VideoTarget) {
+fun NavController.navigateToVideo(
+    target: VideoTarget,
+    expandWatchLater: Boolean = false,
+    resumeSession: Boolean = false
+) {
     navigate(target.toRoute())
+    // The session may already have advanced to another part by the time the page is composed.
+    if (resumeSession) currentBackStackEntry?.savedStateHandle?.set(VIDEO_INITIALIZED_KEY, true)
+    if (expandWatchLater) currentBackStackEntry?.savedStateHandle?.set(VIDEO_EXPAND_WATCH_LATER_KEY, true)
 }
 
 @OptIn(UnstableApi::class)
 fun NavGraphBuilder.videoScreen(
+    navController: NavController,
     videoViewModel: VideoViewModel,
     playbackHostViewModel: PlaybackHostViewModel,
     onBack: () -> Unit,
@@ -107,6 +115,8 @@ fun NavGraphBuilder.videoScreen(
         }
 
         LaunchedEffect(target, currentTarget, initialized) {
+            // Closing a mini player during the page's exit animation must not reopen its stream.
+            if (navController.currentBackStackEntry !== entry) return@LaunchedEffect
             val playingTarget = (currentTarget as? StreamPlaybackTarget.Video)?.target
             if (!initialized || playingTarget == null) {
                 val playingState = videoViewModel.videoState.value
@@ -128,6 +138,7 @@ fun NavGraphBuilder.videoScreen(
         }
 
         VideoScreen(
+            expandWatchLaterOnOpen = entry.savedStateHandle[VIDEO_EXPAND_WATCH_LATER_KEY] ?: false,
             onBack = onBack,
             onGoHome = onGoHome,
             onOpenSpace = { route ->
@@ -148,6 +159,7 @@ fun NavGraphBuilder.videoScreen(
 }
 
 private const val VIDEO_INITIALIZED_KEY = "video_initialized"
+private const val VIDEO_EXPAND_WATCH_LATER_KEY = "video_expand_watch_later"
 private const val VIDEO_RESUME_PLAYBACK_KEY = "video_resume_playback"
 
 private val videoNavArguments = listOf(

@@ -24,7 +24,8 @@ class VodDanmakuRepository @Inject constructor(
             grpcClient.call(
                 endpoint = ENDPOINT,
                 requestBytes = buildRequest(request).toByteArray(),
-                parser = DmSegMobileReply.parser()
+                parser = DmSegMobileReply.parser(),
+                cancelWithCaller = true
             )
         }
         val weightFilterLevel = playerSettings.state.first().danmaku.weightFilterLevel

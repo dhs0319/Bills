@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyLayoutScrollScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -57,14 +58,21 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -98,6 +106,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Add
 import com.composables.icons.materialsymbols.outlined.Chat_bubble
@@ -106,6 +115,7 @@ import com.composables.icons.materialsymbols.outlined.Download
 import com.composables.icons.materialsymbols.outlined.Movie
 import com.composables.icons.materialsymbols.outlined.Open_in_new
 import com.composables.icons.materialsymbols.outlined.Play_circle
+import com.composables.icons.materialsymbols.outlined.Playlist_play
 import com.composables.icons.materialsymbols.outlined.Star as SymbolOutlinedStar
 import com.composables.icons.materialsymbols.outlined.Subtitles
 import com.composables.icons.materialsymbols.outlined.Thumb_down as SymbolOutlinedThumbdown
@@ -148,11 +158,13 @@ import com.dhs0319.bills.core.model.VideoSeason
 import com.dhs0319.bills.core.model.VideoSeasonEpisode
 import com.dhs0319.bills.core.model.VideoStaff
 import com.dhs0319.bills.core.model.VideoStat
+import com.dhs0319.bills.core.playback.WatchLaterQueueState
 import com.dhs0319.bills.feature.comment.CommentPanel
 import com.dhs0319.bills.feature.video.formatDuration
 import com.dhs0319.bills.core.video.VideoFavoriteFolder
 import com.dhs0319.bills.feature.video.action.VideoActionUiState
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
 import kotlin.math.abs
@@ -174,6 +186,10 @@ internal fun VideoDetailPage(
     commentSubject: CommentSubject?,
     onOpenVideo: (VideoTarget) -> Unit,
     onAddToWatchLater: (Long) -> Unit,
+    watchLaterQueue: StateFlow<WatchLaterQueueState?>,
+    expandWatchLaterOnOpen: Boolean,
+    onSelectWatchLater: (Int) -> Unit,
+    onLoadMoreWatchLater: () -> Unit,
     loadSeasonPublishTimes: suspend (Long, Long) -> Map<Long, Long>,
     loadPageCovers: suspend (Long) -> Map<Long, String>,
     onOpenSpace: (SpaceRoute) -> Unit,
@@ -197,8 +213,20 @@ internal fun VideoDetailPage(
     val curCid = ids.cid.takeIf { it > 0L }
     var infoExpanded by key(aidKey) { rememberSaveable { mutableStateOf(false) } }
     var sheet by remember(aidKey) { mutableStateOf<DetailSheet?>(null) }
-    LaunchedEffect(paneOverlay != null) {
-        if (paneOverlay != null) sheet = null
+    val queueState = watchLaterQueue.collectAsStateWithLifecycle()
+    val hasQueue by remember(queueState) { derivedStateOf { queueState.value != null } }
+    var pendingWatchLater by rememberSaveable { mutableStateOf(expandWatchLaterOnOpen) }
+    if (pendingWatchLater && hasQueue && paneOverlay == null) {
+        val first = queueState.value?.items?.firstOrNull()?.target as? VideoTarget.Ugc
+        if (first != null && first.aid == aidKey) {
+            LaunchedEffect(Unit) {
+                pendingWatchLater = false
+                sheet = DetailSheet.WatchLater
+            }
+        }
+    }
+    LaunchedEffect(paneOverlay != null, hasQueue) {
+        if (paneOverlay != null || (sheet == DetailSheet.WatchLater && !hasQueue)) sheet = null
     }
     // Only the portrait list has summary and playlist items above the related videos.
     val portraitDetailListState = key(aidKey) { rememberLazyListState() }
@@ -456,46 +484,43 @@ internal fun VideoDetailPage(
             }
         }
 
-        sheet?.let { activeSheet ->
-            DetailSelectionPanel(
-                title = when (activeSheet) {
-                    is DetailSheet.Season -> "合集 · ${activeSheet.season.title}"
-                    is DetailSheet.Page -> "分P列表"
-                },
+        when (val activeSheet = sheet) {
+            null -> if (hasQueue && paneOverlay == null && pagerState.currentPage == 0) {
+                WatchLaterQueueButton(expanded = false) { sheet = DetailSheet.WatchLater }
+            }
+            DetailSheet.WatchLater -> WatchLaterQueuePanel(
+                queueState = queueState,
+                onDismiss = { sheet = null },
+                onLoadMore = onLoadMoreWatchLater,
+                onSelect = onSelectWatchLater
+            )
+            is DetailSheet.Season -> DetailSelectionPanel(
+                title = "合集 · ${activeSheet.season.title}",
                 onDismiss = { sheet = null },
                 containerColor = MaterialTheme.colorScheme.background
             ) { close ->
-                when (activeSheet) {
-                    is DetailSheet.Season -> {
-                        SeasonSheetContent(
-                            season = activeSheet.season,
-                            ids = activeSheet.ids,
-                            currentPubTs = detail?.pubTs,
-                            loadPublishTimes = loadSeasonPublishTimes,
-                            onAddToWatchLater = onAddToWatchLater,
-                            onOpenEpisode = { route ->
-                                close {
-                                    onOpenEpisode(route)
-                                }
-                            }
-                        )
-                    }
-
-                    is DetailSheet.Page -> {
-                        PageSheetContent(
-                            pages = activeSheet.pages,
-                            curCid = activeSheet.curCid,
-                            aid = ids.aid,
-                            pubTs = detail?.pubTs,
-                            loadCovers = loadPageCovers,
-                            onSwitchPage = { cid ->
-                                close {
-                                    onSwitchPage(cid)
-                                }
-                            }
-                        )
-                    }
-                }
+                SeasonSheetContent(
+                    season = activeSheet.season,
+                    ids = activeSheet.ids,
+                    currentPubTs = detail?.pubTs,
+                    loadPublishTimes = loadSeasonPublishTimes,
+                    onAddToWatchLater = onAddToWatchLater,
+                    onOpenEpisode = { route -> close { onOpenEpisode(route) } }
+                )
+            }
+            is DetailSheet.Page -> DetailSelectionPanel(
+                title = "分P列表",
+                onDismiss = { sheet = null },
+                containerColor = MaterialTheme.colorScheme.background
+            ) { close ->
+                PageSheetContent(
+                    pages = activeSheet.pages,
+                    curCid = activeSheet.curCid,
+                    aid = ids.aid,
+                    pubTs = detail?.pubTs,
+                    loadCovers = loadPageCovers,
+                    onSwitchPage = { cid -> close { onSwitchPage(cid) } }
+                )
             }
         }
         paneOverlay?.invoke()
@@ -1930,6 +1955,110 @@ private fun DetailEntryRow(
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun BoxScope.WatchLaterQueueButton(
+    expanded: Boolean,
+    onClick: () -> Unit
+) {
+    val label = if (expanded) "收起稍后再看列表" else "展开稍后再看列表"
+    Box(Modifier.align(Alignment.CenterEnd)) {
+        TooltipBox(
+            positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+            tooltip = { PlainTooltip { Text(label) } },
+            state = rememberTooltipState()
+        ) {
+            Surface(
+                onClick = onClick,
+                modifier = Modifier.size(width = 28.dp, height = 64.dp),
+                shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                shadowElevation = 2.dp
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (expanded) MaterialSymbols.OutlinedFilled.Keyboard_arrow_down
+                            else MaterialSymbols.Outlined.Playlist_play,
+                        contentDescription = label,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WatchLaterQueuePanel(
+    queueState: State<WatchLaterQueueState?>,
+    onDismiss: () -> Unit,
+    onLoadMore: () -> Unit,
+    onSelect: (Int) -> Unit
+) {
+    val queue = queueState.value ?: return
+    val suffix = if (queue.hasMore) "+" else ""
+    DetailSelectionPanel(
+        title = "稍后再看 · ${queue.index + 1}/${queue.items.size}$suffix",
+        onDismiss = onDismiss,
+        showTitle = true,
+        overlay = { dismiss -> WatchLaterQueueButton(expanded = true, onClick = dismiss) },
+        containerColor = MaterialTheme.colorScheme.background
+    ) { close ->
+        WatchLaterSheetContent(
+            queue = queue,
+            onLoadMore = onLoadMore,
+            onSelect = { index -> close { onSelect(index) } }
+        )
+    }
+}
+
+@Composable
+private fun WatchLaterSheetContent(
+    queue: WatchLaterQueueState,
+    onLoadMore: () -> Unit,
+    onSelect: (Int) -> Unit
+) {
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = queue.index)
+    DetailSelectionList(state = listState, selectedIndex = queue.index) { cardWidth ->
+        itemsIndexed(queue.items, key = { _, video -> video.key }) { index, video ->
+            SelectionVideoCard(
+                title = video.title,
+                coverUrl = video.cover,
+                durationText = remember(video.durationSec) { video.durationSec?.let { formatDuration(it * 1000L) } },
+                cardWidth = cardWidth,
+                selected = index == queue.index,
+                onClick = { onSelect(index) }
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    video.ownerName?.let { name ->
+                        Text(
+                            text = name,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    VideoCardStatistics(video.viewText, video.danmakuText, onAddToWatchLater = null)
+                }
+            }
+        }
+        if (queue.hasMore) {
+            item(key = "watch_later_more") {
+                Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                    if (queue.loadFailed) {
+                        TextButton(onClick = onLoadMore) { Text("加载失败，点击重试") }
+                    } else {
+                        if (!queue.loading) LaunchedEffect(queue.items.size) { onLoadMore() }
+                        CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun SeasonSheetContent(
     season: VideoSeason,
@@ -2387,6 +2516,8 @@ private const val COMMENT_SCROLL_TO_TOP_INSTANT_THRESHOLD_VIEWPORTS = 8f
 private const val DETAIL_RELATE_SKELETON_ROWS = 4
 private const val SELECTION_PLAYING_TITLE_ICON = "selection_playing"
 private sealed interface DetailSheet {
+    data object WatchLater : DetailSheet
+
     data class Season(
         val season: VideoSeason,
         val ids: ResolvedVideoIds

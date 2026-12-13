@@ -39,5 +39,6 @@ data class StreamPlaybackSessionState(
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
     val hasRenderedFirstFrame: Boolean = false,
-    val playerError: String? = null
+    val playerError: String? = null,
+    val isAudioOnly: Boolean = false
 )

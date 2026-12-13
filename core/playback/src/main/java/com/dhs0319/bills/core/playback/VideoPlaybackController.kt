@@ -7,6 +7,8 @@ import com.dhs0319.bills.core.model.StreamPlaybackTarget
 import com.dhs0319.bills.core.model.VideoPlaybackState
 import com.dhs0319.bills.core.model.VideoSleepTimerState
 import com.dhs0319.bills.core.model.VideoTarget
+import com.dhs0319.bills.core.model.WatchLaterPage
+import com.dhs0319.bills.core.model.WatchLaterTab
 import kotlinx.coroutines.flow.StateFlow
 
 interface VideoPlaybackController {
@@ -17,8 +19,12 @@ interface VideoPlaybackController {
     val downloadSpeedBytesPerSecond: StateFlow<Long>
     val danmakuState: StateFlow<DanmakuSessionState>
     val sleepTimerState: StateFlow<VideoSleepTimerState>
+    val watchLaterQueue: StateFlow<WatchLaterQueueState?>
 
-    fun openVideo(target: VideoTarget)
+    fun openVideo(target: VideoTarget, audioOnly: Boolean = false)
+    fun playWatchLater(tab: WatchLaterTab, asc: Boolean, page: WatchLaterPage): VideoTarget?
+    fun selectWatchLater(index: Int)
+    fun loadMoreWatchLater()
     fun play()
     fun pause()
     fun setSleepTimer(minutes: Int, isCustom: Boolean = false)
@@ -26,4 +32,6 @@ interface VideoPlaybackController {
     fun setSpeed(speed: Float)
     fun switchVideoQuality(quality: Int)
     fun switchVideoAudio(audioId: Int)
+    suspend fun switchVideoToAudioOnly(): Boolean
+    suspend fun restoreVideoFromAudioOnly(): Boolean
 }

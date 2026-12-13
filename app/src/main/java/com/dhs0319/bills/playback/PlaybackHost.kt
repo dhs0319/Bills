@@ -17,12 +17,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.media3.common.util.UnstableApi
+import com.dhs0319.bills.core.model.PlaybackState
 import com.dhs0319.bills.core.model.StreamPlaybackTarget
+import com.dhs0319.bills.feature.listen.playback.ListenPlaybackTarget
 import com.dhs0319.bills.feature.live.LiveScreen
 import com.dhs0319.bills.feature.live.LiveViewModel
 
@@ -31,6 +34,9 @@ import com.dhs0319.bills.feature.live.LiveViewModel
 fun PlaybackHost(
     mode: PlaybackHostMode,
     playbackHostViewModel: PlaybackHostViewModel,
+    onDetailPage: Boolean,
+    audioModifier: Modifier,
+    onOpenListen: (ListenPlaybackTarget) -> Unit,
     onExpand: () -> Unit,
     onTogglePlay: () -> Unit,
     onClose: () -> Unit,
@@ -39,13 +45,12 @@ fun PlaybackHost(
     modifier: Modifier = Modifier
 ) {
     val procOwner = remember { ProcessLifecycleOwner.get() }
-    val player by playbackHostViewModel.player.collectAsStateWithLifecycle()
-    val target by playbackHostViewModel.currentTarget.collectAsStateWithLifecycle()
     val sessionState by playbackHostViewModel.sessionState.collectAsStateWithLifecycle()
-    val backgroundPlaybackEnabled by playbackHostViewModel.backgroundPlaybackEnabled.collectAsStateWithLifecycle()
-    val miniPlayerAvailable by playbackHostViewModel.miniPlayerAvailable.collectAsStateWithLifecycle()
-    DisposableEffect(procOwner, target, backgroundPlaybackEnabled) {
-        if (target == null || backgroundPlaybackEnabled) {
+    val target = sessionState.target
+    val prefs by playbackHostViewModel.playbackPrefs.collectAsStateWithLifecycle()
+    // AppInitializer already handles both audio sources, including background pause and resume.
+    DisposableEffect(procOwner, target, sessionState.isAudioOnly, prefs.backgroundPlayback) {
+        if (target == null || sessionState.isAudioOnly || prefs.backgroundPlayback) {
             return@DisposableEffect onDispose { }
         }
         val lifecycle = procOwner.lifecycle
@@ -81,23 +86,48 @@ fun PlaybackHost(
             )
         }
 
-        val curTarget = target
-        if (mode == PlaybackHostMode.Mini &&
-            miniPlayerAvailable &&
-            curTarget != null
-        ) {
-            DraggableMiniPlayerHost(
-                modifier = modifier
-            ) {
-                InAppMiniPlayer(
-                    player = player,
-                    target = curTarget,
-                    sessionState = sessionState,
-                    onExpand = onExpand,
-                    onTogglePlay = onTogglePlay,
-                    onClose = onClose
+        when (sessionState.miniPlayerKind(mode, prefs, onDetailPage)) {
+            MiniPlayerKind.Listen -> ListenAudioHost(
+                viewModel = hiltViewModel(),
+                onOpenDetails = onOpenListen,
+                modifier = audioModifier
+            )
+            MiniPlayerKind.VideoAudio -> {
+                fun ifCurrent(action: () -> Unit) {
+                    val active = playbackHostViewModel.sessionState.value
+                    if (active.target == target && active.isAudioOnly &&
+                        playbackHostViewModel.hostMode == PlaybackHostMode.Mini
+                    ) {
+                        action()
+                    }
+                }
+                AudioMiniPlayer(
+                    title = sessionState.title,
+                    cover = sessionState.cover,
+                    progress = playbackHostViewModel.playbackProgress,
+                    isPlaying = sessionState.isPlaying,
+                    playRequested = sessionState.playRequested,
+                    buffering = sessionState.isPreparing || sessionState.playbackState == PlaybackState.Buffering,
+                    onExpand = { ifCurrent(onExpand) },
+                    onTogglePlay = { ifCurrent(onTogglePlay) },
+                    onClose = { ifCurrent(onClose) },
+                    modifier = audioModifier
                 )
             }
+            MiniPlayerKind.Video -> {
+                val player by playbackHostViewModel.player.collectAsStateWithLifecycle()
+                DraggableMiniPlayerHost(modifier = modifier) {
+                    InAppMiniPlayer(
+                        player = player,
+                        target = checkNotNull(target),
+                        sessionState = sessionState,
+                        onExpand = onExpand,
+                        onTogglePlay = onTogglePlay,
+                        onClose = onClose
+                    )
+                }
+            }
+            null -> Unit
         }
     }
 }

@@ -55,6 +55,7 @@ import com.dhs0319.bills.core.model.VideoDownloadOptions
 import com.dhs0319.bills.core.model.VideoDownloadRequest
 import com.dhs0319.bills.feature.video.detail.VideoDetailLayout
 import com.dhs0319.bills.feature.video.detail.VideoDetailPage
+import com.dhs0319.bills.feature.video.player.VideoAudioPane
 import com.dhs0319.bills.feature.video.player.VideoPlayerPane
 import com.dhs0319.bills.feature.video.player.VideoPlaybackSidebar
 import java.util.Locale
@@ -70,6 +71,7 @@ fun VideoScreen(
     onOpenDownloadCache: () -> Unit,
     onStartDownload: (VideoDownloadRequest) -> Unit,
     viewModel: VideoViewModel,
+    expandWatchLaterOnOpen: Boolean = false,
     hostExpanded: Boolean = true
 ) {
     val videoState by viewModel.videoState.collectAsStateWithLifecycle()
@@ -85,7 +87,8 @@ fun VideoScreen(
     val themeUsesDarkSystemBarIcons = MaterialTheme.colorScheme.background.luminance() > 0.5f
     var isFull by rememberSaveable { mutableStateOf(false) }
     var downloadSheetOn by rememberSaveable { mutableStateOf(false) }
-    val fullOn = hostExpanded && isFull
+    val audioOnly = videoState.isAudioOnly
+    val fullOn = hostExpanded && isFull && !audioOnly
     var showPlaybackSettings by remember(fullOn, hostExpanded, videoState.waitingForPlay) {
         mutableStateOf(false)
     }
@@ -132,6 +135,13 @@ fun VideoScreen(
     if (hostExpanded) {
         BackHandler {
             handleBack()
+        }
+    }
+
+    LaunchedEffect(audioOnly) {
+        if (audioOnly) {
+            isFull = false
+            showPlaybackSettings = false
         }
     }
 
@@ -187,18 +197,36 @@ fun VideoScreen(
         isLandscape = isLandscape,
         isExpandedWidth = isExpandedWidth,
         playerOnly = !hostExpanded || fullOn,
+        audioOnly = audioOnly,
         player = { modifier ->
-            VideoPlayerPane(
-                modifier = modifier,
-                viewModel = viewModel,
-                state = videoState,
-                settingsState = settingsState,
-                isFull = fullOn,
-                onToggleFull = { isFull = !isFull },
-                onBackClick = handleBack,
-                onGoHome = onGoHome,
-                onShowPlaybackSettings = { showPlaybackSettings = true }
-            )
+            if (audioOnly) {
+                VideoAudioPane(
+                    modifier = modifier,
+                    viewModel = viewModel,
+                    state = videoState,
+                    padStatusBar = !insetPlayer,
+                    onBackClick = handleBack,
+                    onGoHome = onGoHome,
+                    onReturnToVideo = {
+                        viewModel.setAudioOnly(false) { context.showAppToast("恢复视频失败，请重试") }
+                    }
+                )
+            } else {
+                VideoPlayerPane(
+                    modifier = modifier,
+                    viewModel = viewModel,
+                    state = videoState,
+                    settingsState = settingsState,
+                    isFull = fullOn,
+                    onToggleFull = { isFull = !isFull },
+                    onBackClick = handleBack,
+                    onGoHome = onGoHome,
+                    onShowPlaybackSettings = { showPlaybackSettings = true },
+                    onOpenAudioOnly = {
+                        viewModel.setAudioOnly(true) { context.showAppToast("切换听视频失败，请重试") }
+                    }
+                )
+            }
         }
     ) { summaryModifier, tabsModifier ->
         detailStateHolder.SaveableStateProvider("video_detail") {
@@ -217,6 +245,10 @@ fun VideoScreen(
                 commentSubject = viewModel.commentSubject,
                 onOpenVideo = openTarget,
                 onAddToWatchLater = viewModel::addToWatchLater,
+                watchLaterQueue = viewModel.watchLaterQueue,
+                expandWatchLaterOnOpen = expandWatchLaterOnOpen,
+                onSelectWatchLater = viewModel::selectWatchLater,
+                onLoadMoreWatchLater = viewModel::loadMoreWatchLater,
                 loadSeasonPublishTimes = loadSeasonPublishTimes,
                 loadPageCovers = loadPageCovers,
                 onOpenSpace = onOpenSpace,

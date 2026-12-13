@@ -8,6 +8,8 @@ import androidx.navigation.navArgument
 import com.dhs0319.bills.core.model.HistoryTab
 import com.dhs0319.bills.core.model.HistoryTarget
 import com.dhs0319.bills.core.model.VideoTarget
+import com.dhs0319.bills.core.model.WatchLaterPage
+import com.dhs0319.bills.core.model.WatchLaterTab
 import com.dhs0319.bills.feature.history.HistoryScreen
 import com.dhs0319.bills.feature.history.search.HistorySearchScreen
 import com.dhs0319.bills.feature.history.watchlater.WatchLaterScreen
@@ -69,12 +71,14 @@ fun NavGraphBuilder.historySearchScreen(
 fun NavGraphBuilder.watchLaterScreen(
     onBack: () -> Unit,
     onOpenVideo: (VideoTarget) -> Unit,
+    onPlayAll: (WatchLaterTab, Boolean, WatchLaterPage) -> Unit,
     onLogin: () -> Unit
 ) {
     composable(WATCH_LATER_ROUTE) {
         WatchLaterScreen(
             onBack = onBack,
             onOpenVideo = onOpenVideo,
+            onPlayAll = onPlayAll,
             onLogin = onLogin
         )
     }

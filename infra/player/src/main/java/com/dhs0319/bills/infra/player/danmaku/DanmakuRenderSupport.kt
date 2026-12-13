@@ -81,9 +81,6 @@ internal class DanmakuPlayerTimeProvider(
         )
     }
 
-    fun release() {
-    }
-
     /** Preserve a frame across pause; let the player catch up on resume. */
     fun transitionPlayback(positionMs: Long, isPlaying: Boolean, speed: Float) {
         val position = positionMs.coerceAtLeast(0L)

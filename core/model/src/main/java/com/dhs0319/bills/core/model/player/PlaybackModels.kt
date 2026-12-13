@@ -283,5 +283,6 @@ data class PlayerSessionState(
     val isPreparing: Boolean = false,
     val error: PlaybackError? = null,
     val detailPlaceholder: VideoDetail? = null,
-    val detailConnectionFailed: Boolean = false
+    val detailConnectionFailed: Boolean = false,
+    val openingAudioOnly: Boolean = false
 )
