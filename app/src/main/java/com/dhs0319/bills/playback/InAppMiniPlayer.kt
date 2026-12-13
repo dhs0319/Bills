@@ -46,7 +46,6 @@ import com.composables.icons.materialsymbols.outlinedfilled.Play_arrow
 import com.dhs0319.bills.core.designsystem.component.BiliAsyncImage
 import com.dhs0319.bills.core.designsystem.component.BiliImageVariant
 import com.dhs0319.bills.core.designsystem.icon.AppIcons
-import com.dhs0319.bills.core.model.PlaybackState
 import com.dhs0319.bills.core.model.StreamPlaybackSessionState
 import com.dhs0319.bills.core.model.StreamPlaybackTarget
 import com.dhs0319.bills.infra.player.BindPlayerView
@@ -73,10 +72,8 @@ fun InAppMiniPlayer(
         is StreamPlaybackTarget.Live -> target.route.ownerName.orEmpty()
     }
     val isLive = target is StreamPlaybackTarget.Live
-    val playRequested = sessionState.playWhenReady &&
-        sessionState.playbackState != PlaybackState.Ended && sessionState.playerError == null
+    val playRequested = sessionState.playRequested
     val cover = sessionState.cover?.takeIf(String::isNotBlank)
-    val keepScreenOn = playRequested && sessionState.playerError == null
     val topScrim = remember {
         Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.58f), Color.Transparent))
     }
@@ -93,7 +90,7 @@ fun InAppMiniPlayer(
         shadowElevation = 8.dp
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            MiniPlayerVideoSurface(player = player, keepScreenOn = keepScreenOn)
+            MiniPlayerVideoSurface(player = player, keepScreenOn = playRequested)
 
             if (!sessionState.hasRenderedFirstFrame && cover != null) {
                 BiliAsyncImage(

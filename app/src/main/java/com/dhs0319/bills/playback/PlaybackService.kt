@@ -108,7 +108,7 @@ class PlaybackService : Service() {
     }
 
     private fun stopPlayback() {
-        if (playerEngine.currentSource.value?.isAudioOnly == true) {
+        if (playbackSession.currentTarget.value == null && playerEngine.currentSource.value?.isAudioOnly == true) {
             playerEngine.stopForReuse()
         } else {
             playbackSession.close()

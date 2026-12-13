@@ -52,14 +52,17 @@ import com.composables.icons.materialsymbols.outlinedfilled.Music_note
 import com.composables.icons.materialsymbols.outlinedfilled.Play_arrow
 import com.dhs0319.bills.core.designsystem.component.CoverImage
 import com.dhs0319.bills.core.designsystem.icon.AppIcons
+import com.dhs0319.bills.core.model.PlaybackProgress
 import com.dhs0319.bills.core.model.PlaybackState
+import com.dhs0319.bills.feature.listen.playback.ListenPlaybackTarget
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 
 @OptIn(UnstableApi::class)
 @Composable
-fun AudioPlaybackHost(
+internal fun ListenAudioHost(
     viewModel: AudioPlaybackViewModel,
-    onOpenDetails: (MediaMetadata) -> Unit,
+    onOpenDetails: (ListenPlaybackTarget) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val source by viewModel.currentSource.collectAsStateWithLifecycle()
@@ -77,12 +80,38 @@ fun AudioPlaybackHost(
         player?.addListener(listener)
         onDispose { player?.removeListener(listener) }
     }
-    val title = metadata.title?.toString()?.takeIf(String::isNotBlank) ?: "音频播放"
-    val playRequested = state.playWhenReady && state.playbackState != PlaybackState.Ended && state.errorMessage == null
-    val rotation = remember(audioSource) { Animatable(0f) }
+    val target = ListenPlaybackTarget.from(metadata) ?: return
+    AudioMiniPlayer(
+        title = target.title,
+        cover = target.cover,
+        progress = viewModel.playbackProgress,
+        isPlaying = state.isPlaying,
+        playRequested = state.playWhenReady && state.playbackState != PlaybackState.Ended && state.errorMessage == null,
+        buffering = state.playbackState == PlaybackState.Buffering,
+        onExpand = { if (viewModel.currentSource.value === audioSource) onOpenDetails(target) },
+        onTogglePlay = { viewModel.togglePlayPause(audioSource) },
+        onClose = { viewModel.close(audioSource) },
+        modifier = modifier
+    )
+}
+
+@Composable
+internal fun AudioMiniPlayer(
+    title: String,
+    cover: String?,
+    progress: StateFlow<PlaybackProgress>,
+    isPlaying: Boolean,
+    playRequested: Boolean,
+    buffering: Boolean,
+    onExpand: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val rotation = remember(cover) { Animatable(0f) }
     val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(state.isPlaying, rotation, lifecycleOwner) {
-        if (!state.isPlaying) return@LaunchedEffect
+    LaunchedEffect(isPlaying, rotation, lifecycleOwner) {
+        if (!isPlaying) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
                 rotation.animateTo(rotation.value + 360f, tween(20_000, easing = LinearEasing))
@@ -109,20 +138,18 @@ fun AudioPlaybackHost(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .clickable(onClickLabel = "返回音频播放页：$title") {
-                            if (viewModel.currentSource.value === audioSource) onOpenDetails(metadata)
-                        },
+                        .clickable(onClickLabel = "返回播放页：$title", onClick = onExpand),
                     contentAlignment = Alignment.Center
                 ) {
-                    AudioProgressRing(viewModel, Modifier.size(54.dp).offset(y = 4.dp))
+                    AudioProgressRing(progress, Modifier.size(54.dp).offset(y = 4.dp))
                     CoverImage(
-                        url = metadata.artworkUri?.toString(),
+                        url = cover,
                         modifier = Modifier.size(48.dp).offset(y = 4.dp).graphicsLayer { rotationZ = rotation.value },
                         shape = CircleShape,
                         placeholderContent = {
                             Icon(
                                 MaterialSymbols.OutlinedFilled.Music_note,
-                                contentDescription = title,
+                                contentDescription = title.ifBlank { "音频播放" },
                                 modifier = Modifier.size(12.dp)
                             )
                         }
@@ -138,14 +165,14 @@ fun AudioPlaybackHost(
                                 interactionSource = null,
                                 indication = null,
                                 role = Role.Button,
-                                onClick = { viewModel.togglePlayPause(audioSource) }
+                                onClick = onTogglePlay
                             )
                             .semantics {
                                 contentDescription = if (playRequested) "暂停音频" else "播放音频"
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        if (playRequested && state.playbackState == PlaybackState.Buffering) {
+                        if (playRequested && buffering) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                         } else {
                             Icon(
@@ -161,7 +188,7 @@ fun AudioPlaybackHost(
                                 interactionSource = null,
                                 indication = null,
                                 role = Role.Button,
-                                onClick = { viewModel.close(audioSource) }
+                                onClick = onClose
                             ),
                         contentAlignment = Alignment.Center
                     ) {
@@ -178,8 +205,8 @@ fun AudioPlaybackHost(
 }
 
 @Composable
-private fun AudioProgressRing(viewModel: AudioPlaybackViewModel, modifier: Modifier = Modifier) {
-    val progress = viewModel.playbackProgress.collectAsStateWithLifecycle()
+private fun AudioProgressRing(progressFlow: StateFlow<PlaybackProgress>, modifier: Modifier = Modifier) {
+    val progress = progressFlow.collectAsStateWithLifecycle()
     val activeColor = MaterialTheme.colorScheme.primary
     val trackColor = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.18f)
     Canvas(modifier) {

@@ -160,44 +160,6 @@ class ListenDetailViewModel @Inject constructor(
         }
     }
 
-    fun loadCurrentAudio() {
-        loadJob?.cancel()
-        loadJob = null
-        val source = playerEngine.currentSource.value as? EngineSource.Progressive
-        val segment = source?.takeIf { it.isAudioOnly }?.segments?.firstOrNull()
-        if (source == null || segment == null) {
-            activeSource = null
-            _uiState.value = ListenDetailUiState(errorMessage = "当前没有可播放的音频")
-            return
-        }
-
-        activeSource = source
-        val state = playerEngine.playbackState.value
-        val progress = playerEngine.playbackProgress.value
-        _uiState.value = ListenDetailUiState(
-            audioUrl = segment.url,
-            isPreparing = state.playbackState == PlaybackState.Buffering,
-            playWhenReady = state.playWhenReady && state.playbackState != PlaybackState.Ended && state.errorMessage == null,
-            initialPositionMs = progress.positionMs,
-            durationMs = progress.durationMs.takeIf { it > 0L } ?: segment.durationMs ?: 0L,
-            errorMessage = state.errorMessage
-        )
-    }
-
-    fun restoreVideoAudio(onRestored: () -> Unit) {
-        viewModelScope.launch {
-            try {
-                videoPlaybackController.restoreVideoFromAudioOnly()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Logger.e(TAG, e) { "restore video after audio playback failed msg=${e.message}" }
-            } finally {
-                onRestored()
-            }
-        }
-    }
-
     fun togglePlayPause() {
         if (_uiState.value.playWhenReady) {
             playerEngine.pause()

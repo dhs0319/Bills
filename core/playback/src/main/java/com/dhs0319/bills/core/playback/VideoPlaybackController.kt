@@ -21,7 +21,7 @@ interface VideoPlaybackController {
     val sleepTimerState: StateFlow<VideoSleepTimerState>
     val watchLaterQueue: StateFlow<WatchLaterQueueState?>
 
-    fun openVideo(target: VideoTarget)
+    fun openVideo(target: VideoTarget, audioOnly: Boolean = false)
     fun playWatchLater(tab: WatchLaterTab, asc: Boolean, page: WatchLaterPage): VideoTarget?
     fun selectWatchLater(index: Int)
     fun loadMoreWatchLater()

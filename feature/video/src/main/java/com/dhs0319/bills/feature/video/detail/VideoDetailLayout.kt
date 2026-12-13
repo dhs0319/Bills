@@ -44,6 +44,7 @@ internal fun VideoDetailLayout(
     isLandscape: Boolean,
     isExpandedWidth: Boolean,
     playerOnly: Boolean,
+    audioOnly: Boolean,
     player: @Composable (Modifier) -> Unit,
     detail: @Composable (summaryModifier: Modifier, tabsModifier: Modifier) -> Unit
 ) {
@@ -62,9 +63,10 @@ internal fun VideoDetailLayout(
         playerOnly -> Modifier
         isLandscape -> Modifier.background(Color.Black)
         widePortrait -> Modifier.clip(MaterialTheme.shapes.extraLarge)
+        audioOnly -> Modifier
         else -> Modifier.background(Color.Black).statusBarsPadding()
     }
-    val playerSize = if (playerOnly || widePortrait) Modifier.fillMaxSize() else Modifier.aspectRatio(PLAYER_ASPECT)
+    val playerSize = if (playerOnly || widePortrait || audioOnly) Modifier.fillMaxSize() else Modifier.aspectRatio(PLAYER_ASPECT)
 
     Layout(
         modifier = Modifier.fillMaxSize()
@@ -95,11 +97,16 @@ internal fun VideoDetailLayout(
                 val columnWidth = ((width - gap) * if (phoneLandscape) 0.60f else 0.68f).roundToInt()
                 val summaryHeight = if (phoneLandscape) height * 0.26f
                     else maxOf(height * 0.34f, minOf(164.dp.toPx(), height * 0.5f))
+                val availableHeight = (height - summaryHeight).roundToInt()
+                val playerHeight = if (audioOnly) {
+                    // Keep the cover visible in short landscape windows.
+                    (availableHeight * 0.92f).roundToInt().coerceAtLeast(minOf(208.dp.roundToPx(), availableHeight))
+                } else availableHeight
                 val frame = playerMeasurable.measure(
                     Constraints(
                         minWidth = if (phoneLandscape) 0 else columnWidth,
                         maxWidth = columnWidth,
-                        maxHeight = (height - summaryHeight).roundToInt()
+                        maxHeight = playerHeight
                     )
                 )
                 val summary = measurables.first { it.layoutId == DetailSlot.Summary }
@@ -124,7 +131,11 @@ internal fun VideoDetailLayout(
             }
 
             else -> {
-                val frame = playerMeasurable.measure(constraints.copy(minHeight = 0))
+                // Leave the tabs and part of their content visible even in a short window.
+                val maxPlayerHeight = if (audioOnly) {
+                    minOf(width * 0.90f, height * 0.50f).roundToInt()
+                } else height
+                val frame = playerMeasurable.measure(constraints.copy(minHeight = 0, maxHeight = maxPlayerHeight))
                 val tabs = tabsMeasurable.measure(Constraints.fixed(width, height - frame.height))
                 layout(width, height) {
                     frame.placeRelative(0, 0)

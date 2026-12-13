@@ -118,6 +118,22 @@ private data class PlayerOptionPanelState(
     val onSelect: (String) -> Unit
 )
 
+@Composable
+internal fun PlayerNavigationButtons(
+    onBackClick: () -> Unit,
+    onGoHome: () -> Unit,
+    showHome: Boolean = true
+) {
+    IconButton(onClick = onBackClick, modifier = Modifier.size(40.dp)) {
+        Icon(MirroredSymbols.ArrowBack, contentDescription = "返回", tint = Color.White)
+    }
+    if (showHome) {
+        IconButton(onClick = onGoHome, modifier = Modifier.size(40.dp)) {
+            Icon(MaterialSymbols.OutlinedFilled.Home, contentDescription = "首页", tint = Color.White)
+        }
+    }
+}
+
 @Suppress("UnsafeOptInUsageError")
 @UnstableApi
 @Composable
@@ -321,28 +337,8 @@ internal fun VideoPlayerPane(
                             .padding(start = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
-                            onClick = onBackClick,
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(
-                                imageVector = MirroredSymbols.ArrowBack,
-                                contentDescription = "返回",
-                                tint = Color.White
-                            )
-                        }
-                        if (!showTitle) {
-                            IconButton(
-                                onClick = onGoHome,
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Icon(
-                                    imageVector = MaterialSymbols.OutlinedFilled.Home,
-                                    contentDescription = "首页",
-                                    tint = Color.White
-                                )
-                            }
-                        } else {
+                        PlayerNavigationButtons(onBackClick, onGoHome, showHome = !showTitle)
+                        if (showTitle) {
                             state.detail?.title?.takeIf(String::isNotBlank)?.let {
                                 Text(
                                     text = it,
@@ -644,7 +640,7 @@ private fun VideoPlaybackSurface(
         val height = state.currentStream?.height?.takeIf { it > 0 } ?: return@remember null
         width.toFloat() / height.toFloat()
     }
-    val keepScreenOn = state.playWhenReady && state.playbackState != PlaybackState.Ended && state.playerError == null
+    val keepScreenOn = state.playRequested
     BindPlayerView(playerView, player)
 
     AndroidView(
@@ -722,7 +718,7 @@ private fun VideoPlayerOverlay(
     var dragMs by remember { mutableStateOf<Long?>(null) }
     val isScrubbing by remember { derivedStateOf { dragMs != null } }
     val sourceDurationMs = state.playbackSource?.durationMs
-    val playRequested = state.playWhenReady && state.playbackState != PlaybackState.Ended && state.playerError == null
+    val playRequested = state.playRequested
 
     if (
         showCtrl &&
@@ -795,7 +791,7 @@ private fun PlayerCtrlBarHost(
     modifier: Modifier = Modifier
 ) {
     val progress by viewModel.playbackProgress.collectAsStateWithLifecycle()
-    val playRequested = state.playWhenReady && state.playbackState != PlaybackState.Ended && state.playerError == null
+    val playRequested = state.playRequested
     val durationMs = resolvePlaybackDurationMs(player, progress.durationMs, state.playbackSource?.durationMs)
     val dragSeekMs = dragMs()
     val barMs = (dragSeekMs ?: gestureSeekMs() ?: progress.positionMs)

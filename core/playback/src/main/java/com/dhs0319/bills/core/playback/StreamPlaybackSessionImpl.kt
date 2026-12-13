@@ -84,7 +84,6 @@ class StreamPlaybackSessionImpl @Inject constructor(
     private val videoRepository: VideoPlayerRepository,
     private val detailRepository: VideoDetailRepository,
     danmakuRepository: VodDanmakuRepository,
-    private val appSettings: AppSettings,
     private val playerSettings: AppSettings,
     private val reporter: PlaybackReporter,
     private val authProvider: AuthProvider,
@@ -159,7 +158,12 @@ class StreamPlaybackSessionImpl @Inject constructor(
                 val target = (_currentTarget.value as? StreamPlaybackTarget.Video)?.target ?: return@collect
                 val next = nextVideoTarget(target, state, autoParts, playlist) ?: return@collect
                 if (playlist != null) queue.select(playlist.index + 1)
-                openVideoInternal(target = next, seekToMs = if (playlist == null) 0L else null, autoPlay = true)
+                openVideoInternal(
+                    target = next,
+                    seekToMs = if (playlist == null) 0L else null,
+                    autoPlay = true,
+                    audioOnly = state.isAudioOnly
+                )
             }
         }
         runtimeScope.launch {
@@ -190,17 +194,15 @@ class StreamPlaybackSessionImpl @Inject constructor(
             }
         }
         runtimeScope.launch {
-            playerSettings.state
-                .map { it.danmaku.enabled to it.danmaku.weightFilterLevel }
-                .distinctUntilChanged()
-                .collect { (enabled, weightFilterLevel) ->
-                    if (_currentTarget.value !is StreamPlaybackTarget.Video) {
-                        danmakuSession.configure(enabled, weightFilterLevel)
-                        return@collect
-                    }
-                    syncDanmakuSource(vodSession.value)
-                    danmakuSession.configure(enabled, weightFilterLevel, currentPlaybackPositionMs())
-                }
+            combine(
+                playerSettings.state,
+                videoState.map { it.isAudioOnly }.distinctUntilChanged()
+            ) { settings, audioOnly ->
+                val config = settings.danmaku
+                (config.enabled && !audioOnly) to config.weightFilterLevel
+            }.distinctUntilChanged().collect { (enabled, weightFilterLevel) ->
+                danmakuSession.configure(enabled, weightFilterLevel, currentPlaybackPositionMs())
+            }
         }
         runtimeScope.launch {
             playerSettings.state.map { it.playback.videoCdnMode }.distinctUntilChanged().collect { mode ->
@@ -209,6 +211,8 @@ class StreamPlaybackSessionImpl @Inject constructor(
                 if (_currentTarget.value !is StreamPlaybackTarget.Video) return@collect
                 val state = vodSession.value
                 if (state.playbackSource == null || state.currentStream == null) return@collect
+                // Changing the video CDN from settings must not switch an audio mini player back to video.
+                if (videoAudioHandoff != null || state.openingAudioOnly) return@collect
                 applyVideoSelection(state)
             }
         }
@@ -223,10 +227,10 @@ class StreamPlaybackSessionImpl @Inject constructor(
         }
     }
 
-    override fun openVideo(target: VideoTarget) {
+    override fun openVideo(target: VideoTarget, audioOnly: Boolean) {
         val playlist = watchLaterQueue.value
         if (playlist != null && !target.isSameEntry(playlist.current.target)) queue.clear()
-        launchVideo(target)
+        launchVideo(target, audioOnly = audioOnly)
     }
 
     override fun playWatchLater(tab: WatchLaterTab, asc: Boolean, page: WatchLaterPage): VideoTarget? {
@@ -237,12 +241,12 @@ class StreamPlaybackSessionImpl @Inject constructor(
 
     override fun selectWatchLater(index: Int) {
         val target = queue.select(index) ?: return
-        launchVideo(target, autoPlay = true)
+        launchVideo(target, autoPlay = true, audioOnly = videoState.value.isAudioOnly)
     }
 
     override fun loadMoreWatchLater() = queue.loadMore()
 
-    private fun launchVideo(target: VideoTarget, autoPlay: Boolean? = null) {
+    private fun launchVideo(target: VideoTarget, autoPlay: Boolean? = null, audioOnly: Boolean = false) {
         liveOpenGeneration++
         liveLoadJob?.cancel()
         liveLoadJob = null
@@ -256,7 +260,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
             ) {
                 setSleepTimer(0)
             }
-            openVideoInternal(target, autoPlay = autoPlay)
+            openVideoInternal(target, autoPlay = autoPlay, audioOnly = audioOnly)
         }
     }
 
@@ -451,41 +455,18 @@ class StreamPlaybackSessionImpl @Inject constructor(
         val videoSource = playerEngine.currentSource.value ?: return false
         if (videoSource.isAudioOnly || state.isPreparing || state.waitingForPlay) return false
 
-        val audio = state.currentAudio ?: return false
-        val dashSource = videoSource as? EngineSource.SingleFileDash
-        val audioUrl = dashSource?.audioUrl?.takeIf(String::isNotBlank)
-            ?: audio.url.takeIf(String::isNotBlank)
-            ?: return false
-        val audioBackups = if (dashSource?.audioUrl == audioUrl) {
-            dashSource.audioBackupUrls
-        } else {
-            audio.backupUrls
-        }
-        val audioSource = EngineSource.Progressive(
-            segments = listOf(
-                EngineSource.ProgressiveSegment(
-                    url = audioUrl,
-                    durationMs = playbackSource.durationMs,
-                    backupUrls = audioBackups
-                )
-            ),
-            isAudioOnly = true
-        )
+        val audioSource = videoSource.audioOnlySource(state.currentAudio, playbackSource.durationMs) ?: return false
         val positionMs = currentPlaybackPositionMs()
         val playWhenReady = currentPlayWhenReady()
         val speed = playerEngine.playbackState.value.speed
         val videoMetadata = player.value?.currentMediaItem?.mediaMetadata
             ?: state.toMediaMetadata()
-        val audioMetadata = videoMetadata?.buildUpon()
-            ?.setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-            ?.build()
         val handoff = VideoAudioHandoff(
             target = target,
             openId = openId.get(),
             videoSource = videoSource,
             audioSource = audioSource,
-            videoMetadata = videoMetadata,
-            speed = speed
+            videoMetadata = videoMetadata
         )
 
         selectionGeneration++
@@ -498,7 +479,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
                 source = audioSource,
                 startPositionMs = positionMs,
                 playWhenReady = playWhenReady,
-                metadata = audioMetadata
+                metadata = videoMetadata?.asAudio()
             )
             playerEngine.setSpeed(speed)
             if (videoAudioHandoff !== handoff || openId.get() != handoff.openId ||
@@ -527,6 +508,12 @@ class StreamPlaybackSessionImpl @Inject constructor(
     }
 
     override suspend fun restoreVideoFromAudioOnly(): Boolean {
+        val state = vodSession.value
+        if (state.openingAudioOnly && state.waitingForPlay) {
+            vodSession.value = state.copy(openingAudioOnly = false)
+            play()
+            return true
+        }
         val handoff = videoAudioHandoff ?: return false
         if (openId.get() != handoff.openId || _currentTarget.value != handoff.target ||
             playerEngine.currentSource.value !== handoff.audioSource
@@ -537,13 +524,22 @@ class StreamPlaybackSessionImpl @Inject constructor(
 
         val positionMs = currentPlaybackPositionMs()
         val playWhenReady = currentPlayWhenReady()
-        playerEngine.setSource(
-            source = handoff.videoSource,
-            startPositionMs = positionMs,
-            playWhenReady = playWhenReady,
-            metadata = handoff.videoMetadata
-        )
-        playerEngine.setSpeed(handoff.speed)
+        val speed = playerEngine.playbackState.value.speed
+        try {
+            playerEngine.setSource(
+                source = handoff.videoSource,
+                startPositionMs = positionMs,
+                playWhenReady = playWhenReady,
+                metadata = vodSession.value.toMediaMetadata() ?: handoff.videoMetadata
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.e(TAG, e) { "restore video from audio-only failed msg=${e.message}" }
+            refreshVideoState()
+            return false
+        }
+        playerEngine.setSpeed(speed)
         if (videoAudioHandoff === handoff) videoAudioHandoff = null
         nextPlayWhenReady = playWhenReady
         refreshVideoState()
@@ -564,7 +560,8 @@ class StreamPlaybackSessionImpl @Inject constructor(
         seekToMs: Long? = null,
         preferredQuality: Int? = null,
         controlMode: PlaybackControlMode = PlaybackControlMode.Default,
-        autoPlay: Boolean? = null
+        autoPlay: Boolean? = null,
+        audioOnly: Boolean = false
     ) {
         val request = target.toPlayableParams().getResolveParams(
             seekToMs = seekToMs,
@@ -582,7 +579,6 @@ class StreamPlaybackSessionImpl @Inject constructor(
             syncSessionState()
             return
         }
-        videoAudioHandoff = null
         val reuseDetail = currentState.takeIf {
             request.ids.aid > 0L && request.ids.cid > 0L &&
                 !it.detailLoading && it.detailError == null && it.detail != null &&
@@ -602,7 +598,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
         }
 
         val token = openId.incrementAndGet()
-        val shouldAutoPlay = autoPlay ?: playerSettings.state.first().playback.autoPlay
+        val shouldAutoPlay = audioOnly || (autoPlay ?: playerSettings.state.first().playback.autoPlay)
         if (openId.get() != token) return
         reporter.bindOwner(token)
         val initState = PlayerSessionState(
@@ -619,6 +615,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
             detailLoading = reuseDetail == null,
             waitingForPlay = !shouldAutoPlay,
             isPreparing = shouldAutoPlay,
+            openingAudioOnly = audioOnly,
             detailPlaceholder = detailPlaceholder
         )
         finishVideoPlayback(
@@ -673,9 +670,9 @@ class StreamPlaybackSessionImpl @Inject constructor(
                 val sourceJob = async { videoRepository.fetchPlaybackSource(playbackRequest) }
                 val localResumeJob = async(Dispatchers.IO) { readLocalResumeIfResolvable(playbackRequest) }
                 val qualityJob = async {
-                    playbackRequest.preferredQuality ?: appSettings.defaultVideoQuality.first()
+                    playbackRequest.preferredQuality ?: playerSettings.defaultVideoQuality.first()
                 }
-                val audioJob = async { appSettings.defaultAudioQuality.first() }
+                val audioJob = async { playerSettings.defaultAudioQuality.first() }
 
                 prepareJob.await()
                 val source = sourceJob.await()
@@ -705,17 +702,25 @@ class StreamPlaybackSessionImpl @Inject constructor(
                     currentAudio = audio,
                     error = null
                 )
+                val videoMetadata = playbackState.toMediaMetadata()
+                val handoff = if (playbackState.openingAudioOnly) {
+                    val audioSource = engineSource.audioOnlySource(audio, source.durationMs)
+                        ?: throw NoPlayableStreamException("此视频暂无独立音轨，可切换到视频播放")
+                    val target = _currentTarget.value as? StreamPlaybackTarget.Video ?: return@coroutineScope
+                    VideoAudioHandoff(target, token, engineSource, audioSource, videoMetadata)
+                } else null
+                videoAudioHandoff = handoff
                 vodSession.value = playbackState.copy(isPreparing = true)
                 playerEngine.setSource(
-                    source = engineSource,
+                    source = handoff?.audioSource ?: engineSource,
                     startPositionMs = pendingVideoSeekToMs ?: startMs,
                     playWhenReady = nextPlayWhenReady,
-                    metadata = vodSession.value.toMediaMetadata(),
+                    metadata = if (handoff != null) videoMetadata?.asAudio() else videoMetadata,
                     requestStartedAtMs = requestStartedAtMs
                 )
                 if (openId.get() != token) return@coroutineScope
 
-                vodSession.value = vodSession.value.copy(isPreparing = false)
+                vodSession.value = vodSession.value.copy(isPreparing = false, openingAudioOnly = false)
                 pendingVideoSeekToMs?.let { positionMs ->
                     pendingVideoSeekToMs = null
                     seekTo(positionMs)
@@ -723,8 +728,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
                 refreshVideoState()
                 runtimeScope.launch {
                     if (openId.get() != token) return@launch
-                    startReportIfReady(vodSession.value)
-                    syncDanmakuSource(vodSession.value)
+                    onVideoReady(vodSession.value)
                 }
             }
         } catch (t: Throwable) {
@@ -753,6 +757,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
                     "epId=${request.ids.epId} seasonId=${request.ids.seasonId} " +
                     "q=${request.preferredQuality} msg=${t.message}"
             }
+            videoAudioHandoff = null
             vodSession.value = vodSession.value.copy(
                 isPreparing = false,
                 waitingForPlay = true,
@@ -777,7 +782,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
         nextState: PlayerSessionState? = null,
         finalizeReportAsync: Boolean = false
     ) {
-        if (videoAudioHandoff?.target?.target != nextTarget) videoAudioHandoff = null
+        videoAudioHandoff = null
         if (nextTarget == null) setSleepTimer(0)
         val playbackState = playerEngine.playbackState.value
         val progress = currentPlaybackProgress()
@@ -801,9 +806,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
             prev = _videoState.value,
             isNewSeekEvent = false
         ) ?: VideoPlaybackState(biz = PlayBiz.UGC)
-        if (nextState?.playbackSource == null) {
-            danmakuSession.clear()
-        }
+        danmakuSession.clear()
         syncSessionState()
         if (hasEngineMedia || player.value != null) {
             when {
@@ -868,13 +871,16 @@ class StreamPlaybackSessionImpl @Inject constructor(
             detailConnectionFailed = false,
             detailPlaceholder = null
         )
-        vodSession.value.toMediaMetadata()?.let(playerEngine::setMediaMetadata)
+        vodSession.value.toMediaMetadata()?.let { metadata ->
+            playerEngine.setMediaMetadata(if (videoAudioHandoff != null) metadata.asAudio() else metadata)
+        }
         refreshVideoState()
         runtimeScope.launch {
-            startReportIfReady(vodSession.value)
-            syncDanmakuSource(vodSession.value)
+            onVideoReady(vodSession.value)
         }
     }
+
+    private fun MediaMetadata.asAudio() = buildUpon().setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()
 
     private fun PlayerSessionState.toMediaMetadata(): MediaMetadata? {
         val videoDetail = detail ?: return null
@@ -890,8 +896,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
         val openId: Long,
         val videoSource: EngineSource,
         val audioSource: EngineSource.Progressive,
-        val videoMetadata: MediaMetadata?,
-        val speed: Float
+        val videoMetadata: MediaMetadata?
     )
 
     private fun applyVideoSelection(
@@ -1038,18 +1043,18 @@ class StreamPlaybackSessionImpl @Inject constructor(
         )
     }
 
-    private suspend fun startReportIfReady(state: PlayerSessionState) {
+    private suspend fun onVideoReady(state: PlayerSessionState) {
         if (state.isPreparing || state.detailLoading) return
         if (state.detail == null) return
         val request = state.request ?: return
         val ids = state.ids.takeIf { it.danmakuReady } ?: return
-        if (state.playbackSource == null) return
-        val biz = state.biz
+        val source = state.playbackSource ?: return
+        danmakuSession.setSource(ids, source.durationMs)
         reporter.startSession(
             request = request,
             state = state,
             report = ids.toReportParams(
-                biz = biz,
+                biz = state.biz,
                 subType = request.playable.biz.subType
             ),
             startPositionMs = currentPlaybackPositionMs()
@@ -1059,14 +1064,6 @@ class StreamPlaybackSessionImpl @Inject constructor(
             playbackState = playerEngine.playbackState.value,
             progress = currentPlaybackProgress()
         )
-    }
-
-    private suspend fun syncDanmakuSource(state: PlayerSessionState) {
-        if (state.isPreparing || state.detailLoading) return
-        if (state.detail == null) return
-        val ids = state.ids.takeIf { it.danmakuReady } ?: return
-        val source = state.playbackSource ?: return
-        danmakuSession.setSource(ids, source.durationMs)
     }
 
     // vod: state mapping
@@ -1086,6 +1083,8 @@ class StreamPlaybackSessionImpl @Inject constructor(
     ): VideoPlaybackState {
         return VideoPlaybackState(
             biz = biz,
+            isAudioOnly = openingAudioOnly ||
+                videoAudioHandoff?.let { it.audioSource === playerEngine.currentSource.value } == true,
             ids = ids,
             detail = detail,
             detailLoading = detailLoading,
@@ -1158,6 +1157,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
                 val state = _videoState.value
                 StreamPlaybackSessionState(
                     target = target,
+                    isAudioOnly = state.isAudioOnly,
                     waitingForPlay = state.waitingForPlay,
                     isPreparing = state.isPreparing,
                     isPlaying = state.isPlaying,

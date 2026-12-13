@@ -6,6 +6,7 @@ import androidx.media3.common.Player
 import com.dhs0319.bills.core.common.log.Logger
 import com.dhs0319.bills.core.history.WatchLaterRepository
 import com.dhs0319.bills.core.settings.AppSettings
+import com.dhs0319.bills.core.playback.VideoAudioTrack
 import com.dhs0319.bills.core.playback.VideoPlaybackController
 import com.dhs0319.bills.core.playback.subtitle.VideoSubtitleRepository
 import com.dhs0319.bills.core.playback.subtitle.VideoSubtitleSession
@@ -14,7 +15,6 @@ import com.dhs0319.bills.core.model.CommentSubjectTool
 import com.dhs0319.bills.core.model.DanmakuConfig
 import com.dhs0319.bills.core.model.PlayBiz
 import com.dhs0319.bills.core.model.PlaybackProgress
-import com.dhs0319.bills.core.model.PlaybackState
 import com.dhs0319.bills.core.model.PlayerBufferProfile
 import com.dhs0319.bills.core.model.StreamPlaybackTarget
 import com.dhs0319.bills.core.model.VideoCdnMode
@@ -141,7 +141,7 @@ class VideoViewModel @Inject constructor(
 
     fun togglePlayPause() {
         val state = videoState.value
-        if (state.playWhenReady && state.playbackState != PlaybackState.Ended && state.playerError == null) {
+        if (state.playRequested) {
             playbackController.pause()
         } else {
             playbackController.play()
@@ -256,9 +256,17 @@ class VideoViewModel @Inject constructor(
         playbackController.switchVideoAudio(audioId)
     }
 
-    fun switchToAudioOnly(onReady: () -> Unit) {
-        viewModelScope.launch {
-            if (playbackController.switchVideoToAudioOnly()) onReady()
+    private var switchModeJob: Job? = null
+
+    internal fun setAudioOnly(enabled: Boolean, onFailure: () -> Unit) {
+        if (switchModeJob?.isActive == true || videoState.value.isAudioOnly == enabled) return
+        switchModeJob = viewModelScope.launch {
+            val switched = if (enabled) {
+                playbackController.switchVideoToAudioOnly()
+            } else {
+                playbackController.restoreVideoFromAudioOnly()
+            }
+            if (!switched) onFailure()
         }
     }
 
@@ -271,9 +279,18 @@ class VideoViewModel @Inject constructor(
         subtitles.onVideoOpened()
     }
 
-    private fun openVideo(target: VideoTarget) {
+    internal fun playAudioTrack(track: VideoAudioTrack) {
+        if (!videoState.value.isAudioOnly || videoState.value.isPreparing || switchModeJob?.isActive == true) return
+        when (track) {
+            is VideoAudioTrack.WatchLater -> selectWatchLater(track.index)
+            is VideoAudioTrack.Part -> switchPage(track.cid)
+            is VideoAudioTrack.Episode -> switchEpisode(track.target)
+        }
+    }
+
+    private fun openVideo(target: VideoTarget, audioOnly: Boolean = false) {
         onVideoOpened()
-        playbackController.openVideo(target)
+        playbackController.openVideo(target, audioOnly = audioOnly)
     }
 
     fun updateVideoCdnMode(mode: VideoCdnMode) {
@@ -379,15 +396,14 @@ class VideoViewModel @Inject constructor(
             bvid = ids.bvid,
             src = pageTarget.src
         )
-        _targetStack.value = _targetStack.value.dropLast(1) + nextTarget
-        openVideo(nextTarget)
+        switchEpisode(nextTarget)
     }
 
     fun switchEpisode(target: VideoTarget) {
         val cur = currentTarget() ?: return
         if (cur == target) return
         _targetStack.value = _targetStack.value.dropLast(1) + target
-        openVideo(target)
+        openVideo(target, audioOnly = videoState.value.isAudioOnly)
     }
 
     fun currentDownloadRequest(

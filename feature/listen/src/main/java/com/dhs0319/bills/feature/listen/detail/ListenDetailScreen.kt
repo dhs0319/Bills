@@ -1,7 +1,6 @@
 package com.dhs0319.bills.feature.listen.detail
 
 import android.content.res.Configuration
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -95,23 +94,12 @@ fun ListenDetailScreen(
     author: String,
     cover: String,
     onBack: () -> Unit,
-    audioOnlySource: Boolean = false,
     viewModel: ListenDetailViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val sleepTimerState by viewModel.sleepTimerState.collectAsStateWithLifecycle()
-    val leavePage = {
-        if (audioOnlySource) viewModel.restoreVideoAudio(onBack) else onBack()
-    }
-
-    BackHandler(enabled = audioOnlySource, onBack = leavePage)
-
-    LaunchedEffect(oid, itemType, subId, title, author, cover, audioOnlySource) {
-        if (audioOnlySource) {
-            viewModel.loadCurrentAudio()
-        } else {
-            viewModel.load(oid, itemType, subId, title, author, cover)
-        }
+    LaunchedEffect(oid, itemType, subId, title, author, cover) {
+        viewModel.load(oid, itemType, subId, title, author, cover)
     }
 
     ListenDetailPage(
@@ -121,7 +109,7 @@ fun ListenDetailScreen(
         state = state,
         sleepTimerState = sleepTimerState,
         progressFlow = viewModel.playbackProgress,
-        onBack = leavePage,
+        onBack = onBack,
         onSeek = viewModel::seekTo,
         onTogglePlayPause = viewModel::togglePlayPause,
         onSetSleepTimer = viewModel::setSleepTimer
