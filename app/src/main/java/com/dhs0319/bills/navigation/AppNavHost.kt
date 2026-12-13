@@ -54,6 +54,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -284,6 +285,8 @@ fun AppNavHost(
         )
     }
 
+    val exitFade = rememberUpdatedState(transitions.exitFade)
+
     LaunchedEffect(appLink) {
         when (val target = appLink ?: return@LaunchedEffect) {
             is WebLinkTarget.ToVideo -> openVideo(target.target)
@@ -345,6 +348,7 @@ fun AppNavHost(
             }
 
             videoScreen(
+                exitFade = exitFade,
                 navController = rootNavController,
                 videoViewModel = videoViewModel,
                 playbackHostViewModel = playbackHostViewModel,

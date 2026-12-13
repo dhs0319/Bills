@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -71,6 +72,7 @@ fun VideoScreen(
     onOpenDownloadCache: () -> Unit,
     onStartDownload: (VideoDownloadRequest) -> Unit,
     viewModel: VideoViewModel,
+    playbackSurfaceVisible: State<Boolean>,
     expandWatchLaterOnOpen: Boolean = false,
     hostExpanded: Boolean = true
 ) {
@@ -213,6 +215,7 @@ fun VideoScreen(
                 )
             } else {
                 VideoPlayerPane(
+                    playbackSurfaceVisible = playbackSurfaceVisible,
                     modifier = modifier,
                     viewModel = viewModel,
                     state = videoState,

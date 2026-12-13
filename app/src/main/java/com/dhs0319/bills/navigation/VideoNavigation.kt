@@ -2,9 +2,18 @@ package com.dhs0319.bills.navigation
 
 import android.net.Uri
 import androidx.annotation.OptIn
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.snap
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.navigation.NavBackStackEntry
@@ -81,6 +90,7 @@ fun NavController.navigateToVideo(
 
 @OptIn(UnstableApi::class)
 fun NavGraphBuilder.videoScreen(
+    exitFade: State<FiniteAnimationSpec<Float>>,
     navController: NavController,
     videoViewModel: VideoViewModel,
     playbackHostViewModel: PlaybackHostViewModel,
@@ -138,6 +148,7 @@ fun NavGraphBuilder.videoScreen(
         }
 
         VideoScreen(
+            playbackSurfaceVisible = rememberPlaybackSurfaceVisible(exitFade.value),
             expandWatchLaterOnOpen = entry.savedStateHandle[VIDEO_EXPAND_WATCH_LATER_KEY] ?: false,
             onBack = onBack,
             onGoHome = onGoHome,
@@ -156,6 +167,19 @@ fun NavGraphBuilder.videoScreen(
             viewModel = videoViewModel,
         )
     }
+}
+
+// SurfaceViews cannot follow the page alpha. Keep the frame while the previous page is
+// being composed, then remove both surfaces when the detail page is halfway faded out.
+@Composable
+internal fun AnimatedVisibilityScope.rememberPlaybackSurfaceVisible(
+    exitFade: FiniteAnimationSpec<Float>
+): State<Boolean> {
+    val pageAlpha = transition.animateFloat(
+        transitionSpec = { if (targetState == EnterExitState.PostExit) exitFade else snap() },
+        label = "Video detail exit opacity"
+    ) { if (it == EnterExitState.PostExit) 0f else 1f }
+    return remember(pageAlpha) { derivedStateOf { pageAlpha.value > 0.5f } }
 }
 
 private const val VIDEO_INITIALIZED_KEY = "video_initialized"

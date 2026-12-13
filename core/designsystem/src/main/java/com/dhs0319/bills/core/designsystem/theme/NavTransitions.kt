@@ -4,6 +4,8 @@ import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -22,7 +24,8 @@ data class NavTransitions<T>(
     val enter: NavEnter<T>,
     val exit: NavExit<T>,
     val popEnter: NavEnter<T>,
-    val popExit: NavExit<T>
+    val popExit: NavExit<T>,
+    val exitFade: FiniteAnimationSpec<Float>
 )
 
 fun <T> buildNavTransitions(style: TransitionStyle, speed: AnimationSpeed): NavTransitions<T> {
@@ -34,12 +37,15 @@ fun <T> buildNavTransitions(style: TransitionStyle, speed: AnimationSpeed): NavT
     }
     val shortDur = (dur * 0.6f).toInt().coerceAtLeast(1)
 
+    val exitFade = tween<Float>(shortDur, easing = Standard)
+
     return when (style) {
         TransitionStyle.NONE -> NavTransitions(
             enter = { None },
             exit = { ExitNone },
             popEnter = { None },
-            popExit = { ExitNone }
+            popExit = { ExitNone },
+            exitFade = snap()
         )
         TransitionStyle.SHARED_AXIS_X -> NavTransitions(
             enter = {
@@ -54,7 +60,7 @@ fun <T> buildNavTransitions(style: TransitionStyle, speed: AnimationSpeed): NavT
                     towards = AnimatedContentTransitionScope.SlideDirection.Left,
                     animationSpec = tween(dur, easing = Emphasized),
                     targetOffset = { it / 6 }
-                ) + fadeOut(tween(shortDur, easing = Standard))
+                ) + fadeOut(exitFade)
             },
             popEnter = {
                 slideIntoContainer(
@@ -63,12 +69,13 @@ fun <T> buildNavTransitions(style: TransitionStyle, speed: AnimationSpeed): NavT
                     initialOffset = { it / 6 }
                 ) + fadeIn(tween(shortDur, easing = Standard))
             },
+            exitFade = exitFade,
             popExit = {
                 slideOutOfContainer(
                     towards = AnimatedContentTransitionScope.SlideDirection.Right,
                     animationSpec = tween(dur, easing = Emphasized),
                     targetOffset = { it / 6 }
-                ) + fadeOut(tween(shortDur, easing = Standard))
+                ) + fadeOut(exitFade)
             }
         )
         TransitionStyle.SHARED_AXIS_Y -> NavTransitions(
@@ -84,7 +91,7 @@ fun <T> buildNavTransitions(style: TransitionStyle, speed: AnimationSpeed): NavT
                     towards = AnimatedContentTransitionScope.SlideDirection.Up,
                     animationSpec = tween(dur, easing = Emphasized),
                     targetOffset = { it / 6 }
-                ) + fadeOut(tween(shortDur, easing = Standard))
+                ) + fadeOut(exitFade)
             },
             popEnter = {
                 slideIntoContainer(
@@ -93,12 +100,13 @@ fun <T> buildNavTransitions(style: TransitionStyle, speed: AnimationSpeed): NavT
                     initialOffset = { it / 6 }
                 ) + fadeIn(tween(shortDur, easing = Standard))
             },
+            exitFade = exitFade,
             popExit = {
                 slideOutOfContainer(
                     towards = AnimatedContentTransitionScope.SlideDirection.Down,
                     animationSpec = tween(dur, easing = Emphasized),
                     targetOffset = { it / 6 }
-                ) + fadeOut(tween(shortDur, easing = Standard))
+                ) + fadeOut(exitFade)
             }
         )
         TransitionStyle.SHARED_AXIS_Z -> NavTransitions(
@@ -112,7 +120,7 @@ fun <T> buildNavTransitions(style: TransitionStyle, speed: AnimationSpeed): NavT
                 scaleOut(
                     animationSpec = tween(dur, easing = Emphasized),
                     targetScale = 1.03f
-                ) + fadeOut(tween(shortDur, easing = Standard))
+                ) + fadeOut(exitFade)
             },
             popEnter = {
                 scaleIn(
@@ -120,11 +128,12 @@ fun <T> buildNavTransitions(style: TransitionStyle, speed: AnimationSpeed): NavT
                     initialScale = 1.03f
                 ) + fadeIn(tween(shortDur, easing = Standard))
             },
+            exitFade = exitFade,
             popExit = {
                 scaleOut(
                     animationSpec = tween(dur, easing = Emphasized),
                     targetScale = 0.94f
-                ) + fadeOut(tween(shortDur, easing = Standard))
+                ) + fadeOut(exitFade)
             }
         )
         TransitionStyle.FADE_THROUGH -> NavTransitions(
@@ -135,7 +144,7 @@ fun <T> buildNavTransitions(style: TransitionStyle, speed: AnimationSpeed): NavT
                 ) + fadeIn(tween(dur, easing = Standard))
             },
             exit = {
-                fadeOut(tween(shortDur, easing = Standard))
+                fadeOut(exitFade)
             },
             popEnter = {
                 scaleIn(
@@ -143,8 +152,9 @@ fun <T> buildNavTransitions(style: TransitionStyle, speed: AnimationSpeed): NavT
                     initialScale = 0.96f
                 ) + fadeIn(tween(dur, easing = Standard))
             },
+            exitFade = exitFade,
             popExit = {
-                fadeOut(tween(shortDur, easing = Standard))
+                fadeOut(exitFade)
             }
         )
     }
