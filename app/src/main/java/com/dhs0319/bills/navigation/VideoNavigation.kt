@@ -31,7 +31,6 @@ import com.dhs0319.bills.core.model.VideoResumePosition
 import com.dhs0319.bills.core.model.VideoSrc
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.model.VideoTargetTool
-import com.dhs0319.bills.core.model.isSameEntry
 import com.dhs0319.bills.feature.video.VideoScreen
 import com.dhs0319.bills.feature.video.VideoViewModel
 import com.dhs0319.bills.playback.PlaybackHostViewModel
@@ -49,11 +48,6 @@ private const val VIDEO_FROM_ARG = "from"
 private const val VIDEO_FROM_SPMID_ARG = "fromSpmid"
 private const val VIDEO_TRACK_ID_ARG = "trackId"
 private const val VIDEO_REPORT_FLOW_DATA_ARG = "reportFlowData"
-private const val VIDEO_TITLE_HINT_ARG = "titleHint"
-private const val VIDEO_OWNER_NAME_HINT_ARG = "ownerNameHint"
-private const val VIDEO_OWNER_MID_HINT_ARG = "ownerMidHint"
-private const val VIDEO_COVER_HINT_ARG = "coverHint"
-private const val VIDEO_OWNER_FACE_HINT_ARG = "ownerFaceHint"
 private const val VIDEO_RESUME_POSITION_ARG = "resumePositionMs"
 private const val VIDEO_RESUME_UPDATED_AT_ARG = "resumeUpdatedAtSec"
 
@@ -69,22 +63,14 @@ private const val VIDEO_ROUTE_PATTERN =
         "&$VIDEO_FROM_SPMID_ARG={$VIDEO_FROM_SPMID_ARG}" +
         "&$VIDEO_TRACK_ID_ARG={$VIDEO_TRACK_ID_ARG}" +
         "&$VIDEO_REPORT_FLOW_DATA_ARG={$VIDEO_REPORT_FLOW_DATA_ARG}" +
-        "&$VIDEO_TITLE_HINT_ARG={$VIDEO_TITLE_HINT_ARG}" +
-        "&$VIDEO_OWNER_NAME_HINT_ARG={$VIDEO_OWNER_NAME_HINT_ARG}" +
-        "&$VIDEO_OWNER_MID_HINT_ARG={$VIDEO_OWNER_MID_HINT_ARG}" +
-        "&$VIDEO_COVER_HINT_ARG={$VIDEO_COVER_HINT_ARG}" +
-        "&$VIDEO_OWNER_FACE_HINT_ARG={$VIDEO_OWNER_FACE_HINT_ARG}" +
         "&$VIDEO_RESUME_POSITION_ARG={$VIDEO_RESUME_POSITION_ARG}" +
         "&$VIDEO_RESUME_UPDATED_AT_ARG={$VIDEO_RESUME_UPDATED_AT_ARG}"
 
 fun NavController.navigateToVideo(
     target: VideoTarget,
-    expandWatchLater: Boolean = false,
-    resumeSession: Boolean = false
+    expandWatchLater: Boolean = false
 ) {
     navigate(target.toRoute())
-    // The session may already have advanced to another part by the time the page is composed.
-    if (resumeSession) currentBackStackEntry?.savedStateHandle?.set(VIDEO_INITIALIZED_KEY, true)
     if (expandWatchLater) currentBackStackEntry?.savedStateHandle?.set(VIDEO_EXPAND_WATCH_LATER_KEY, true)
 }
 
@@ -105,9 +91,7 @@ fun NavGraphBuilder.videoScreen(
         route = VIDEO_ROUTE_PATTERN,
         arguments = videoNavArguments,
     ) { entry ->
-        val target = entry.toVideoTarget()
         val currentTarget by playbackHostViewModel.currentTarget.collectAsStateWithLifecycle()
-        val initialized = entry.savedStateHandle[VIDEO_INITIALIZED_KEY] ?: false
 
         DisposableEffect(entry) {
             val observer = LifecycleEventObserver { _, event ->
@@ -124,26 +108,10 @@ fun NavGraphBuilder.videoScreen(
             }
         }
 
-        LaunchedEffect(target, currentTarget, initialized) {
-            // Closing a mini player during the page's exit animation must not reopen its stream.
-            if (navController.currentBackStackEntry !== entry) return@LaunchedEffect
-            val playingTarget = (currentTarget as? StreamPlaybackTarget.Video)?.target
-            if (!initialized || playingTarget == null) {
-                val playingState = videoViewModel.videoState.value
-                val playingIds = playingState.ids
-                val samePart = when (target) {
-                    is VideoTarget.Ugc -> target.cid <= 0L || target.cid == playingIds.cid
-                    is VideoTarget.Pgc -> target.epId <= 0L || target.epId == playingIds.epId
-                    is VideoTarget.Pugv -> target.epId <= 0L || target.epId == playingIds.epId
-                }
-                val resumeChangedBeforePlayback = playingState.playbackSource == null &&
-                    target.resumePosition != null && target.resumePosition != playingTarget?.resumePosition
-                if (!target.isSameEntry(playingTarget) || !samePart || resumeChangedBeforePlayback) {
-                    videoViewModel.openRoot(target)
-                } else {
-                    videoViewModel.onVideoOpened()
-                }
-                entry.savedStateHandle[VIDEO_INITIALIZED_KEY] = true
+        // Direct opens start at the click. Decode the route only when restoring a lost session.
+        LaunchedEffect(entry, currentTarget) {
+            if (currentTarget !is StreamPlaybackTarget.Video && navController.currentBackStackEntry === entry) {
+                videoViewModel.restoreRootIfNeeded(entry.toVideoTarget())
             }
         }
 
@@ -182,7 +150,6 @@ internal fun AnimatedVisibilityScope.rememberPlaybackSurfaceVisible(
     return remember(pageAlpha) { derivedStateOf { pageAlpha.value > 0.5f } }
 }
 
-private const val VIDEO_INITIALIZED_KEY = "video_initialized"
 private const val VIDEO_EXPAND_WATCH_LATER_KEY = "video_expand_watch_later"
 private const val VIDEO_RESUME_PLAYBACK_KEY = "video_resume_playback"
 
@@ -198,50 +165,41 @@ private val videoNavArguments = listOf(
     navArgument(VIDEO_FROM_SPMID_ARG) { type = NavType.StringType; defaultValue = VideoTargetTool.FROM_SPMID_FEED },
     navArgument(VIDEO_TRACK_ID_ARG) { type = NavType.StringType; defaultValue = "" },
     navArgument(VIDEO_REPORT_FLOW_DATA_ARG) { type = NavType.StringType; defaultValue = "" },
-    navArgument(VIDEO_TITLE_HINT_ARG) { type = NavType.StringType; defaultValue = "" },
-    navArgument(VIDEO_OWNER_NAME_HINT_ARG) { type = NavType.StringType; defaultValue = "" },
-    navArgument(VIDEO_OWNER_MID_HINT_ARG) { type = NavType.LongType; defaultValue = -1L },
-    navArgument(VIDEO_COVER_HINT_ARG) { type = NavType.StringType; defaultValue = "" },
-    navArgument(VIDEO_OWNER_FACE_HINT_ARG) { type = NavType.StringType; defaultValue = "" },
     navArgument(VIDEO_RESUME_POSITION_ARG) { type = NavType.LongType; defaultValue = -1L },
     navArgument(VIDEO_RESUME_UPDATED_AT_ARG) { type = NavType.LongType; defaultValue = 0L },
 )
 
-private fun VideoTarget.toRoute(): String {
-    val values = when (this) {
-        is VideoTarget.Ugc -> VideoRouteValues("ugc", aid, cid, bvid.orEmpty(), 0L, -1L, -1)
-        is VideoTarget.Pgc -> VideoRouteValues("pgc", aid, cid, "", epId, seasonId ?: -1L, subType ?: -1)
-        is VideoTarget.Pugv -> VideoRouteValues("pugv", aid, 0L, "", epId, seasonId ?: -1L, -1)
+// Preview hints stay in the playback session. The route only needs to restore playback.
+private fun VideoTarget.toRoute(): String = buildString {
+    append("$VIDEO_ROUTE?$VIDEO_KIND_ARG=")
+    when (val target = this@toRoute) {
+        is VideoTarget.Ugc -> {
+            append("ugc&$VIDEO_AID_ARG=").append(target.aid)
+            if (target.cid != 0L) append("&$VIDEO_CID_ARG=").append(target.cid)
+            target.bvid?.let { append("&$VIDEO_BVID_ARG=").append(it.encode()) }
+        }
+        is VideoTarget.Pgc -> {
+            append("pgc&$VIDEO_AID_ARG=").append(target.aid)
+            if (target.cid != 0L) append("&$VIDEO_CID_ARG=").append(target.cid)
+            append("&$VIDEO_EP_ID_ARG=").append(target.epId)
+            target.seasonId?.let { append("&$VIDEO_SEASON_ID_ARG=").append(it) }
+            target.subType?.let { append("&$VIDEO_SUB_TYPE_ARG=").append(it) }
+        }
+        is VideoTarget.Pugv -> {
+            append("pugv&$VIDEO_AID_ARG=").append(target.aid)
+            append("&$VIDEO_EP_ID_ARG=").append(target.epId)
+            target.seasonId?.let { append("&$VIDEO_SEASON_ID_ARG=").append(it) }
+        }
     }
-    return "$VIDEO_ROUTE?$VIDEO_KIND_ARG=${values.kind}" +
-        "&$VIDEO_AID_ARG=${values.aid}" +
-        "&$VIDEO_CID_ARG=${values.cid}" +
-        "&$VIDEO_BVID_ARG=${values.bvid.encode()}" +
-        "&$VIDEO_EP_ID_ARG=${values.epId}" +
-        "&$VIDEO_SEASON_ID_ARG=${values.seasonId}" +
-        "&$VIDEO_SUB_TYPE_ARG=${values.subType}" +
-        "&$VIDEO_FROM_ARG=${src.from.encode()}" +
-        "&$VIDEO_FROM_SPMID_ARG=${src.fromSpmid.encode()}" +
-        "&$VIDEO_TRACK_ID_ARG=${src.trackId.orEmpty().encode()}" +
-        "&$VIDEO_REPORT_FLOW_DATA_ARG=${src.reportFlowData.orEmpty().encode()}" +
-        "&$VIDEO_TITLE_HINT_ARG=${src.titleHint.orEmpty().encode()}" +
-        "&$VIDEO_OWNER_NAME_HINT_ARG=${src.ownerNameHint.orEmpty().encode()}" +
-        "&$VIDEO_OWNER_MID_HINT_ARG=${src.ownerMidHint ?: -1L}" +
-        "&$VIDEO_COVER_HINT_ARG=${src.coverHint.orEmpty().encode()}" +
-        "&$VIDEO_OWNER_FACE_HINT_ARG=${src.ownerFaceHint.orEmpty().encode()}" +
-        "&$VIDEO_RESUME_POSITION_ARG=${resumePosition?.positionMs ?: -1L}" +
-        "&$VIDEO_RESUME_UPDATED_AT_ARG=${resumePosition?.updatedAtSec ?: 0L}"
+    if (src.from != VideoTargetTool.FROM_FEED) append("&$VIDEO_FROM_ARG=").append(src.from.encode())
+    if (src.fromSpmid != VideoTargetTool.FROM_SPMID_FEED) append("&$VIDEO_FROM_SPMID_ARG=").append(src.fromSpmid.encode())
+    src.trackId?.let { append("&$VIDEO_TRACK_ID_ARG=").append(it.encode()) }
+    src.reportFlowData?.let { append("&$VIDEO_REPORT_FLOW_DATA_ARG=").append(it.encode()) }
+    resumePosition?.let {
+        append("&$VIDEO_RESUME_POSITION_ARG=").append(it.positionMs)
+        append("&$VIDEO_RESUME_UPDATED_AT_ARG=").append(it.updatedAtSec)
+    }
 }
-
-private data class VideoRouteValues(
-    val kind: String,
-    val aid: Long,
-    val cid: Long,
-    val bvid: String,
-    val epId: Long,
-    val seasonId: Long,
-    val subType: Int,
-)
 
 private fun NavBackStackEntry.toVideoTarget(): VideoTarget {
     val args = arguments ?: error("Missing video route arguments")
@@ -250,11 +208,6 @@ private fun NavBackStackEntry.toVideoTarget(): VideoTarget {
         fromSpmid = args.getString(VIDEO_FROM_SPMID_ARG).orEmpty(),
         trackId = args.getString(VIDEO_TRACK_ID_ARG).orEmpty().ifBlank { null },
         reportFlowData = args.getString(VIDEO_REPORT_FLOW_DATA_ARG).orEmpty().ifBlank { null },
-        titleHint = args.getString(VIDEO_TITLE_HINT_ARG).orEmpty().ifBlank { null },
-        ownerNameHint = args.getString(VIDEO_OWNER_NAME_HINT_ARG).orEmpty().ifBlank { null },
-        ownerMidHint = args.getLong(VIDEO_OWNER_MID_HINT_ARG).takeIf { it > 0L },
-        coverHint = args.getString(VIDEO_COVER_HINT_ARG).orEmpty().ifBlank { null },
-        ownerFaceHint = args.getString(VIDEO_OWNER_FACE_HINT_ARG).orEmpty().ifBlank { null },
     )
     val aid = args.getLong(VIDEO_AID_ARG)
     val cid = args.getLong(VIDEO_CID_ARG)

@@ -17,7 +17,6 @@ import com.bapis.bilibili.app.viewunite.v1.ViewReply
 import com.bapis.bilibili.app.viewunite.v1.ViewReq
 import com.bapis.bilibili.pagination.Pagination
 import com.dhs0319.bills.core.common.media.httpsImageUrl
-import com.dhs0319.bills.core.common.BiliConstants
 import com.dhs0319.bills.core.model.PlayBiz
 import com.dhs0319.bills.core.model.ResolvedVideoIds
 import com.dhs0319.bills.core.model.VideoDetail
@@ -37,9 +36,7 @@ import com.dhs0319.bills.core.model.VideoStat
 import com.dhs0319.bills.infra.crypto.BiliSessionId
 import com.dhs0319.bills.infra.crypto.DeviceIdentity
 import com.dhs0319.bills.infra.grpc.BiliGrpcClient
-import com.dhs0319.bills.infra.network.BiliRestClient
 import com.dhs0319.bills.core.model.toUgcTarget
-import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -55,7 +52,7 @@ import kotlinx.coroutines.withContext
 class VideoDetailRepository @Inject constructor(
     private val grpcClient: BiliGrpcClient,
     private val deviceIdentity: DeviceIdentity,
-    private val restClient: BiliRestClient
+    val web: WebVideoDetails
 ) {
     private val seasonPublishTimes = LruCache<Long, Map<Long, Long>>(8)
     private val webVideoMetadata = LruCache<Long, WebVideoMetadata>(8)
@@ -130,12 +127,8 @@ class VideoDetailRepository @Inject constructor(
     }
 
     private suspend fun fetchWebVideoMetadata(aid: Long): WebVideoMetadata {
-        val json = restClient.getSigned(
-            url = "${BiliConstants.BASE_URL_API}/x/web-interface/view",
-            params = mapOf("aid" to aid.toString())
-        )
+        val data = web.view(mapOf("aid" to aid.toString()))
         val metadata = withContext(Dispatchers.Default) {
-            val data = requireNotNull(json.optJSONObject("data")) { "Missing video detail data" }
             val season = data.optJSONObject("ugc_season")
             val seasonId = season?.optLong("id") ?: 0L
             val sections = season?.optJSONArray("sections")
@@ -188,6 +181,18 @@ class VideoDetailRepository @Inject constructor(
             webVideoMetadata.put(aid, result)
             result
         }
+    }
+
+    suspend fun fetchPlaybackDetail(
+        ids: VideoRequestIds,
+        src: VideoSrc,
+        biz: PlayBiz,
+        onPreview: (VideoDetailResult) -> Unit
+    ): VideoDetailResult {
+        if (biz == PlayBiz.UGC) {
+            optional { web.fetch(ids, onPreview) }?.let { return it }
+        }
+        return fetchVideoDetail(ids, src, cancelWithCaller = true)
     }
 
     suspend fun fetchVideoDetail(
@@ -253,7 +258,7 @@ class VideoDetailRepository @Inject constructor(
         reply: ViewReply
     ): VideoDetailResult {
         val ids = resolveIds(requestIds, reply)
-        val biz = resolveBiz(requestIds, reply)
+        val biz = resolveBiz(reply)
         val owner = mapOwner(reply)
         var title = reply.arc.title
         var pubTs: Long? = null
@@ -436,8 +441,8 @@ class VideoDetailRepository @Inject constructor(
                     cover = cover,
                     publishTimeText = ep.coverRightText.ifBlank { null },
                     durationText = ep.duration.takeIf { it > 0L }
-                        ?.let(::formatDur)
-                        ?: ep.page.duration.takeIf { it > 0L }?.let(::formatDur),
+                        ?.let(::formatVideoSeconds)
+                        ?: ep.page.duration.takeIf { it > 0L }?.let(::formatVideoSeconds),
                     viewText = if (ep.hasVt()) ep.vt.text.ifBlank { ep.vt.value.toString() } else null,
                     danmakuText = if (ep.hasDanmaku()) ep.danmaku.text.ifBlank { ep.danmaku.value.toString() } else null
                 )
@@ -489,7 +494,7 @@ class VideoDetailRepository @Inject constructor(
                 subTitle = ep.subtitle.ifBlank { null },
                 cover = ep.cover.httpsImageUrl().ifBlank { null },
                 publishTimeText = ep.releaseDate.ifBlank { null },
-                durationText = ep.duration.takeIf { it > 0 }?.let { formatDur(it.toLong() / 1000) },
+                durationText = ep.duration.takeIf { it > 0 }?.let { formatVideoSeconds(it.toLong() / 1000) },
                 viewText = if (ep.statForUnity.hasVt()) {
                     ep.statForUnity.vt.text.ifBlank { ep.statForUnity.vt.value.toString() }
                 } else null,
@@ -566,7 +571,7 @@ class VideoDetailRepository @Inject constructor(
                 cover = basic.cover.httpsImageUrl(),
                 author = basic.author.title.ifBlank { null },
                 durationText = card.av.durationText.ifBlank {
-                    card.av.duration.takeIf { it > 0L }?.let(::formatDur)
+                    card.av.duration.takeIf { it > 0L }?.let(::formatVideoSeconds)
                 },
                 viewText = viewText,
                 danmakuText = danmakuText,
@@ -625,10 +630,7 @@ class VideoDetailRepository @Inject constructor(
         )
     }
 
-    private fun resolveBiz(
-        requestIds: VideoRequestIds,
-        reply: ViewReply
-    ): PlayBiz {
+    private fun resolveBiz(reply: ViewReply): PlayBiz {
         return when {
             reply.supplement.typeUrl.endsWith("ViewPugvAny") -> PlayBiz.PUGV
             reply.supplement.typeUrl.endsWith("ViewPgcAny") -> PlayBiz.PGC
@@ -677,26 +679,20 @@ class VideoDetailRepository @Inject constructor(
             supplement.typeUrl.endsWith("ViewPugvAny") -> {
                 val pugv = ViewPugvAny.parseFrom(supplement.value)
                 val seasonId = pugv.seasonOverview.seasonId
-                val ids = pugv.sectionInfo.sectionsList.flatMap { section ->
-                    section.episodesList.mapNotNull { ep ->
-                        if (!ep.hasVideoEpisode()) return@mapNotNull null
+                var current: ResolvedVideoIds? = null
+                val ids = buildList {
+                    for (section in pugv.sectionInfo.sectionsList) for (ep in section.episodesList) {
+                        if (!ep.hasVideoEpisode()) continue
                         val video = ep.videoEpisode
-                        ResolvedVideoIds(
+                        val id = ResolvedVideoIds(
                             aid = video.aid,
                             cid = video.cid,
                             epId = video.episodeId,
                             seasonId = seasonId,
                             bvid = VideoTargetTool.bvid(video.shareLink)
                         )
-                    }
-                }
-                val current = ids.firstOrNull { id ->
-                    pugv.sectionInfo.sectionsList.any { section ->
-                        section.episodesList.any { ep ->
-                            ep.hasVideoEpisode() &&
-                                ep.videoEpisode.episodeId == id.epId &&
-                                ep.videoEpisode.history.lastPlay
-                        }
+                        if (current == null && video.history.lastPlay) current = id
+                        add(id)
                     }
                 }
                 SupplementIds(ids = ids, current = current)
@@ -737,17 +733,6 @@ class VideoDetailRepository @Inject constructor(
         val ids: List<ResolvedVideoIds> = emptyList(),
         val current: ResolvedVideoIds? = null
     )
-
-    private fun formatDur(durationSec: Long): String {
-        val minute = durationSec / 60
-        val second = durationSec % 60
-        val hour = minute / 60
-        return if (hour > 0) {
-            String.format(Locale.ROOT, "%d:%02d:%02d", hour, minute % 60, second)
-        } else {
-            String.format(Locale.ROOT, "%d:%02d", minute, second)
-        }
-    }
 
     private companion object {
         const val ENDPOINT = "bilibili.app.viewunite.v1.View/View"

@@ -10,8 +10,6 @@ import com.dhs0319.bills.core.playback.VideoAudioTrack
 import com.dhs0319.bills.core.playback.VideoPlaybackController
 import com.dhs0319.bills.core.playback.subtitle.VideoSubtitleRepository
 import com.dhs0319.bills.core.playback.subtitle.VideoSubtitleSession
-import com.dhs0319.bills.core.model.CommentSubject
-import com.dhs0319.bills.core.model.CommentSubjectTool
 import com.dhs0319.bills.core.model.DanmakuConfig
 import com.dhs0319.bills.core.model.PlayBiz
 import com.dhs0319.bills.core.model.PlaybackProgress
@@ -67,6 +65,7 @@ class VideoViewModel @Inject constructor(
     val settingsState = playerSettings.state
     internal val subtitles = VideoSubtitleSession(viewModelScope, subtitleRepository)
 
+    internal val webDetails = videoDetailRepository.web
     internal val videoActions = VideoActionController(videoActionRepository, viewModelScope)
     internal val actionUiState: StateFlow<VideoActionUiState> = videoActions.state
 
@@ -77,9 +76,12 @@ class VideoViewModel @Inject constructor(
         viewModelScope.launch {
             playbackController.currentTarget.collect { playbackTarget ->
                 val target = (playbackTarget as? StreamPlaybackTarget.Video)?.target
-                    ?: return@collect
+                if (target == null) {
+                    _targetStack.value = emptyList()
+                    return@collect
+                }
                 val stack = _targetStack.value
-                if (stack.isNotEmpty() && stack.last() != target) {
+                if (stack.lastOrNull() != target) {
                     _targetStack.value = stack.dropLast(1) + target
                 }
             }
@@ -91,18 +93,33 @@ class VideoViewModel @Inject constructor(
         }
     }
 
-    val commentSubject: CommentSubject?
-        get() {
-            val src = currentTarget()?.src ?: return null
-            val aid = videoState.value.ids.aid.takeIf { it > 0L } ?: return null
-            return CommentSubjectTool.video(aid, src)
-        }
+    internal val commentSource get() = currentTarget()?.src
 
     internal val danmakuState = playbackController.danmakuState
 
     fun openRoot(target: VideoTarget) {
+        val playing = (playbackController.currentTarget.value as? StreamPlaybackTarget.Video)?.target
+        val state = videoState.value
+        val samePart = when (target) {
+            is VideoTarget.Ugc -> target.cid <= 0L || target.cid == state.ids.cid
+            is VideoTarget.Pgc -> target.epId <= 0L || target.epId == state.ids.epId
+            is VideoTarget.Pugv -> target.epId <= 0L || target.epId == state.ids.epId
+        }
+        val changedResume = state.playbackSource == null && target.resumePosition != null &&
+            target.resumePosition != playing?.resumePosition
+        if (target.isSameEntry(playing) && samePart && !changedResume) {
+            subtitles.onVideoOpened()
+            return
+        }
         _targetStack.value = listOf(target)
         openVideo(target)
+    }
+
+    // The stack is already populated while the first open is waiting for player settings.
+    fun restoreRootIfNeeded(target: VideoTarget) {
+        if (currentTarget() == null && playbackController.currentTarget.value !is StreamPlaybackTarget.Video) {
+            openRoot(target)
+        }
     }
 
     fun playWatchLater(tab: WatchLaterTab, asc: Boolean, page: WatchLaterPage): VideoTarget? {
@@ -112,7 +129,7 @@ class VideoViewModel @Inject constructor(
     }
 
     internal fun selectWatchLater(index: Int) {
-        onVideoOpened()
+        subtitles.onVideoOpened()
         playbackController.selectWatchLater(index)
     }
 
@@ -275,10 +292,6 @@ class VideoViewModel @Inject constructor(
         subtitles.loadTracks()
     }
 
-    fun onVideoOpened() {
-        subtitles.onVideoOpened()
-    }
-
     internal fun playAudioTrack(track: VideoAudioTrack) {
         if (!videoState.value.isAudioOnly || videoState.value.isPreparing || switchModeJob?.isActive == true) return
         when (track) {
@@ -289,7 +302,7 @@ class VideoViewModel @Inject constructor(
     }
 
     private fun openVideo(target: VideoTarget, audioOnly: Boolean = false) {
-        onVideoOpened()
+        subtitles.onVideoOpened()
         playbackController.openVideo(target, audioOnly = audioOnly)
     }
 

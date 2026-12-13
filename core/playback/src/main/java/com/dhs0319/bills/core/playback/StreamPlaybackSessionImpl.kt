@@ -639,11 +639,16 @@ class StreamPlaybackSessionImpl @Inject constructor(
 
     private suspend fun loadVideoDetail(request: PlaybackRequest, token: Long) {
         try {
-            val detailResult = detailRepository.fetchVideoDetail(
+            val detailResult = detailRepository.fetchPlaybackDetail(
                 ids = request.ids,
                 src = request.playable.src,
-                cancelWithCaller = true
-            )
+                biz = request.playable.biz.biz
+            ) { preview ->
+                if (openId.get() == token) {
+                    vodSession.value = vodSession.value.copy(ids = preview.ids, detail = preview.detail)
+                    refreshVideoState()
+                }
+            }
             if (openId.get() != token) return
             applyDetailResult(detailResult)
         } catch (t: Throwable) {
@@ -997,7 +1002,9 @@ class StreamPlaybackSessionImpl @Inject constructor(
     private suspend fun resolveVideoPlaybackRequest(request: PlaybackRequest, token: Long): PlaybackRequest? {
         val state = if (request.ids.aid <= 0L || request.ids.cid <= 0L) {
             // 先等待详情补全 ID，确保取流和本地历史使用的是实际播放的分 P/剧集。
-            vodSession.first { !it.detailLoading || openId.get() != token }
+            vodSession.first {
+                !it.detailLoading || (it.ids.aid > 0 && it.ids.cid > 0) || openId.get() != token
+            }
         } else {
             vodSession.value
         }

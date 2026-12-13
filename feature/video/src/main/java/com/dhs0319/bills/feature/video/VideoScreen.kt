@@ -54,8 +54,11 @@ import com.dhs0319.bills.core.model.VideoDownloadKind
 import com.dhs0319.bills.core.model.VideoDownloadOption
 import com.dhs0319.bills.core.model.VideoDownloadOptions
 import com.dhs0319.bills.core.model.VideoDownloadRequest
+import com.dhs0319.bills.core.video.formatVideoSeconds
+import com.dhs0319.bills.feature.video.action.VideoActionUiState
 import com.dhs0319.bills.feature.video.detail.VideoDetailLayout
 import com.dhs0319.bills.feature.video.detail.VideoDetailPage
+import com.dhs0319.bills.feature.video.detail.VideoExtras
 import com.dhs0319.bills.feature.video.player.VideoAudioPane
 import com.dhs0319.bills.feature.video.player.VideoPlayerPane
 import com.dhs0319.bills.feature.video.player.VideoPlaybackSidebar
@@ -77,8 +80,7 @@ fun VideoScreen(
     hostExpanded: Boolean = true
 ) {
     val videoState by viewModel.videoState.collectAsStateWithLifecycle()
-    val actionUiState by viewModel.actionUiState.collectAsStateWithLifecycle()
-    val watchLaterMessage by viewModel.watchLaterMessage.collectAsStateWithLifecycle()
+    val actionUiState = viewModel.actionUiState.collectAsStateWithLifecycle()
     val settingsState by viewModel.settingsState.collectAsStateWithLifecycle(initialValue = PlayerSettingsState())
     val act = LocalActivity.current
     val context = LocalContext.current
@@ -107,6 +109,10 @@ fun VideoScreen(
     val switchEpisode = remember(viewModel) {
         { target: VideoTarget -> viewModel.switchEpisode(target) }
     }
+    // Keep completed requests when fullscreen temporarily removes the detail pane.
+    val extras = if (videoState.detail?.needsWebExtras == true) {
+        remember(videoState.ids.aid) { VideoExtras(viewModel.webDetails, videoState.ids.aid) }
+    } else null
     val loadSeasonPublishTimes = remember(viewModel) { viewModel::loadSeasonPublishTimes }
     val loadPageCovers = remember(viewModel) { viewModel::loadPageCovers }
     val downloadClick = remember { { downloadSheetOn = true } }
@@ -117,20 +123,6 @@ fun VideoScreen(
             onBack()
         } else {
             Unit
-        }
-    }
-
-    LaunchedEffect(actionUiState.message, context) {
-        actionUiState.message?.let { message ->
-            context.showAppToast(message)
-            viewModel.consumeActionMessage()
-        }
-    }
-
-    LaunchedEffect(watchLaterMessage, context) {
-        watchLaterMessage?.let { message ->
-            context.showAppToast(message)
-            viewModel.consumeWatchLaterMessage()
         }
     }
 
@@ -239,21 +231,22 @@ fun VideoScreen(
                 isLandscape = isLandscape,
                 isExpandedWidth = isExpandedWidth,
                 detail = videoState.detail,
+                extras = extras,
                 detailPlaceholder = videoState.detailPlaceholder,
                 ids = videoState.ids,
                 detailLoading = videoState.detailLoading,
                 detailError = videoState.detailError,
                 detailConnectionFailed = videoState.detailConnectionFailed,
-                actionState = actionUiState,
-                commentSubject = viewModel.commentSubject,
+                actionState = actionUiState.value,
+                commentSource = viewModel.commentSource,
                 onOpenVideo = openTarget,
                 onAddToWatchLater = viewModel::addToWatchLater,
                 watchLaterQueue = viewModel.watchLaterQueue,
                 expandWatchLaterOnOpen = expandWatchLaterOnOpen,
                 onSelectWatchLater = viewModel::selectWatchLater,
                 onLoadMoreWatchLater = viewModel::loadMoreWatchLater,
-                loadSeasonPublishTimes = loadSeasonPublishTimes,
-                loadPageCovers = loadPageCovers,
+                loadSeasonPublishTimes = if (extras == null) loadSeasonPublishTimes else null,
+                loadPageCovers = if (extras == null) loadPageCovers else null,
                 onOpenSpace = onOpenSpace,
                 onSearchTag = onSearchTag,
                 onDownloadClick = downloadClick,
@@ -315,7 +308,26 @@ fun VideoScreen(
         )
     }
 
-    if (actionUiState.dislikeThanksVisible) {
+    VideoFeedback(viewModel, actionUiState)
+}
+
+@Composable
+private fun VideoFeedback(viewModel: VideoViewModel, actions: State<VideoActionUiState>) {
+    val context = LocalContext.current
+    val watchLaterMessage by viewModel.watchLaterMessage.collectAsStateWithLifecycle()
+    actions.value.message?.let { message ->
+        LaunchedEffect(message, context) {
+            context.showAppToast(message)
+            viewModel.consumeActionMessage()
+        }
+    }
+    watchLaterMessage?.let { message ->
+        LaunchedEffect(message, context) {
+            context.showAppToast(message)
+            viewModel.consumeWatchLaterMessage()
+        }
+    }
+    if (actions.value.dislikeThanksVisible) {
         AlertDialog(
             onDismissRequest = viewModel::consumeDislikeThanks,
             confirmButton = {
@@ -434,16 +446,7 @@ private fun DownloadOptionGroup(
     }
 }
 
-internal fun formatDuration(ms: Long): String {
-    val sec = ms / 1000
-    val min = sec / 60
-    val hour = min / 60
-    return if (hour > 0) {
-        String.format(Locale.ROOT, "%d:%02d:%02d", hour, min % 60, sec % 60)
-    } else {
-        String.format(Locale.ROOT, "%d:%02d", min, sec % 60)
-    }
-}
+internal fun formatDuration(ms: Long): String = formatVideoSeconds(ms.coerceAtLeast(0) / 1000)
 
 internal fun formatPlaybackTime(
     posMs: Long,

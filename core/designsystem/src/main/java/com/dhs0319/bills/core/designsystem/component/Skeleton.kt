@@ -21,6 +21,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -203,6 +205,12 @@ fun CommentRowSkeleton(modifier: Modifier = Modifier) {
     }
 }
 
+// The in-app font scale changes fontSize independently of lineHeight.
+@Composable
+fun videoDetailLineHeight(style: TextStyle): Dp = with(LocalDensity.current) {
+    maxOf(style.lineHeight.toDp(), style.fontSize.toDp() * 1.4f)
+}
+
 @Composable
 fun VideoDetailInfoSkeleton(
     modifier: Modifier = Modifier,
@@ -223,24 +231,28 @@ fun VideoDetailInfoSkeleton(
             )
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 SkeletonBlock(
                     modifier = Modifier
                         .fillMaxWidth(0.34f)
-                        .height(18.dp),
+                        .height(videoDetailLineHeight(MaterialTheme.typography.titleSmall)),
                     shape = MaterialTheme.shapes.extraSmall
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.height(videoDetailLineHeight(MaterialTheme.typography.bodySmall)),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     SkeletonBlock(
                         modifier = Modifier
-                            .width(56.dp)
+                            .width(52.dp)
                             .height(14.dp),
                         shape = MaterialTheme.shapes.extraSmall
                     )
                     SkeletonBlock(
                         modifier = Modifier
-                            .width(48.dp)
+                            .width(44.dp)
                             .height(14.dp),
                         shape = MaterialTheme.shapes.extraSmall
                     )
@@ -248,23 +260,26 @@ fun VideoDetailInfoSkeleton(
             }
         }
 
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            val titleHeight = videoDetailLineHeight(MaterialTheme.typography.titleMedium)
             SkeletonBlock(
                 modifier = Modifier
                     .fillMaxWidth(0.92f)
-                    .height(24.dp),
+                    .height(titleHeight - 2.dp),
                 shape = MaterialTheme.shapes.extraSmall
             )
+            Spacer(Modifier.height(4.dp))
             SkeletonBlock(
                 modifier = Modifier
                     .fillMaxWidth(0.62f)
-                    .height(24.dp),
+                    .height(titleHeight - 2.dp),
                 shape = MaterialTheme.shapes.extraSmall
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(
+                modifier = Modifier.padding(top = 4.dp).height(videoDetailLineHeight(MaterialTheme.typography.labelMedium)),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 SkeletonBlock(
                     modifier = Modifier
                         .width(48.dp)
@@ -293,51 +308,5 @@ fun VideoDetailInfoSkeleton(
         }
 
         actionRow()
-
-        DetailEntryCardSkeleton()
-        DetailEntryCardSkeleton()
-    }
-}
-
-@Composable
-private fun SkeletonChip(width: Dp) {
-    SkeletonBlock(
-        modifier = Modifier
-            .width(width)
-            .height(28.dp),
-        shape = MaterialTheme.shapes.extraLarge
-    )
-}
-
-@Composable
-private fun DetailEntryCardSkeleton() {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = MaterialTheme.shapes.large
-            )
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        SkeletonBlock(
-            modifier = Modifier
-                .fillMaxWidth(0.28f)
-                .height(20.dp),
-            shape = MaterialTheme.shapes.extraSmall
-        )
-        SkeletonBlock(
-            modifier = Modifier
-                .fillMaxWidth(0.72f)
-                .height(18.dp),
-            shape = MaterialTheme.shapes.extraSmall
-        )
-        SkeletonBlock(
-            modifier = Modifier
-                .fillMaxWidth(0.46f)
-                .height(16.dp),
-            shape = MaterialTheme.shapes.extraSmall
-        )
     }
 }

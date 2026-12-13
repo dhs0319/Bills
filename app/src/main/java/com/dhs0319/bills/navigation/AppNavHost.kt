@@ -249,6 +249,7 @@ fun AppNavHost(
     }
     val openVideo: (VideoTarget) -> Unit = { target ->
         playbackHostViewModel.hide()
+        videoViewModel.openRoot(target)
         rootNavController.navigateToVideo(target)
     }
     val openLive: (LiveRoute) -> Unit = { route ->
@@ -530,7 +531,7 @@ fun AppNavHost(
                 when (val target = playbackHostViewModel.currentTarget.value) {
                     is StreamPlaybackTarget.Video -> {
                         playbackHostViewModel.hide()
-                        rootNavController.navigateToVideo(target.target, resumeSession = true)
+                        rootNavController.navigateToVideo(target.target)
                     }
                     is StreamPlaybackTarget.Live -> playbackHostViewModel.expand()
                     null -> Unit
