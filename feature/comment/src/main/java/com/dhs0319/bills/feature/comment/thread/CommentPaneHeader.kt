@@ -37,7 +37,14 @@ internal fun CommentPaneHeader(
 ) {
     if (isDetailMode) {
         TopAppBar(
-            title = { Text(text = title, style = MaterialTheme.typography.titleMedium) },
+            title = {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = MaterialTheme.typography.titleMedium.fontSize * (15f / 16f)
+                    )
+                )
+            },
             navigationIcon = {
                 IconButton(onClick = onDismiss) {
                     Icon(MirroredSymbols.ArrowBack, contentDescription = backContentDescription)
@@ -70,9 +77,9 @@ internal fun CommentPaneHeader(
                 ),
                 contentPadding = PaddingValues(
                     start = 8.dp,
-                    top = 4.dp,
+                    top = 0.dp,
                     end = 8.dp,
-                    bottom = 12.dp
+                    bottom = 0.dp
                 )
             ) {
                 Icon(
@@ -83,7 +90,9 @@ internal fun CommentPaneHeader(
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = MaterialTheme.typography.titleMedium.fontSize * (15f / 16f)
+                    ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
