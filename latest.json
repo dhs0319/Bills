@@ -1,10 +1,10 @@
 {
-  "version": "1.2.2",
-  "downloadUrl": "https://github.com/dhs0319/Bills/releases/download/v1.2.2/Bills-1.2.2-arm64-v8a-release.apk",
+  "version": "1.2.3",
+  "downloadUrl": "https://github.com/dhs0319/Bills/releases/download/v1.2.3/Bills-1.2.3-arm64-v8a-release.apk",
   "downloadUrls": {
-    "arm64-v8a": "https://github.com/dhs0319/Bills/releases/download/v1.2.2/Bills-1.2.2-arm64-v8a-release.apk",
-    "armeabi-v7a": "https://github.com/dhs0319/Bills/releases/download/v1.2.2/Bills-1.2.2-armeabi-v7a-release.apk"
+    "arm64-v8a": "https://github.com/dhs0319/Bills/releases/download/v1.2.3/Bills-1.2.3-arm64-v8a-release.apk",
+    "armeabi-v7a": "https://github.com/dhs0319/Bills/releases/download/v1.2.3/Bills-1.2.3-armeabi-v7a-release.apk"
   },
-  "releaseUrl": "https://github.com/dhs0319/Bills/releases/tag/v1.2.2",
-  "releaseNotes": "## 更新内容\n\n- 提升播放器的加载速度\n- 优化播放器面板控件的样式\n- 支持视频开启定时播放\n- 新增右下角音频控件\n- 播放器设置增加后台音频播放开关\n- 移除卡片的点击名称跳转避免误触\n- 修复部分已知问题\n"
+  "releaseUrl": "https://github.com/dhs0319/Bills/releases/tag/v1.2.3",
+  "releaseNotes": "## 更新内容\n\n- 重构弹幕的处理逻辑，默认开启硬件绘制，降低开启弹幕时的功耗（需Android 8.0以上支持）\n- app设置里新增弹幕设置\n- 新增弹幕字体粗细控制\n- 重构评论区样式布局并支持片段定位和评论点赞\n- 移除原本的卡片圆角风格设置"
 }
