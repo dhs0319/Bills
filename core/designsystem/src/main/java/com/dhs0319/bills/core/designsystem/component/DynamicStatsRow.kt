@@ -1,4 +1,4 @@
-package com.dhs0319.bills.feature.dynamic.component
+package com.dhs0319.bills.core.designsystem.component
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -25,7 +25,7 @@ import com.dhs0319.bills.core.common.compactCount
 import com.dhs0319.bills.core.model.DynamicStats
 
 @Composable
-internal fun DynamicStatsRow(
+fun DynamicStatsRow(
     stats: DynamicStats,
     modifier: Modifier = Modifier,
     showZeroCounts: Boolean = false,

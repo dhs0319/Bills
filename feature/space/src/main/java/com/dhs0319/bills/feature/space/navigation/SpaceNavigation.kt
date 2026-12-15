@@ -35,6 +35,7 @@ fun NavController.navigateToSpace(route: SpaceRoute) {
 fun NavGraphBuilder.spaceScreen(
     onBack: () -> Unit,
     onOpenVideo: (VideoTarget) -> Unit,
+    onOpenSpace: (SpaceRoute) -> Unit,
     onOpenDynamic: (String) -> Unit = {},
     onOpenLive: (LiveRoute) -> Unit = {},
     onOpenIm: ((Long, String, String?) -> Unit)? = null,
@@ -64,6 +65,7 @@ fun NavGraphBuilder.spaceScreen(
         SpaceScreen(
             onBack = onBack,
             onOpenVideo = onOpenVideo,
+            onOpenSpace = onOpenSpace,
             onOpenDynamic = onOpenDynamic,
             onOpenLive = onOpenLive,
             onOpenIm = onOpenIm,

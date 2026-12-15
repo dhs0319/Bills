@@ -1,103 +1,97 @@
 package com.dhs0319.bills.feature.space
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.mutableStateListOf
 import com.dhs0319.bills.core.model.DynamicItem
+import com.dhs0319.bills.core.model.SpaceCategory
+import com.dhs0319.bills.core.model.SpaceOpus
 import com.dhs0319.bills.core.model.SpaceOrderOption
 import com.dhs0319.bills.core.model.SpaceProfile
 import com.dhs0319.bills.core.model.SpaceVideo
 
-internal const val SPACE_DEFAULT_ORDER = "pubdate"
-
-private val DEFAULT_ORDERS = listOf(
-    SpaceOrderOption(title = "最新发布", value = SPACE_DEFAULT_ORDER),
-    SpaceOrderOption(title = "最多播放", value = "click")
-)
+enum class SpaceSection(val label: String) {
+    HOME("主页"), DYNAMIC("动态"), SUBMISSIONS("投稿")
+}
 
 @Immutable
 data class SpaceUiState(
     val header: SpaceHeaderUiState? = null,
-    val archive: SpaceArchiveUiState = SpaceArchiveUiState(),
-    val dynamics: SpaceDynamicUiState = SpaceDynamicUiState(),
-    val selectedSection: SpaceSection = SpaceSection.VIDEO
+    val homeError: String? = null,
+    val selectedSection: SpaceSection = SpaceSection.SUBMISSIONS,
+    val orders: List<SpaceOrderOption> = emptyList(),
+    val selectedOrder: String = "",
+    val category: SpaceCategory = SpaceCategory.Videos,
+    val collections: SpaceFeed<SpaceCategory.Collection> = SpaceFeed(),
+    val collectionVideos: SpaceFeed<SpaceVideo> = SpaceFeed(),
+    val opuses: SpaceFeed<SpaceOpus>? = null,
+    val videos: SpaceFeed<SpaceVideo> = SpaceFeed(),
+    // Keep the initial selection when submissions are sorted or replaced by another page.
+    val homeVideos: List<SpaceVideo> = videos.items.take(4),
+    val dynamics: SpaceFeed<DynamicItem>? = null,
+    val actionMessage: String? = null
 ) {
-    val title: String
-        get() = header?.profile?.name ?: "个人空间"
-}
+    val showingDynamics: Boolean get() = selectedSection == SpaceSection.DYNAMIC
 
-enum class SpaceSection {
-    VIDEO,
-    DYNAMIC
+    internal fun openSubmissions(target: SpaceCategory): SpaceUiState =
+        copy(
+            selectedSection = SpaceSection.SUBMISSIONS,
+            category = target,
+            collectionVideos = if (category == target) collectionVideos else SpaceFeed()
+        )
+
+    val activeVideos: SpaceFeed<SpaceVideo>
+        get() = if (category is SpaceCategory.Collection) collectionVideos else videos
+    val activeFeed: SpaceFeed<*>?
+        get() = when {
+            selectedSection == SpaceSection.HOME -> null
+            showingDynamics -> dynamics
+            category == SpaceCategory.Opuses -> opuses
+            else -> activeVideos
+        }
+
+    val feedLabel: String
+        get() = when {
+            showingDynamics -> "动态"
+            category == SpaceCategory.Opuses -> "图文"
+            else -> "视频"
+        }
 }
 
 @Immutable
 data class SpaceHeaderUiState(
     val profile: SpaceProfile,
     val bannerUrl: String?,
-    val isLogin: Boolean = false,
-    val isSelf: Boolean = false
-)
-
-@Immutable
-data class SpaceArchiveUiState(
-    val videos: List<SpaceVideo> = emptyList(),
-    val orders: List<SpaceOrderOption> = DEFAULT_ORDERS,
-    val selectedOrder: String = SPACE_DEFAULT_ORDER,
-    val hasMore: Boolean = false,
-    val isRefreshing: Boolean = false,
-    val isLoadingMore: Boolean = false,
-    val message: String? = null,
-    val loadMoreError: String? = null
+    val isLogin: Boolean,
+    val isSelf: Boolean,
+    val nightBannerUrl: String? = null,
+    val updatingRelation: Boolean = false
 ) {
-    val canLoadMore: Boolean
-        get() = hasMore &&
-                !isRefreshing &&
-                !isLoadingMore &&
-                loadMoreError.isNullOrBlank() &&
-                videos.isNotEmpty()
-
-    val showEmpty: Boolean
-        get() = videos.isEmpty() &&
-                !isRefreshing &&
-                message.isNullOrBlank()
+    val canModify: Boolean get() = isLogin && !isSelf && profile.mid > 0 && !updatingRelation
 }
 
 @Immutable
-data class SpaceDynamicUiState(
-    val items: List<DynamicItem> = emptyList(),
-    val historyOffset: String = "",
-    val page: Int = 1,
+data class SpaceFeed<T>(
+    val items: List<T> = emptyList(),
     val hasMore: Boolean = false,
-    val isRefreshing: Boolean = false,
-    val isLoadingMore: Boolean = false,
-    val message: String? = null,
-    val loadMoreError: String? = null
+    val loading: Boolean = false,
+    val error: String? = null
 ) {
-    val canLoadMore: Boolean
-        get() = hasMore &&
-                !isRefreshing &&
-                !isLoadingMore &&
-                loadMoreError.isNullOrBlank() &&
-                items.isNotEmpty()
-
-    val showEmpty: Boolean
-        get() = items.isEmpty() &&
-                !isRefreshing &&
-                message.isNullOrBlank()
+    val canAutoLoad: Boolean get() = hasMore && !loading && error == null
 }
 
-internal data class SpaceOrderState(
-    val orders: List<SpaceOrderOption>,
-    val selectedOrder: String
-)
+// toList() exposes an immutable snapshot while appends share the unchanged pages.
+internal class SpacePages<T, K>(private val key: (T) -> K) {
+    private val seen = HashSet<K>()
+    private val items = mutableStateListOf<T>()
 
-internal fun resolveSpaceOrderState(
-    nextOrders: List<SpaceOrderOption>,
-    preferred: String
-): SpaceOrderState {
-    val orders = nextOrders.ifEmpty { DEFAULT_ORDERS }
-    return SpaceOrderState(
-        orders = orders,
-        selectedOrder = orders.firstOrNull { it.value == preferred }?.value
-            ?: orders.first().value
-    )
+    fun reset() {
+        seen.clear()
+        items.clear()
+    }
+
+    fun accept(page: List<T>, hasMore: Boolean): SpaceFeed<T> {
+        val fresh = page.filter { seen.add(key(it)) }
+        if (fresh.isNotEmpty()) items.addAll(fresh)
+        return SpaceFeed(items = items.toList(), hasMore = hasMore && fresh.isNotEmpty())
+    }
 }

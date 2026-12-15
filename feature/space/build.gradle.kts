@@ -23,6 +23,10 @@ android {
     buildFeatures {
         compose = true
     }
+
+    testOptions {
+        targetSdk = 36
+    }
 }
 
 dependencies {
@@ -31,12 +35,11 @@ dependencies {
     implementation(project(":core:dynamic"))
     implementation(project(":core:common"))
     implementation(project(":core:designsystem"))
+    implementation(project(":feature:comment"))
 
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
-    implementation(libs.room.runtime)
-    implementation(libs.room.ktx)
-    ksp(libs.room.compiler)
+    implementation(libs.androidx.activity.compose)
 
     implementation(platform(libs.androidx.compose.bom))
     debugImplementation(libs.androidx.compose.ui.tooling)
@@ -47,4 +50,12 @@ dependencies {
     implementation(libs.navigation.compose)
 
     implementation(libs.coil.compose)
+
+    testImplementation(libs.junit)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
+    androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.espresso.core)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
 }

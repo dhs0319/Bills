@@ -439,6 +439,7 @@ fun AppNavHost(
             }
             spaceScreen(
                 onBack = { rootNavController.popBackStack() },
+                onOpenSpace = rootNavController::navigateToSpace,
                 onOpenVideo = openVideo,
                 onOpenDynamic = { opusId ->
                     rootNavController.navigateToDynamicDetail(opusId)

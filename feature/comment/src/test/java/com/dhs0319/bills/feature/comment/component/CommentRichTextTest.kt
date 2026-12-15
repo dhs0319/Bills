@@ -8,6 +8,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CommentRichTextTest {
+    @Test fun previewBoundsIncludeBlankLinesAndIgnoreHiddenParagraphs() {
+        val text = "一\n\n三\n四\n五\n" + "很长的正文".repeat(1000)
+        assertEquals("一\n\n三\n四\n五", text.take(text.previewEnd(5)))
+        assertEquals("一\n", text.take(text.previewEnd(2)))
+        assertEquals(0, "\n后文".previewEnd(1))
+        assertEquals(3, "一\n二".previewEnd(2))
+        assertEquals(1, "一\n".previewEnd(1))
+    }
+
     @Test fun `ordinary colons and invalid time values reuse the original annotated text`() {
         val text = AnnotatedString("注意：明天再看，比例 1:60，署名：小明")
         assertSame(text, annotateCommentTimestamps(text, Color.Blue))

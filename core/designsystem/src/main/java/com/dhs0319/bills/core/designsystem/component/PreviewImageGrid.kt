@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -74,7 +75,9 @@ data class PreviewImage(
 @Composable
 fun PreviewImageGrid(
     images: List<PreviewImage>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    singleImageWidthFraction: Float = 0.72f,
+    imageShape: Shape = MaterialTheme.shapes.large
 ) {
     if (images.isEmpty()) return
 
@@ -95,9 +98,10 @@ fun PreviewImageGrid(
                     PreviewGridItem(
                         image = images[index],
                         single = images.size == 1,
+                        shape = imageShape,
                         onClick = { previewIdx = index },
                         modifier = if (images.size == 1) {
-                            Modifier.fillMaxWidth(0.72f)
+                            Modifier.fillMaxWidth(singleImageWidthFraction)
                         } else {
                             Modifier.weight(1f)
                         }
@@ -125,6 +129,7 @@ fun PreviewImageGrid(
 private fun PreviewGridItem(
     image: PreviewImage,
     single: Boolean,
+    shape: Shape,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -134,10 +139,10 @@ private fun PreviewGridItem(
         contentDescription = "图片",
         modifier = modifier
             .aspectRatio(ratio)
-            .clip(MaterialTheme.shapes.large)
+            .clip(shape)
             .clickable(onClick = onClick),
         contentScale = ContentScale.Crop,
-        variant = BiliImageVariant.PreviewThumb
+        variant = if (single) BiliImageVariant.PreviewThumb else BiliImageVariant.GridThumb
     )
 }
 

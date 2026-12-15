@@ -59,7 +59,11 @@ data class DynamicItem(
     val trackId: String?,
     val reportFlowData: String?,
     val canOpen: Boolean,
-    val emotes: List<CommentEmote> = emptyList()
+    val emotes: List<CommentEmote> = emptyList(),
+    val topTag: String? = null,
+    val topic: String? = null,
+    val commentPreview: String? = null,
+    val mentions: List<CommentUser> = emptyList()
 )
 
 @Immutable
@@ -95,8 +99,8 @@ sealed interface DynamicBody {
         val text: String?,
         val title: String,
         val cover: String?,
-        val subTitle: String?,
-        val badge: String?
+        val badge: String?,
+        val coverTexts: List<String> = emptyList()
     ) : DynamicBody
 
     @Immutable
@@ -135,7 +139,10 @@ data class DynamicForwardItem(
     val title: String?,
     val cover: String?,
     val badge: String?,
-    val emotes: List<CommentEmote> = emptyList()
+    val emotes: List<CommentEmote> = emptyList(),
+    val authorMid: Long = 0L,
+    val coverTexts: List<String> = emptyList(),
+    val mentions: List<CommentUser> = emptyList()
 )
 
 @Immutable

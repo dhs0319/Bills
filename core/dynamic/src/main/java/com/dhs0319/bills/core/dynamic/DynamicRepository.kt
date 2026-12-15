@@ -5,6 +5,7 @@ import com.bapis.bilibili.app.dynamic.v1.DynRedReq
 import com.bapis.bilibili.app.dynamic.v1.TabOffset
 import com.bapis.bilibili.app.dynamic.v2.AdParam
 import com.bapis.bilibili.app.dynamic.v2.Config
+import com.bapis.bilibili.app.dynamic.v2.Description
 import com.bapis.bilibili.app.dynamic.v2.DynAllPersonalReply
 import com.bapis.bilibili.app.dynamic.v2.DynAllPersonalReq
 import com.bapis.bilibili.app.dynamic.v2.DynAllReply
@@ -13,6 +14,7 @@ import com.bapis.bilibili.app.dynamic.v2.DynSpaceReq
 import com.bapis.bilibili.app.dynamic.v2.DynSpaceRsp
 import com.bapis.bilibili.app.dynamic.v2.DynamicItem
 import com.bapis.bilibili.app.dynamic.v2.FeedSortOptionReq
+import com.bapis.bilibili.app.dynamic.v2.LocalIconType
 import com.bapis.bilibili.app.dynamic.v2.ModuleAuthor
 import com.bapis.bilibili.app.dynamic.v2.ModuleDesc
 import com.bapis.bilibili.app.dynamic.v2.ModuleOpusSummary
@@ -20,6 +22,7 @@ import com.bapis.bilibili.app.dynamic.v2.ModuleStat
 import com.bapis.bilibili.app.dynamic.v2.MdlDynArchive
 import com.bapis.bilibili.app.dynamic.v2.MdlDynArticle
 import com.bapis.bilibili.app.dynamic.v2.MdlDynDraw
+import com.bapis.bilibili.app.dynamic.v2.MdlDynDrawItem
 import com.bapis.bilibili.app.dynamic.v2.MdlDynForward
 import com.bapis.bilibili.app.dynamic.v2.MdlDynLive
 import com.bapis.bilibili.app.dynamic.v2.MdlDynLiveRcmd
@@ -144,7 +147,7 @@ class DynamicRepository @Inject constructor(
         page: Int,
         historyOffset: String = "",
         from: String = "space"
-    ): DynamicPage {
+    ): DynamicPage = withContext(Dispatchers.Default) {
         val req = DynSpaceReq.newBuilder()
             .setHostUid(hostUid)
             .setHistoryOffset(historyOffset)
@@ -155,20 +158,19 @@ class DynamicRepository @Inject constructor(
         val reply = grpcClient.call(
             endpoint = SPACE_ENDPOINT,
             requestBytes = req.toByteArray(),
-            parser = DynSpaceRsp.parser()
+            parser = DynSpaceRsp.parser(),
+            cancelWithCaller = true
         )
-        return withContext(Dispatchers.Default) {
-            DynamicPage(
-                items = reply.listList.mapNotNull(::mapItem),
-                upList = null,
-                cursor = DynamicCursor(
-                    historyOffset = reply.historyOffset,
-                    page = page + 1
-                ),
-                hasMore = reply.hasMore,
-                updateNum = 0L
-            )
-        }
+        DynamicPage(
+            items = reply.listList.mapNotNull { mapItem(it, forSpace = true) },
+            upList = null,
+            cursor = DynamicCursor(
+                historyOffset = reply.historyOffset,
+                page = page + 1
+            ),
+            hasMore = reply.hasMore,
+            updateNum = 0L
+        )
     }
 
     private fun mapDetail(opus: com.bapis.bilibili.app.dynamic.v2.OpusItem): DynamicDetail {
@@ -279,7 +281,7 @@ class DynamicRepository @Inject constructor(
     ): DynamicPage {
         val list = reply.dynamicList
         return DynamicPage(
-            items = list.listList.mapNotNull(::mapItem),
+            items = list.listList.mapNotNull { mapItem(it, forSpace = false) },
             upList = mapUpList(reply),
             cursor = DynamicCursor(
                 historyOffset = list.historyOffset,
@@ -315,7 +317,7 @@ class DynamicRepository @Inject constructor(
         )
     }
 
-    private fun mapItem(item: DynamicItem): DynamicFeedItem? {
+    private fun mapItem(item: DynamicItem, forSpace: Boolean): DynamicFeedItem? {
         val extend = item.extend
         val id = extend.dynIdStr.ifBlank { return null }
         val author = item.modulesList.firstNotNullOfOrNull { module ->
@@ -336,15 +338,35 @@ class DynamicRepository @Inject constructor(
                 else -> null
             }
         }
-        val desc = mapPrimaryText(item) ?: mapExtendDesc(item)
-        val stat = item.modulesList.firstNotNullOfOrNull { module ->
+        val primaryText = mapPrimaryText(item)
+        val desc = primaryText ?: mapExtendDesc(item)
+        var stat: DynamicStats? = null
+        var topTag: String? = null
+        var topic: String? = null
+        var comment: String? = null
+        for (module in item.modulesList) {
             when {
-                module.hasModuleStat() -> mapStats(module.moduleStat)
-                module.hasModuleStatForward() -> mapStats(module.moduleStatForward)
-                else -> null
+                module.hasModuleStat() -> stat = mapStats(module.moduleStat)
+                module.hasModuleStatForward() && stat == null -> stat = mapStats(module.moduleStatForward)
+                !forSpace -> continue
+                module.hasModuleTopTag() -> topTag = module.moduleTopTag.tagName.blankToNull() ?: topTag
+                module.hasModuleAuthor() && module.moduleAuthor.isTop && topTag == null -> topTag = "置顶"
+                module.hasModuleTopic() -> topic = module.moduleTopic.name.blankToNull() ?: topic
+                module.hasModuleTopicBrief() && topic == null -> topic = module.moduleTopicBrief.topic.topicName.blankToNull()
+                module.hasModuleComment() && comment == null -> {
+                    val preview = module.moduleComment.cmtshowitemList.firstOrNull { it.comment.isNotBlank() }
+                    if (preview != null) {
+                        comment = if (preview.uname.isBlank()) preview.comment else "${preview.uname}：${preview.comment}"
+                    }
+                }
+                module.hasModuleInteraction() && comment == null -> {
+                    comment = module.moduleInteraction.interactionitemList
+                        .firstOrNull { it.iconType == LocalIconType.local_icon_comment }
+                        ?.descList?.joinText { it.text }
+                }
             }
         }
-        val summary = mapDynamicSummary(item)
+        val summary = mapDynamicSummary(item, primaryText, desc, forSpace)
         val spaceRoute = author?.mid?.takeIf { it > 0L }?.let { mid ->
             SpaceRoute(mid = mid, name = author.name)
         }
@@ -365,7 +387,11 @@ class DynamicRepository @Inject constructor(
             trackId = extend.trackId.blankToNull(),
             reportFlowData = extend.reportMetricData.blankToNull(),
             canOpen = summary.videoTarget != null || summary.liveRoute != null,
-            emotes = mapPrimaryEmotes(item)
+            emotes = mapPrimaryEmotes(item),
+            topTag = topTag,
+            topic = topic,
+            commentPreview = comment,
+            mentions = if (forSpace) item.mentionedUsers() else emptyList()
         )
     }
 
@@ -384,24 +410,17 @@ class DynamicRepository @Inject constructor(
     private fun mapDescText(desc: ModuleDesc): String? {
         val text = desc.text.blankToNull()
         if (text != null) return text
-        return desc.descList.joinToString("") { it.text }.blankToNull()
+        return desc.descList.descriptionText()
     }
 
-    private fun mapDescEmotes(desc: ModuleDesc): List<CommentEmote> {
-        return desc.descList.mapNotNull { description ->
-            if (description.type.number != 9 && description.emojiType.number == 0) return@mapNotNull null
-            val text = description.text.ifBlank { description.origText }.blankToNull() ?: return@mapNotNull null
-            val url = description.iconUrl.blankToNull()?.httpsImageUrlOrNull() ?: return@mapNotNull null
-            CommentEmote(
-                text = text,
-                url = url,
-                size = description.emojiSize.toLong().takeIf { it > 0L } ?: 1L
-            )
-        }.distinctBy(CommentEmote::text)
+    private fun mapDescriptionEmote(description: Description): CommentEmote? {
+        if (description.type.number != 9 && description.emojiType.number == 0) return null
+        val text = description.text.ifBlank { description.origText }.blankToNull() ?: return null
+        val url = description.iconUrl.blankToNull()?.httpsImageUrlOrNull() ?: return null
+        return CommentEmote(text, url, description.emojiSize.toLong().takeIf { it > 0L } ?: 1L)
     }
 
     private fun mapTextNodeEmote(node: TextNode): CommentEmote? {
-        if (node.nodeType.number != 2 && !node.hasEmote()) return null
         if (!node.hasEmote()) return null
         val emote = node.emote
         val text = node.rawText.blankToNull()
@@ -415,59 +434,70 @@ class DynamicRepository @Inject constructor(
         )
     }
 
-    private fun mapTextNodeEmotes(nodes: List<TextNode>): List<CommentEmote> {
-        return nodes.mapNotNull(::mapTextNodeEmote).distinctBy(CommentEmote::text)
-    }
-
     private fun mapTextNodes(nodes: List<TextNode>): RichText {
         return RichText(
-            text = nodes.joinToString("") { it.rawText }.blankToNull(),
-            emotes = mapTextNodeEmotes(nodes)
+            text = nodes.joinText { it.rawText },
+            emotes = nodes.mapNotNull(::mapTextNodeEmote).distinctBy(CommentEmote::text)
         )
     }
 
     private fun mapPrimaryEmotes(item: DynamicItem): List<CommentEmote> {
-        val moduleEmotes = item.modulesList.flatMap { module ->
+        // Deduplicate across modules in display order. Most posts have no emotes.
+        var emotes: MutableMap<String, CommentEmote>? = null
+        fun collect(emote: CommentEmote?) {
+            if (emote == null) return
+            val found = emotes ?: mutableMapOf<String, CommentEmote>().also { emotes = it }
+            found.putIfAbsent(emote.text, emote)
+        }
+        for (module in item.modulesList) {
             when {
-                module.hasModuleDesc() -> mapDescEmotes(module.moduleDesc)
-                module.hasModuleParagraph() -> mapTextNodeEmotes(module.moduleParagraph.paragraph.text.nodesList)
-                module.hasModuleOpusSummary() -> {
-                    mapTextNodeEmotes(module.moduleOpusSummary.title.text.nodesList) +
-                        mapTextNodeEmotes(module.moduleOpusSummary.summary.text.nodesList)
+                module.hasModuleDesc() -> module.moduleDesc.descList.forEach { collect(mapDescriptionEmote(it)) }
+                module.hasModuleParagraph() -> module.moduleParagraph.paragraph.text.nodesList.forEach {
+                    collect(mapTextNodeEmote(it))
                 }
-                else -> emptyList()
+                module.hasModuleOpusSummary() -> {
+                    val opus = module.moduleOpusSummary
+                    opus.title.text.nodesList.forEach { collect(mapTextNodeEmote(it)) }
+                    opus.summary.text.nodesList.forEach { collect(mapTextNodeEmote(it)) }
+                }
             }
-        }.distinctBy(CommentEmote::text)
-        if (moduleEmotes.isNotEmpty()) return moduleEmotes
-        return item.extend.descList.mapNotNull { description ->
-            if (description.type.number != 9 && description.emojiType.number == 0) return@mapNotNull null
-            val text = description.text.ifBlank { description.origText }.blankToNull() ?: return@mapNotNull null
-            val url = description.iconUrl.blankToNull()?.httpsImageUrlOrNull() ?: return@mapNotNull null
-            CommentEmote(text = text, url = url, size = description.emojiSize.toLong().takeIf { it > 0L } ?: 1L)
-        }.distinctBy(CommentEmote::text)
+        }
+        if (emotes == null) item.extend.descList.forEach { collect(mapDescriptionEmote(it)) }
+        return emotes?.values?.toList().orEmpty()
     }
 
-    private fun mapExtendDesc(item: DynamicItem): String? {
-        return item.extend.descList.joinToString("") { it.text }.blankToNull()
+    private inline fun <T> List<T>.joinText(value: (T) -> String): String? = when (size) {
+        0 -> null
+        1 -> value(first()).blankToNull()
+        else -> buildString { for (part in this@joinText) append(value(part)) }.blankToNull()
     }
+
+    private fun List<Description>.descriptionText(): String? = joinText { it.text.ifEmpty { it.origText } }
+
+    private fun List<TextNode>.paragraphText(): String? = joinText { it.rawText.ifEmpty { it.link.showText.words } }
+
+    private fun mapExtendDesc(item: DynamicItem): String? =
+        item.extend.descList.descriptionText() ?: item.extend.descTextOpus.nodesList.paragraphText()
 
     private fun mapOpusSummaryTitle(summary: ModuleOpusSummary): String? {
-        return summary.title.text.nodesList.joinToString("") { it.rawText }.blankToNull()
+        return summary.title.text.nodesList.paragraphText()
     }
 
     private fun mapOpusSummaryText(summary: ModuleOpusSummary): String? {
         val title = mapOpusSummaryTitle(summary)
-        val text = summary.summary.text.nodesList.joinToString("") { it.rawText }.blankToNull()
-        return listOfNotNull(title, text).joinToString("\n").blankToNull()
+        val text = summary.summary.text.nodesList.paragraphText()
+        return when {
+            title == null -> text
+            text == null -> title
+            else -> "$title\n$text"
+        }
     }
 
     private fun mapPrimaryText(item: DynamicItem): String? {
         return item.modulesList.firstNotNullOfOrNull { module ->
             when {
                 module.hasModuleDesc() -> mapDescText(module.moduleDesc)
-                module.hasModuleParagraph() -> module.moduleParagraph.paragraph.text.nodesList
-                    .let(::mapTextNodes)
-                    .text
+                module.hasModuleParagraph() -> module.moduleParagraph.paragraph.text.nodesList.paragraphText()
                 module.hasModuleOpusSummary() -> mapOpusSummaryText(module.moduleOpusSummary)
                 else -> null
             }
@@ -482,7 +512,9 @@ class DynamicRepository @Inject constructor(
         )
     }
 
-    private fun mapDynamicSummary(item: DynamicItem): DynamicSummary {
+    private fun mapDynamicSummary(
+        item: DynamicItem, primaryText: String?, desc: String?, forSpace: Boolean
+    ): DynamicSummary {
         val dynamicModule = item.modulesList.firstOrNull { it.hasModuleDynamic() }?.moduleDynamic
         if (dynamicModule == null) {
             val opusSummary = item.modulesList.firstOrNull { it.hasModuleOpusSummary() }?.moduleOpusSummary
@@ -490,9 +522,11 @@ class DynamicRepository @Inject constructor(
             if (opusSummary != null) {
                 val title = mapOpusSummaryTitle(opusSummary)
                 val summary = mapOpusSummaryText(opusSummary)
+                val images = mapImages(opusSummary.coversList)
                 return DynamicSummary(
-                    body = DynamicBody.Text(summary.orEmpty()),
-                    title = title
+                    body = if (images.isEmpty()) DynamicBody.Text(summary.orEmpty()) else DynamicBody.Draw(summary, images),
+                    title = title,
+                    cover = images.firstOrNull()?.url
                 )
             }
             return DynamicSummary(
@@ -501,9 +535,9 @@ class DynamicRepository @Inject constructor(
         }
         return when {
             dynamicModule.hasDynArchive() -> mapArchive(dynamicModule.dynArchive, item)
-            dynamicModule.hasDynDraw() -> mapDraw(dynamicModule.dynDraw, item)
+            dynamicModule.hasDynDraw() -> mapDraw(dynamicModule.dynDraw, item, primaryText, desc)
             dynamicModule.hasDynArticle() -> mapArticle(dynamicModule.dynArticle, item)
-            dynamicModule.hasDynForward() -> mapForward(dynamicModule.dynForward, item)
+            dynamicModule.hasDynForward() -> mapForward(dynamicModule.dynForward, desc, item.extend.origDescList, forSpace)
             dynamicModule.hasDynCommonLive() -> mapLive(dynamicModule.dynCommonLive, item)
             dynamicModule.hasDynLiveRcmd() -> mapLiveRcmd(dynamicModule.dynLiveRcmd, item)
             dynamicModule.hasDynUgcSeason() -> mapUgcSeason(dynamicModule.dynUgcSeason, item)
@@ -526,10 +560,9 @@ class DynamicRepository @Inject constructor(
                 text = mapExtendDesc(item),
                 title = archive.title.ifBlank { "视频动态" },
                 cover = cover,
-                subTitle = archive.coverLeftText1.blankToNull()
-                    ?: archive.coverLeftText2.blankToNull()
-                    ?: archive.coverLeftText3.blankToNull(),
-                badge = badge
+                badge = badge,
+                coverTexts = listOf(archive.coverLeftText1, archive.coverLeftText2, archive.coverLeftText3)
+                    .filter(String::isNotBlank).distinct()
             ),
             title = archive.title.blankToNull(),
             cover = cover,
@@ -539,11 +572,8 @@ class DynamicRepository @Inject constructor(
         )
     }
 
-    private fun mapDraw(
-        draw: MdlDynDraw,
-        item: DynamicItem
-    ): DynamicSummary {
-        val images = draw.itemsList.mapNotNull { image ->
+    private fun mapImages(items: List<MdlDynDrawItem>): List<DynamicImage> {
+        return items.mapNotNull { image ->
             image.src.blankToNull().httpsImageUrlOrNull()?.let { url ->
                 DynamicImage(
                     url = url,
@@ -552,17 +582,25 @@ class DynamicRepository @Inject constructor(
                 )
             }
         }
-        val cover = images.firstOrNull()?.url
+    }
+
+    private fun mapDraw(
+        draw: MdlDynDraw,
+        item: DynamicItem,
+        primaryText: String?,
+        desc: String?
+    ): DynamicSummary {
         val opusSummary = item.modulesList.firstOrNull { it.hasModuleOpusSummary() }?.moduleOpusSummary
             ?: item.extend.takeIf { it.hasOpusSummary() }?.opusSummary
-        val text = mapPrimaryText(item) ?: mapExtendDesc(item)
+        val images = mapImages(draw.itemsList.ifEmpty { opusSummary?.coversList.orEmpty() })
+        val text = primaryText ?: opusSummary?.let(::mapOpusSummaryText) ?: desc
         return DynamicSummary(
             body = DynamicBody.Draw(
                 text = text,
                 images = images
             ),
             title = opusSummary?.let(::mapOpusSummaryTitle) ?: text,
-            cover = cover
+            cover = images.firstOrNull()?.url
         )
     }
 
@@ -595,10 +633,9 @@ class DynamicRepository @Inject constructor(
                 text = mapExtendDesc(item),
                 title = season.title.ifBlank { "视频合集" },
                 cover = cover,
-                subTitle = season.coverLeftText1.blankToNull()
-                    ?: season.coverLeftText2.blankToNull()
-                    ?: season.coverLeftText3.blankToNull(),
-                badge = badge
+                badge = badge,
+                coverTexts = listOf(season.coverLeftText1, season.coverLeftText2, season.coverLeftText3)
+                    .filter(String::isNotBlank).distinct()
             ),
             title = season.title.blankToNull(),
             cover = cover,
@@ -683,100 +720,57 @@ class DynamicRepository @Inject constructor(
 
     private fun mapForward(
         forward: MdlDynForward,
-        item: DynamicItem
+        desc: String?,
+        originalDescriptions: List<Description>,
+        forSpace: Boolean
     ): DynamicSummary {
         val origin = forward.item
-        val originAuthor = origin.modulesList.firstNotNullOfOrNull { module ->
+        val author = origin.modulesList.firstNotNullOfOrNull { module ->
             when {
-                module.hasModuleAuthor() -> module.moduleAuthor.author.name.blankToNull()
-                module.hasModuleAuthorForward() -> module.moduleAuthorForward.titleList
-                    .joinToString("") { it.text }
-                    .blankToNull()
+                module.hasModuleAuthor() -> {
+                    val info = module.moduleAuthor
+                    SpaceRoute(info.mid.takeIf { it > 0 } ?: info.author.mid, info.author.name.blankToNull())
+                }
+                module.hasModuleAuthorForward() -> {
+                    val info = module.moduleAuthorForward
+                    SpaceRoute(info.uid, info.titleList.joinToString("") { it.text }.blankToNull())
+                }
                 else -> null
             }
         }
-        val originDesc = origin.modulesList.firstNotNullOfOrNull { module ->
-            when {
-                module.hasModuleDesc() -> mapDescText(module.moduleDesc)
-                module.hasModuleOpusSummary() -> mapOpusSummaryText(module.moduleOpusSummary)
-                else -> null
-            }
-        } ?: mapExtendDesc(origin)
-        val originEmotes = origin.modulesList.firstNotNullOfOrNull { module ->
-            when {
-                module.hasModuleDesc() -> mapDescEmotes(module.moduleDesc).takeIf { it.isNotEmpty() }
-                module.hasModuleParagraph() -> mapTextNodeEmotes(module.moduleParagraph.paragraph.text.nodesList)
-                    .takeIf { it.isNotEmpty() }
-                module.hasModuleOpusSummary() -> (
-                    mapTextNodeEmotes(module.moduleOpusSummary.title.text.nodesList) +
-                        mapTextNodeEmotes(module.moduleOpusSummary.summary.text.nodesList)
-                    ).takeIf { it.isNotEmpty() }
-                else -> null
-            }
-        }.orEmpty().ifEmpty {
-            origin.extend.descList.mapNotNull { description ->
-                if (description.type.number != 9 && description.emojiType.number == 0) return@mapNotNull null
-                val text = description.text.ifBlank { description.origText }.blankToNull() ?: return@mapNotNull null
-                val url = description.iconUrl.blankToNull()?.httpsImageUrlOrNull() ?: return@mapNotNull null
-                CommentEmote(text = text, url = url, size = description.emojiSize.toLong().takeIf { it > 0L } ?: 1L)
-            }.distinctBy(CommentEmote::text)
-        }
+        val originDesc = mapPrimaryText(origin) ?: mapExtendDesc(origin) ?: originalDescriptions.descriptionText()
         val originDynamic = origin.modulesList.firstOrNull { it.hasModuleDynamic() }?.moduleDynamic
-        val originTitle = when {
-            originDynamic?.hasDynArchive() == true -> originDynamic.dynArchive.title.blankToNull()
-            originDynamic?.hasDynArticle() == true -> originDynamic.dynArticle.title.blankToNull()
-            originDynamic?.hasDynCommonLive() == true -> originDynamic.dynCommonLive.title.blankToNull()
+        // Reuse the original media mapping without recursing into nested forwards.
+        val media = when {
+            originDynamic?.hasDynArchive() == true -> mapArchive(originDynamic.dynArchive, origin)
+            originDynamic?.hasDynChargingArchive() == true -> mapArchive(originDynamic.dynChargingArchive.archiveInfo, origin)
+            originDynamic?.hasDynUgcSeason() == true -> mapUgcSeason(originDynamic.dynUgcSeason, origin)
+            originDynamic?.hasDynArticle() == true -> mapArticle(originDynamic.dynArticle, origin)
+            originDynamic?.hasDynCommonLive() == true -> mapLive(originDynamic.dynCommonLive, origin)
             else -> null
         }
-        val originCover = when {
-            originDynamic?.hasDynArchive() == true -> originDynamic.dynArchive.cover.blankToNull().httpsImageUrlOrNull()
-            originDynamic?.hasDynArticle() == true -> originDynamic.dynArticle.coversList.firstOrNull().blankToNull().httpsImageUrlOrNull()
-            originDynamic?.hasDynDraw() == true -> originDynamic.dynDraw.itemsList.firstOrNull()?.src.blankToNull().httpsImageUrlOrNull()
-            originDynamic?.hasDynCommonLive() == true -> originDynamic.dynCommonLive.cover.blankToNull().httpsImageUrlOrNull()
-            else -> null
-        }
-        val originBadge = when {
-            originDynamic?.hasDynArchive() == true -> originDynamic.dynArchive.badgeCategoryList
-                .firstNotNullOfOrNull { it.text.blankToNull() }
-            originDynamic?.hasDynArticle() == true -> originDynamic.dynArticle.label.blankToNull()
-            originDynamic?.hasDynCommonLive() == true -> originDynamic.dynCommonLive.badge.text.blankToNull()
-            else -> null
-        }
+        val originCover = media?.cover ?: originDynamic?.dynDraw?.itemsList?.firstOrNull()?.src
+            .blankToNull().httpsImageUrlOrNull()
         return DynamicSummary(
             body = DynamicBody.Forward(
-                text = mapPrimaryText(item) ?: mapExtendDesc(item),
+                text = desc,
                 origin = DynamicForwardItem(
-                    authorName = originAuthor,
+                    authorName = author?.name ?: origin.extend.upName.blankToNull(),
+                    authorMid = author?.mid?.takeIf { it > 0 } ?: origin.extend.uid.coerceAtLeast(0L),
                     bodyText = originDesc,
-                    title = originTitle,
+                    title = media?.title,
                     cover = originCover,
-                    badge = originBadge,
-                    emotes = originEmotes
+                    badge = media?.badge,
+                    emotes = mapPrimaryEmotes(origin),
+                    coverTexts = (media?.body as? DynamicBody.Archive)?.coverTexts.orEmpty(),
+                    mentions = if (forSpace) origin.mentionedUsers(originalDescriptions) else emptyList()
                 )
             ),
-            title = originTitle,
+            title = media?.title,
             cover = originCover,
-            badge = originBadge,
-            videoTarget = if (originDynamic?.hasDynArchive() == true) {
-                resolveArchiveTarget(originDynamic.dynArchive, origin)
-            } else {
-                null
-            },
-            liveRoute = if (originDynamic?.hasDynCommonLive() == true) {
-                val live = originDynamic.dynCommonLive
-                live.id.takeIf { it > 0L }?.let { roomId ->
-                    LiveRoute(
-                        roomId = roomId,
-                        title = live.title.blankToNull(),
-                        cover = live.cover.blankToNull().httpsImageUrlOrNull(),
-                        ownerName = origin.extend.upName.blankToNull(),
-                        onlineText = live.coverLabel.blankToNull(),
-                        jumpFrom = LiveRouteTool.JUMP_FROM_HOME_RECOMMEND
-                    )
-                }
-            } else {
-                null
-            }
+            badge = media?.badge,
+            videoTarget = media?.videoTarget,
+            liveRoute = media?.liveRoute
         )
     }
 
