@@ -3,6 +3,7 @@ package com.dhs0319.bills.core.playback
 import androidx.media3.common.Player
 import com.dhs0319.bills.core.model.DanmakuSessionState
 import com.dhs0319.bills.core.model.PlaybackProgress
+import com.dhs0319.bills.core.model.SpacePlaylist
 import com.dhs0319.bills.core.model.StreamPlaybackTarget
 import com.dhs0319.bills.core.model.VideoPlaybackState
 import com.dhs0319.bills.core.model.VideoSleepTimerState
@@ -23,8 +24,10 @@ interface VideoPlaybackController {
 
     fun openVideo(target: VideoTarget, audioOnly: Boolean = false)
     fun playWatchLater(tab: WatchLaterTab, asc: Boolean, page: WatchLaterPage): VideoTarget?
+    fun playSpacePlaylist(playlist: SpacePlaylist): VideoTarget?
     fun selectWatchLater(index: Int)
-    fun loadMoreWatchLater()
+    suspend fun toggleQueueOrder(): Boolean
+    fun loadMoreWatchLater(previous: Boolean = false)
     fun play()
     fun pause()
     fun setSleepTimer(minutes: Int, isCustom: Boolean = false)

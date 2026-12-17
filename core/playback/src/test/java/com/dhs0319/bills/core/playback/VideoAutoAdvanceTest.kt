@@ -175,6 +175,15 @@ class VideoAutoAdvanceTest {
     }
 
     @Test
+    fun timeSortedQueueAdvancesInDisplayOrderUnlessAnOrderChangeIsPending() {
+        val next = VideoTarget.Ugc(aid = 4L, cid = 99L)
+        val queue = WatchLaterQueueState(listOf(queueItem(target), queueItem(next)), 0, true, oldestFirst = true)
+        assertEquals(next, nextVideoTarget(target, ended, queue = queue))
+        assertNull(nextVideoTarget(target, ended, queue = queue.copy(sorting = true)))
+        assertNull(nextVideoTarget(target, ended, queue = queue.copy(items = queue.items.reversed(), index = 1)))
+    }
+
+    @Test
     fun watchLaterNeverFallsBackToPartsAtTheEndOrDuringPagination() {
         val queue = WatchLaterQueueState(listOf(queueItem(target)), 0, false)
         assertNull(nextVideoTarget(target, ended, queue = queue))

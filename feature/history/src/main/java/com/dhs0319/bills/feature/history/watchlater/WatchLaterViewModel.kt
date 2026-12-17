@@ -1,5 +1,6 @@
 package com.dhs0319.bills.feature.history.watchlater
 
+import androidx.compose.runtime.mutableStateListOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dhs0319.bills.core.auth.AuthRepository
@@ -63,6 +64,7 @@ class WatchLaterViewModel internal constructor(
 
     private val _uiState = MutableStateFlow(WatchLaterUiState(isLoggedIn = currentMid.value > 0L))
     internal val uiState = _uiState.asStateFlow()
+    private val buffers = mutableMapOf<WatchLaterKey, WatchLaterPages>()
     private val deletingItems = mutableSetOf<Long>()
     private val removedItems = mutableMapOf<Long, Long>()
     private val _actionMessage = MutableStateFlow<String?>(null)
@@ -75,6 +77,7 @@ class WatchLaterViewModel internal constructor(
             currentMid.collect { mid ->
                 authVersion++
                 loadJob?.cancel()
+                buffers.clear()
                 deletingItems.clear()
                 removedItems.clear()
                 _actionMessage.value = null
@@ -126,16 +129,9 @@ class WatchLaterViewModel internal constructor(
                 currentCoroutineContext().ensureActive()
                 // Deletions may have completed while this page was in flight.
                 val current = _uiState.value
-                val incoming = if (removedItems.isEmpty()) page.items else page.items.filter { item ->
-                    val removedAt = removedItems[item.aid]
-                    removedAt == null || item.addedAtSec > removedAt
-                }
-                val items = when {
-                    !append || current.items.isEmpty() -> incoming
-                    incoming.isEmpty() -> current.items
-                    else -> current.items + incoming
-                }
-                val updated = if (items === page.items) page else page.copy(items = items)
+                val buffer = if (append) buffers.getValue(key) else WatchLaterPages()
+                val updated = buffer.accept(page, removedItems)
+                if (!append) buffers[key] = buffer
                 _uiState.value = current.copy(
                     pages = current.pages + (key to updated),
                     isLoading = false,
@@ -169,13 +165,11 @@ class WatchLaterViewModel internal constructor(
                 if (version != authVersion) return@launch
                 val removedAt = maxOf(removedItems[aid] ?: Long.MIN_VALUE, item.addedAtSec)
                 removedItems[aid] = removedAt
-                _uiState.update { state ->
-                    val pages = state.pages.mapValues { (_, page) ->
-                        fun matches(video: WatchLaterItem) = video.aid == aid && video.addedAtSec <= removedAt
-                        if (page.items.none(::matches)) page else page.copy(items = page.items.filterNot(::matches))
-                    }
-                    state.copy(pages = pages)
+                val state = _uiState.value
+                val pages = state.pages.mapValues { (key, page) ->
+                    buffers.getValue(key).remove(page, aid, removedAt)
                 }
+                _uiState.value = state.copy(pages = pages)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -194,5 +188,30 @@ class WatchLaterViewModel internal constructor(
 
     private companion object {
         const val TAG = "WatchLaterViewModel"
+    }
+}
+
+// One buffer per tab and order. Published snapshots share unchanged entries across appends.
+private class WatchLaterPages {
+    private val items = mutableStateListOf<WatchLaterItem>()
+    private val keys = HashSet<String>()
+    private val cursors = hashSetOf(WatchLaterCursor())
+
+    fun accept(page: WatchLaterPage, removed: Map<Long, Long>): WatchLaterPage {
+        val fresh = page.items.filter { item ->
+            val removedAt = removed[item.aid]
+            (removedAt == null || item.addedAtSec > removedAt) && keys.add(item.key)
+        }
+        if (fresh.isNotEmpty()) items.addAll(fresh)
+        val hasMore = page.hasMore && page.items.isNotEmpty() && cursors.add(page.cursor)
+        return page.copy(items = items.toList(), hasMore = hasMore)
+    }
+
+    fun remove(page: WatchLaterPage, aid: Long, removedAt: Long): WatchLaterPage {
+        val changed = items.removeAll { item ->
+            if (item.aid != aid || item.addedAtSec > removedAt) return@removeAll false
+            keys.remove(item.key)
+        }
+        return if (changed) page.copy(items = items.toList()) else page
     }
 }

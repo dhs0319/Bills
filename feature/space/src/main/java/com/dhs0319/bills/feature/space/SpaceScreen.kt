@@ -55,6 +55,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
 import com.dhs0319.bills.core.designsystem.component.rememberHorizontalVideoCardColumnCount
@@ -63,6 +65,7 @@ import com.dhs0319.bills.core.designsystem.theme.LocalAnimations
 import com.dhs0319.bills.core.designsystem.theme.LocalAppFontScale
 import com.dhs0319.bills.core.model.LiveRoute
 import com.dhs0319.bills.core.model.SpaceCategory
+import com.dhs0319.bills.core.model.SpacePlaylist
 import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.feature.space.archive.SpaceOpusCard
@@ -89,6 +92,7 @@ private const val LoadingDelayMs = 150L
 fun SpaceScreen(
     onBack: () -> Unit,
     onOpenVideo: (VideoTarget) -> Unit,
+    onPlayAll: (SpacePlaylist) -> Unit,
     onOpenSpace: (SpaceRoute) -> Unit,
     onOpenDynamic: (String) -> Unit = {},
     onOpenLive: (LiveRoute) -> Unit = {},
@@ -97,6 +101,8 @@ fun SpaceScreen(
     viewModel: SpaceViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.onResume() }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { viewModel.cancelPlaylist() }
     val context = LocalContext.current
     LaunchedEffect(state.actionMessage) {
         state.actionMessage?.let {
@@ -106,9 +112,11 @@ fun SpaceScreen(
     }
     SpaceContent(
         state, onBack, onOpenVideo, onOpenDynamic, onOpenLive, onOpenIm, onOpenRelation,
+        onPlayAll = { viewModel.playAll(onPlayAll) },
         onOpenSpace = onOpenSpace,
         onSelectSection = viewModel::selectSection,
         onSelectOrder = viewModel::selectOrder,
+        onToggleCollectionOrder = viewModel::toggleCollectionOrder,
         onSelectCategory = viewModel::selectCategory,
         onLoadCollections = viewModel::loadCollections,
         onToggleFollow = viewModel::toggleFollow,
@@ -128,8 +136,10 @@ internal fun SpaceContent(
     onOpenIm: ((Long, String, String?) -> Unit)?,
     onOpenRelation: (Long, Int) -> Unit,
     onOpenSpace: (SpaceRoute) -> Unit,
+    onPlayAll: () -> Unit,
     onSelectSection: (SpaceSection) -> Unit,
     onSelectOrder: (String) -> Unit,
+    onToggleCollectionOrder: () -> Unit,
     onSelectCategory: (SpaceCategory) -> Unit,
     onLoadCollections: () -> Unit,
     onToggleFollow: () -> Unit,
@@ -193,7 +203,8 @@ internal fun SpaceContent(
                 onAspectRatio = { aspect = it }
             )
             var profileHeight by remember { mutableIntStateOf(0) }
-            val tabsHeight = spaceTabsHeight(state.selectedSection)
+            val showVideoActions = (state.videoCount ?: 0) > 0
+            val tabsHeight = spaceTabsHeight(state.selectedSection, state.category, showVideoActions)
             val tabsHeightPx = with(LocalDensity.current) { tabsHeight.roundToPx() }
             var returnJob by remember { mutableStateOf<Job?>(null) }
             LazyVerticalStaggeredGrid(
@@ -311,8 +322,14 @@ internal fun SpaceContent(
                     section = section,
                     category = category,
                     collections = state.collections,
+                    videoCount = state.videoCount,
+                    canPlay = state.activeVideos.items.isNotEmpty() && !state.preparingPlaylist,
+                    canResume = state.canResume,
+                    onPlayAll = onPlayAll,
                     orders = state.orders,
                     selectedOrder = state.selectedOrder,
+                    collectionAscending = state.collectionAscending,
+                    onToggleCollectionOrder = { resetIfPinned(); onToggleCollectionOrder() },
                     edge = edge,
                     onSelect = {
                         if (it == section) returnTo(0)
@@ -322,7 +339,7 @@ internal fun SpaceContent(
                         }
                     },
                     onCategory = {
-                        if (it == category) returnTo(TabsIndex)
+                        if (it.key == category.key) returnTo(TabsIndex)
                         else {
                             resetIfPinned()
                             onSelectCategory(it)

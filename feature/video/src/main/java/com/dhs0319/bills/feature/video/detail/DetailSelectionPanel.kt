@@ -53,6 +53,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.composables.icons.materialsymbols.MaterialSymbols
@@ -68,6 +70,8 @@ internal fun DetailSelectionPanel(
     modifier: Modifier = Modifier,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     showTitle: Boolean = false,
+    titleSuffix: String? = null,
+    titleAction: (@Composable () -> Unit)? = null,
     overlay: (@Composable BoxScope.(dismiss: () -> Unit) -> Unit)? = null,
     content: @Composable (close: (() -> Unit) -> Unit) -> Unit
 ) {
@@ -195,7 +199,7 @@ internal fun DetailSelectionPanel(
                     flingBehavior = flingBehavior
                 )
                 .semantics {
-                    paneTitle = title
+                    paneTitle = title + titleSuffix.orEmpty()
                     dismiss {
                         dismiss()
                         true
@@ -223,7 +227,29 @@ internal fun DetailSelectionPanel(
                         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = title,
+                                modifier = Modifier.weight(1f, fill = false),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = if (titleSuffix != null) FontWeight.SemiBold else null,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (titleSuffix != null) {
+                                Text(
+                                    text = titleSuffix,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        titleAction?.invoke()
                         IconButton(onClick = dismiss) {
                             Icon(MaterialSymbols.OutlinedFilled.Close, contentDescription = "关闭面板")
                         }

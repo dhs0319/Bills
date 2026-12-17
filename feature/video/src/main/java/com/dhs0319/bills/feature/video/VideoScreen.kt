@@ -245,6 +245,7 @@ fun VideoScreen(
                 expandWatchLaterOnOpen = expandWatchLaterOnOpen,
                 onSelectWatchLater = viewModel::selectWatchLater,
                 onLoadMoreWatchLater = viewModel::loadMoreWatchLater,
+                onToggleQueueOrder = viewModel::toggleQueueOrder,
                 loadSeasonPublishTimes = if (extras == null) loadSeasonPublishTimes else null,
                 loadPageCovers = if (extras == null) loadPageCovers else null,
                 onOpenSpace = onOpenSpace,

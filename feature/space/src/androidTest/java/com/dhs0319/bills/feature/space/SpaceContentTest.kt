@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -15,6 +16,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasProgressBarRangeInfo
@@ -71,10 +73,12 @@ class SpaceContentTest {
 
     private fun show(
         wide: Boolean = false,
+        narrow: Boolean = false,
         theme: () -> ThemeMode = { if (wide) ThemeMode.LIGHT else ThemeMode.DARK },
         retry: () -> Unit = {},
         block: () -> Unit = {},
         openOpus: (String) -> Unit = {},
+        playAll: () -> Unit = {},
         loadCollections: () -> Unit = {},
         load: () -> Unit = {}
     ) {
@@ -90,14 +94,20 @@ class SpaceContentTest {
                 LocalDensity provides density
             ) {
                 BiliTheme(ThemeConfig(themeMode = theme())) {
-                    Box(if (wide) Modifier.height(560.dp) else Modifier) {
+                    val bounds = when {
+                        wide -> Modifier.height(560.dp)
+                        narrow -> Modifier.width(280.dp)
+                        else -> Modifier
+                    }
+                    Box(bounds) {
                         SpaceContent(
                             state = data.value, onBack = {}, onOpenVideo = {}, onOpenDynamic = openOpus, onOpenLive = {},
                             onOpenIm = { _, _, _ -> }, onOpenRelation = { _, _ -> }, onOpenSpace = {},
                             onSelectSection = { data.value = data.value.copy(selectedSection = it, dynamics = SpaceFeed()) },
                             onSelectCategory = { data.value = data.value.openSubmissions(it) },
-                            onLoadCollections = loadCollections,
+                            onPlayAll = playAll, onLoadCollections = loadCollections,
                             onSelectOrder = { data.value = data.value.copy(selectedOrder = it) },
+                            onToggleCollectionOrder = { data.value = data.value.toggleCollectionOrder() },
                             onToggleFollow = {}, onToggleBlock = block, onRetry = retry, onLoadMore = load
                         )
                     }
@@ -292,6 +302,90 @@ class SpaceContentTest {
         assertEquals(initial, name.fetchSemanticsNode().boundsInRoot.top, 2f)
     }
 
+    @Test fun onlyTheVideosTabOffersServerResume() {
+        val collection = SpaceCategory.Collection(SpaceCategory.Collection.Kind.SEASON, 1, "旅行", total = 2)
+        data.value = data.value.copy(collections = SpaceFeed(listOf(collection)), resumeAid = 42L)
+        var plays = 0
+        show(playAll = { plays++ })
+        compose.onAllNodes(hasScrollToIndexAction())[0].performScrollToIndex(1)
+        val resume = compose.onNodeWithText("继续播放").assertIsDisplayed()
+        resume.performClick()
+        compose.runOnIdle { assertEquals(1, plays) }
+        compose.onNodeWithText("旅行").performClick()
+        resume.assertDoesNotExist()
+        compose.onNodeWithText("全部播放").assertIsDisplayed()
+        compose.onNodeWithText("视频").performClick()
+        resume.assertIsDisplayed()
+        compose.runOnIdle { data.value = data.value.copy(preparingPlaylist = true) }
+        resume.assertIsNotEnabled()
+        compose.runOnIdle { data.value = data.value.copy(preparingPlaylist = false, resumeAid = null) }
+        resume.assertDoesNotExist()
+        compose.onNodeWithText("全部播放").assertIsDisplayed()
+    }
+
+    @Test fun playAllUsesTheActiveCategoryAndStaysBelowTheCategories() {
+        val collection = SpaceCategory.Collection(SpaceCategory.Collection.Kind.SERIES, 8, "旅行系列", total = 34)
+        data.value = data.value.copy(collections = SpaceFeed(listOf(collection)))
+        var plays = 0
+        show(playAll = { plays++ })
+        compose.onAllNodes(hasScrollToIndexAction())[0].performScrollToIndex(1)
+        val count = compose.onNodeWithText("共640视频").assertIsDisplayed()
+        val play = compose.onNodeWithText("全部播放").assertIsDisplayed()
+        val category = compose.onNodeWithText("视频").fetchSemanticsNode().boundsInRoot
+        assertTrue(count.fetchSemanticsNode().boundsInRoot.top >= category.bottom)
+        play.performClick()
+        compose.runOnIdle { assertEquals(1, plays) }
+        compose.onNodeWithText("旅行系列").performClick()
+        count.assertDoesNotExist()
+        compose.onNodeWithText("共34视频").assertIsDisplayed()
+        play.assertIsNotEnabled()
+        compose.runOnIdle {
+            data.value = data.value.withCollectionVideos(
+                SpaceFeed(data.value.videos.items.take(2), hasMore = true, total = 35)
+            )
+        }
+        compose.onNodeWithText("共35视频").assertIsDisplayed()
+        play.performClick()
+        compose.runOnIdle { assertEquals(2, plays) }
+        compose.onNodeWithText("图文").performClick()
+        play.assertDoesNotExist()
+        compose.onNodeWithText("共35视频").assertDoesNotExist()
+        compose.onNodeWithText("旅行系列").performClick()
+        compose.onNodeWithText("共35视频").assertIsDisplayed()
+        play.assertIsNotEnabled()
+    }
+
+    @Test fun collectionSortTogglesInOneTapWithoutChangingVideoSort() {
+        val season = SpaceCategory.Collection(SpaceCategory.Collection.Kind.SEASON, 7, "旅行", total = 2)
+        data.value = data.value.copy(
+            category = season, collections = SpaceFeed(listOf(season)),
+            collectionVideos = SpaceFeed(data.value.videos.items.take(2))
+        )
+        show()
+        compose.onAllNodes(hasScrollToIndexAction())[0].performScrollToIndex(1)
+        compose.onNodeWithText("正序").assertIsDisplayed().performClick()
+        compose.onNodeWithText("共2视频").assertIsDisplayed()
+        compose.onNodeWithText("全部播放").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(2L, data.value.activeVideos.items.first().aid) }
+        compose.onNodeWithText("倒序").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(1L, data.value.activeVideos.items.first().aid) }
+        compose.onNodeWithText("视频").performClick()
+        compose.onNodeWithText("倒序").assertDoesNotExist()
+        compose.onNodeWithText("最新发布").assertIsDisplayed()
+        compose.onNodeWithText("图文").performClick()
+        compose.onNodeWithText("倒序").assertDoesNotExist()
+    }
+
+    @Test fun narrowWindowKeepsTheCountAndPlayButtonBesideCompactSorting() {
+        show(narrow = true)
+        compose.onAllNodes(hasScrollToIndexAction())[0].performScrollToIndex(1)
+        compose.onNodeWithText("共640视频").assertIsDisplayed()
+        compose.onNodeWithText("全部播放").assertIsDisplayed()
+        compose.onNodeWithContentDescription("排序，最新发布").performClick()
+        compose.onNodeWithText("最多播放").performClick()
+        compose.runOnIdle { assertEquals("click", data.value.selectedOrder) }
+    }
+
     @Test fun tabsStayReachableAndSortingSelectsTheRequestedOrder() {
         show()
         compose.onRoot().performTouchInput { swipeUp() }
@@ -357,7 +451,6 @@ class SpaceContentTest {
         val video = data.value.videos.items.first().copy(title = "合集单集")
         data.value = data.value.copy(
             collections = SpaceFeed(listOf(season)),
-            collectionVideos = SpaceFeed(listOf(video)),
             opuses = SpaceFeed(listOf(SpaceOpus("987", "散步日记", null, null, "321")))
         )
         var opened = ""
@@ -370,6 +463,11 @@ class SpaceContentTest {
         compose.onNodeWithText("散步日记").performClick()
         compose.runOnIdle { assertEquals("987", opened) }
         compose.onNodeWithText("城市漫游记").performClick()
+        compose.runOnIdle {
+            assertEquals(season, data.value.category)
+            data.value = data.value.copy(collectionVideos = SpaceFeed(listOf(video)))
+        }
+        compose.onNodeWithText("共1视频").assertIsDisplayed()
         compose.onNodeWithText("合集单集").assertIsDisplayed()
         compose.onNodeWithText("动态").performClick()
         compose.onNodeWithText("城市漫游记").assertDoesNotExist()
@@ -402,7 +500,7 @@ class SpaceContentTest {
             data.value = data.value.copy(collections = SpaceFeed(listOf(first, second)))
         })
         val indicator = compose.onNodeWithContentDescription("正在加载分类")
-        indicator.assertIsDisplayed()
+        indicator.assertDoesNotExist()
         val card = compose.onNodeWithText("第1集", substring = true)
         val top = card.fetchSemanticsNode().boundsInRoot.top
         compose.onNodeWithText("视频").assertIsSelected()

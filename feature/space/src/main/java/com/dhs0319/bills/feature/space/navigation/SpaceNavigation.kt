@@ -7,6 +7,7 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.dhs0319.bills.core.model.LiveRoute
+import com.dhs0319.bills.core.model.SpacePlaylist
 import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.SpaceRouteTool
 import com.dhs0319.bills.core.model.VideoTarget
@@ -35,6 +36,7 @@ fun NavController.navigateToSpace(route: SpaceRoute) {
 fun NavGraphBuilder.spaceScreen(
     onBack: () -> Unit,
     onOpenVideo: (VideoTarget) -> Unit,
+    onPlayAll: (SpacePlaylist) -> Unit,
     onOpenSpace: (SpaceRoute) -> Unit,
     onOpenDynamic: (String) -> Unit = {},
     onOpenLive: (LiveRoute) -> Unit = {},
@@ -65,6 +67,7 @@ fun NavGraphBuilder.spaceScreen(
         SpaceScreen(
             onBack = onBack,
             onOpenVideo = onOpenVideo,
+            onPlayAll = onPlayAll,
             onOpenSpace = onOpenSpace,
             onOpenDynamic = onOpenDynamic,
             onOpenLive = onOpenLive,

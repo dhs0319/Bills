@@ -140,6 +140,7 @@ import com.dhs0319.bills.core.designsystem.component.StateMessageCard
 import com.dhs0319.bills.core.designsystem.component.VideoDetailInfoSkeleton
 import com.dhs0319.bills.core.designsystem.component.videoDetailLineHeight
 import com.dhs0319.bills.core.designsystem.component.VideoCardStatistics
+import com.dhs0319.bills.core.designsystem.component.VideoOrderButton
 import com.dhs0319.bills.core.designsystem.component.VideoRecommendationCard
 import com.dhs0319.bills.core.designsystem.component.copyTextOnLongPress
 import com.dhs0319.bills.core.designsystem.component.horizontalVideoCardSkeletonHeight
@@ -149,6 +150,8 @@ import com.dhs0319.bills.core.model.CommentSubjectTool
 import com.dhs0319.bills.core.model.QualityOption
 import com.dhs0319.bills.core.model.ResolvedVideoIds
 import com.dhs0319.bills.core.model.SpaceRoute
+import com.dhs0319.bills.core.model.SpaceVideo
+import com.dhs0319.bills.core.model.VideoQueueItem
 import com.dhs0319.bills.core.model.VideoSrc
 import com.dhs0319.bills.core.model.VideoDetail
 import com.dhs0319.bills.core.model.VideoOwner
@@ -193,7 +196,8 @@ internal fun VideoDetailPage(
     watchLaterQueue: StateFlow<WatchLaterQueueState?>,
     expandWatchLaterOnOpen: Boolean,
     onSelectWatchLater: (Int) -> Unit,
-    onLoadMoreWatchLater: () -> Unit,
+    onLoadMoreWatchLater: (Boolean) -> Unit,
+    onToggleQueueOrder: () -> Unit,
     loadSeasonPublishTimes: (suspend (Long, Long) -> Map<Long, Long>)?,
     loadPageCovers: (suspend (Long) -> Map<Long, String>)?,
     onOpenSpace: (SpaceRoute) -> Unit,
@@ -216,13 +220,17 @@ internal fun VideoDetailPage(
     val aidKey = aid.takeIf { it > 0L }
     val curCid = ids.cid.takeIf { it > 0L }
     var infoExpanded by key(aidKey) { rememberSaveable { mutableStateOf(false) } }
-    var sheet by remember(aidKey) { mutableStateOf<DetailSheet?>(null) }
+    var sheet by remember { mutableStateOf<DetailSheet?>(null) }
+    LaunchedEffect(aidKey) {
+        if (sheet != DetailSheet.WatchLater) sheet = null
+    }
     val queueState = watchLaterQueue.collectAsStateWithLifecycle()
-    val hasQueue by remember(queueState) { derivedStateOf { queueState.value != null } }
+    val queueLabel by remember(queueState) { derivedStateOf { queueState.value?.listLabel } }
+    val hasQueue = queueLabel != null
     var pendingWatchLater by rememberSaveable { mutableStateOf(expandWatchLaterOnOpen) }
     if (pendingWatchLater && hasQueue && paneOverlay == null) {
-        val first = queueState.value?.items?.firstOrNull()?.target as? VideoTarget.Ugc
-        if (first != null && first.aid == aidKey) {
+        val current = queueState.value?.current?.target as? VideoTarget.Ugc
+        if (current != null && current.aid == aidKey) {
             LaunchedEffect(Unit) {
                 pendingWatchLater = false
                 sheet = DetailSheet.WatchLater
@@ -468,12 +476,13 @@ internal fun VideoDetailPage(
 
         when (val activeSheet = sheet) {
             null -> if (hasQueue && paneOverlay == null && pagerState.currentPage == 0) {
-                WatchLaterQueueButton(expanded = false) { sheet = DetailSheet.WatchLater }
+                WatchLaterQueueButton(queueLabel.orEmpty(), expanded = false) { sheet = DetailSheet.WatchLater }
             }
             DetailSheet.WatchLater -> WatchLaterQueuePanel(
                 queueState = queueState,
                 onDismiss = { sheet = null },
                 onLoadMore = onLoadMoreWatchLater,
+                onToggleOrder = onToggleQueueOrder,
                 onSelect = onSelectWatchLater
             )
             is DetailSheet.Season -> DetailSelectionPanel(
@@ -1962,13 +1971,16 @@ private fun DetailEntryRow(
     }
 }
 
+private val WatchLaterQueueState.listLabel get() = if (spaceOwner == null) "稍后再看列表" else "播放列表"
+
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun BoxScope.WatchLaterQueueButton(
+    listLabel: String,
     expanded: Boolean,
     onClick: () -> Unit
 ) {
-    val label = if (expanded) "收起稍后再看列表" else "展开稍后再看列表"
+    val label = if (expanded) "收起$listLabel" else "展开$listLabel"
     Box(Modifier.align(Alignment.CenterEnd)) {
         TooltipBox(
             positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
@@ -1997,25 +2009,39 @@ private fun BoxScope.WatchLaterQueueButton(
 }
 
 @Composable
-private fun WatchLaterQueuePanel(
+internal fun WatchLaterQueuePanel(
     queueState: State<WatchLaterQueueState?>,
     onDismiss: () -> Unit,
-    onLoadMore: () -> Unit,
+    onToggleOrder: () -> Unit,
+    onLoadMore: (Boolean) -> Unit,
     onSelect: (Int) -> Unit
 ) {
     val queue = queueState.value ?: return
-    val suffix = if (queue.hasMore) "+" else ""
+    val count = when {
+        !queue.hasMore && !queue.hasPrevious -> queue.items.size.toString()
+        (queue.total ?: 0) > queue.items.size -> queue.total.toString()
+        else -> "${queue.items.size}+"
+    }
     DetailSelectionPanel(
-        title = "稍后再看 · ${queue.index + 1}/${queue.items.size}$suffix",
+        title = queue.title,
+        titleSuffix = "（${count}个视频）",
+        titleAction = { VideoOrderButton(ascending = !queue.oldestFirst, onClick = onToggleOrder) },
         onDismiss = onDismiss,
         showTitle = true,
-        overlay = { dismiss -> WatchLaterQueueButton(expanded = true, onClick = dismiss) },
+        overlay = { dismiss -> WatchLaterQueueButton(queue.listLabel, expanded = true, onClick = dismiss) },
         containerColor = MaterialTheme.colorScheme.background
     ) { close ->
         WatchLaterSheetContent(
             queue = queue,
             onLoadMore = onLoadMore,
-            onSelect = { index -> close { onSelect(index) } }
+            onSelect = { index, selected ->
+                close {
+                    // Prepending a page during the sheet animation may shift every index.
+                    val items = queueState.value?.items ?: return@close
+                    val position = if (items.getOrNull(index) === selected) index else items.indexOfFirst { it === selected }
+                    if (position >= 0) onSelect(position)
+                }
+            }
         )
     }
 }
@@ -2023,45 +2049,67 @@ private fun WatchLaterQueuePanel(
 @Composable
 private fun WatchLaterSheetContent(
     queue: WatchLaterQueueState,
-    onLoadMore: () -> Unit,
-    onSelect: (Int) -> Unit
+    onLoadMore: (Boolean) -> Unit,
+    onSelect: (Int, VideoQueueItem) -> Unit
 ) {
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = queue.index)
-    DetailSelectionList(state = listState, selectedIndex = queue.index) { cardWidth ->
-        itemsIndexed(queue.items, key = { _, video -> video.key }) { index, video ->
-            SelectionVideoCard(
-                title = video.title,
-                coverUrl = video.cover,
-                durationText = remember(video.durationSec) { video.durationSec?.let(::formatVideoSeconds) },
-                cardWidth = cardWidth,
-                selected = index == queue.index,
-                onClick = { onSelect(index) }
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    video.ownerName?.let { name ->
-                        Text(
-                            text = name,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    VideoCardStatistics(video.viewText, video.danmakuText, onAddToWatchLater = null)
+    val selectedIndex = queue.index + if (queue.previousFailed) 1 else 0
+    val listState = key(queue.oldestFirst) { rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex) }
+    DetailSelectionList(state = listState, selectedIndex = selectedIndex) { cardWidth ->
+        if (queue.previousFailed) {
+            item(key = "previous_retry", contentType = "retry") {
+                TextButton(onClick = { onLoadMore(true) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("加载失败，点击重试")
                 }
             }
         }
+        itemsIndexed(queue.items, key = { _, video -> video.queueAid }) { index, video ->
+            if (index == 0 && !queue.sorting && queue.hasPrevious && !queue.loadingPrevious && !queue.previousFailed) {
+                LaunchedEffect(video.queueAid) { onLoadMore(true) }
+            }
+            QueueVideoCard(video, cardWidth, selected = index == queue.index) { onSelect(index, video) }
+        }
         if (queue.hasMore) {
-            item(key = "watch_later_more") {
+            item(key = "watch_later_more", contentType = "more") {
                 Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                     if (queue.loadFailed) {
-                        TextButton(onClick = onLoadMore) { Text("加载失败，点击重试") }
+                        TextButton(onClick = { onLoadMore(false) }) { Text("加载失败，点击重试") }
                     } else {
-                        if (!queue.loading) LaunchedEffect(queue.items.size) { onLoadMore() }
+                        if (!queue.loading && !queue.sorting) LaunchedEffect(queue.items.size) { onLoadMore(false) }
                         CircularProgressIndicator(modifier = Modifier.size(24.dp))
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun QueueVideoCard(video: VideoQueueItem, cardWidth: Dp, selected: Boolean, onClick: () -> Unit) {
+    SelectionVideoCard(
+        title = video.title,
+        coverUrl = video.cover,
+        durationText = remember(video.durationSec) { video.durationSec?.takeIf { it > 0 }?.let(::formatVideoSeconds) },
+        cardWidth = cardWidth,
+        selected = selected,
+        onClick = onClick
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            val subtitle = if (video is SpaceVideo) video.publishTimeText else video.ownerName
+            subtitle?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            VideoCardStatistics(
+                if (video is SpaceVideo) remember(video.viewText) { compactCount(video.viewText) } else video.viewText,
+                if (video is SpaceVideo) remember(video.danmakuText) { video.danmakuText?.let(::compactCount) }
+                else video.danmakuText,
+                onAddToWatchLater = null
+            )
         }
     }
 }

@@ -36,6 +36,7 @@ import com.dhs0319.bills.core.model.PlaybackState
 import com.dhs0319.bills.core.model.PlaybackStream
 import com.dhs0319.bills.core.model.PlayerSessionState
 import com.dhs0319.bills.core.model.ResolvedVideoIds
+import com.dhs0319.bills.core.model.SpacePlaylist
 import com.dhs0319.bills.core.model.StreamPlaybackSessionState
 import com.dhs0319.bills.core.model.StreamPlaybackTarget
 import com.dhs0319.bills.core.model.VideoDetailResult
@@ -157,7 +158,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
                 if (!nextPlayWhenReady || state !== videoState.value || playlist !== watchLaterQueue.value) return@collect
                 val target = (_currentTarget.value as? StreamPlaybackTarget.Video)?.target ?: return@collect
                 val next = nextVideoTarget(target, state, autoParts, playlist) ?: return@collect
-                if (playlist != null) queue.select(playlist.index + 1)
+                if (playlist != null) queue.select(playlist.nextIndex)
                 openVideoInternal(
                     target = next,
                     seekToMs = if (playlist == null) 0L else null,
@@ -233,18 +234,24 @@ class StreamPlaybackSessionImpl @Inject constructor(
         launchVideo(target, audioOnly = audioOnly)
     }
 
-    override fun playWatchLater(tab: WatchLaterTab, asc: Boolean, page: WatchLaterPage): VideoTarget? {
-        val first = queue.start(tab, asc, page) ?: return null
-        launchVideo(first, autoPlay = true)
-        return first
-    }
+    override fun playWatchLater(tab: WatchLaterTab, asc: Boolean, page: WatchLaterPage): VideoTarget? =
+        queue.start(tab, asc, page)?.also { launchVideo(it, autoPlay = true) }
+
+    override fun playSpacePlaylist(playlist: SpacePlaylist): VideoTarget? =
+        queue.start(playlist)?.also { launchVideo(it, autoPlay = true) }
 
     override fun selectWatchLater(index: Int) {
         val target = queue.select(index) ?: return
         launchVideo(target, autoPlay = true, audioOnly = videoState.value.isAudioOnly)
     }
 
-    override fun loadMoreWatchLater() = queue.loadMore()
+    override suspend fun toggleQueueOrder(): Boolean {
+        val target = queue.toggleOrder() ?: return false
+        launchVideo(target, autoPlay = true, audioOnly = videoState.value.isAudioOnly)
+        return true
+    }
+
+    override fun loadMoreWatchLater(previous: Boolean) = queue.loadMore(previous)
 
     private fun launchVideo(target: VideoTarget, autoPlay: Boolean? = null, audioOnly: Boolean = false) {
         liveOpenGeneration++

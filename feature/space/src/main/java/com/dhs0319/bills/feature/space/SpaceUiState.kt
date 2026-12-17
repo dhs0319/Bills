@@ -23,7 +23,11 @@ data class SpaceUiState(
     val category: SpaceCategory = SpaceCategory.Videos,
     val collections: SpaceFeed<SpaceCategory.Collection> = SpaceFeed(),
     val collectionVideos: SpaceFeed<SpaceVideo> = SpaceFeed(),
+    val collectionAscending: Boolean = false,
+    private val correctedTotals: Map<String, Int> = emptyMap(),
     val opuses: SpaceFeed<SpaceOpus>? = null,
+    val resumeAid: Long? = null,
+    val preparingPlaylist: Boolean = false,
     val videos: SpaceFeed<SpaceVideo> = SpaceFeed(),
     // Keep the initial selection when submissions are sorted or replaced by another page.
     val homeVideos: List<SpaceVideo> = videos.items.take(4),
@@ -32,6 +36,9 @@ data class SpaceUiState(
 ) {
     val showingDynamics: Boolean get() = selectedSection == SpaceSection.DYNAMIC
 
+    val canResume: Boolean
+        get() = selectedSection == SpaceSection.SUBMISSIONS && category == SpaceCategory.Videos && resumeAid != null
+
     internal fun openSubmissions(target: SpaceCategory): SpaceUiState =
         copy(
             selectedSection = SpaceSection.SUBMISSIONS,
@@ -39,8 +46,47 @@ data class SpaceUiState(
             collectionVideos = if (category == target) collectionVideos else SpaceFeed()
         )
 
+    internal fun toggleCollectionOrder(): SpaceUiState {
+        if (category !is SpaceCategory.Collection) return this
+        val feed = collectionVideos
+        // Only a complete snapshot can be reversed without fetching the other end of the list.
+        val complete = !feed.hasMore && !feed.loading && feed.error == null && feed.items.size == videoCount
+        return copy(
+            collectionAscending = !collectionAscending,
+            collectionVideos = if (complete) feed.copy(items = feed.items.reverseOrder()) else SpaceFeed(total = feed.total)
+        )
+    }
+
+    // Only keep corrections for categories in this space. Switching tabs still releases the video list.
+    internal fun withCollectionVideos(feed: SpaceFeed<SpaceVideo>): SpaceUiState {
+        val collection = category as? SpaceCategory.Collection ?: return this
+        val total = feed.total
+        val updates = when {
+            total == null || total == (correctedTotals[collection.key] ?: collection.total) -> correctedTotals
+            total == collection.total -> correctedTotals - collection.key
+            else -> correctedTotals + (collection.key to total)
+        }
+        return copy(collectionVideos = feed, correctedTotals = updates)
+    }
+
     val activeVideos: SpaceFeed<SpaceVideo>
         get() = if (category is SpaceCategory.Collection) collectionVideos else videos
+
+    val videoCount: Int?
+        get() {
+            if (selectedSection != SpaceSection.SUBMISSIONS || category == SpaceCategory.Opuses) return null
+            val feed = activeVideos
+            val total = if (category is SpaceCategory.Collection) {
+                feed.total ?: correctedTotals[category.key] ?: category.total
+            } else header?.profile?.videoCount
+            return when {
+                total != null -> maxOf(total, feed.items.size)
+                category is SpaceCategory.Collection && feed.items.isEmpty() -> null
+                feed.hasMore || feed.loading || feed.error != null -> null
+                else -> feed.items.size
+            }
+        }
+
     val activeFeed: SpaceFeed<*>?
         get() = when {
             selectedSection == SpaceSection.HOME -> null
@@ -74,9 +120,50 @@ data class SpaceFeed<T>(
     val items: List<T> = emptyList(),
     val hasMore: Boolean = false,
     val loading: Boolean = false,
-    val error: String? = null
+    val error: String? = null,
+    val total: Int? = null
 ) {
     val canAutoLoad: Boolean get() = hasMore && !loading && error == null
+}
+
+// Unwrap on the second toggle instead of copying every video or chaining reversed views.
+private class ReversedVideos(val original: List<SpaceVideo>) : AbstractList<SpaceVideo>(), RandomAccess {
+    override val size get() = original.size
+    override fun get(index: Int) = original[lastIndex - index]
+}
+
+private fun List<SpaceVideo>.reverseOrder() = if (this is ReversedVideos) original else ReversedVideos(this)
+
+// Home tabs define display order. The Web API may repeat the entire first page before adding tabs.
+internal class SpaceCollectionPages {
+    private val indices = mutableMapOf<String, Int>()
+    private val webKeys = mutableSetOf<String>()
+    private val items = mutableStateListOf<SpaceCategory.Collection>()
+
+    fun seed(tabs: List<SpaceCategory.Collection>, profile: SpaceProfile): SpaceFeed<SpaceCategory.Collection> {
+        tabs.forEachIndexed { index, tab -> indices[tab.key] = index }
+        items.addAll(tabs)
+        val incomplete = tabs.size < profile.seasonCount + profile.seriesCount || tabs.any { it.total == null }
+        return SpaceFeed(items.toList(), hasMore = profile.mid > 0 && incomplete)
+    }
+
+    fun accept(page: List<SpaceCategory.Collection>, hasMore: Boolean): SpaceFeed<SpaceCategory.Collection> {
+        var advanced = false
+        for (tab in page) {
+            if (!webKeys.add(tab.key)) continue
+            advanced = true
+            val index = indices[tab.key]
+            if (index == null) {
+                indices[tab.key] = items.size
+                items.add(tab)
+            } else if (items[index].total == null && tab.total != null) {
+                items[index] = items[index].copy(total = tab.total)
+            }
+        }
+        return SpaceFeed(items.toList(), hasMore = hasMore && advanced)
+    }
+
+    fun resolve(category: SpaceCategory): SpaceCategory = indices[category.key]?.let { items[it] } ?: category
 }
 
 // toList() exposes an immutable snapshot while appends share the unchanged pages.

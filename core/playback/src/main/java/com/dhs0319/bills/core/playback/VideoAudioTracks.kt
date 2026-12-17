@@ -19,9 +19,9 @@ fun VideoPlaybackState.audioTracks(queue: WatchLaterQueueState?): VideoAudioTrac
     if (isPreparing) return VideoAudioTracks()
     // Keep the same list at both ends, even when another playlist is available.
     if (queue != null) {
-        if (queue.items.getOrNull(queue.index)?.aid != ids.aid) return VideoAudioTracks()
+        if (queue.items.getOrNull(queue.index)?.queueAid != ids.aid) return VideoAudioTracks()
         fun item(index: Int) = queue.items.getOrNull(index)?.target?.let { VideoAudioTrack.WatchLater(index) }
-        return VideoAudioTracks(item(queue.index - 1), item(queue.index + 1))
+        return VideoAudioTracks(item(queue.previousIndex), item(queue.nextIndex))
     }
     val video = detail ?: return VideoAudioTracks()
     if (biz == PlayBiz.UGC && video.pages.size > 1) {

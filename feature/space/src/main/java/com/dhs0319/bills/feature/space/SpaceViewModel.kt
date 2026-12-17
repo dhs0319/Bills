@@ -10,9 +10,11 @@ import com.dhs0319.bills.core.model.DynamicCursor
 import com.dhs0319.bills.core.model.DynamicItem
 import com.dhs0319.bills.core.model.SpaceCategory
 import com.dhs0319.bills.core.model.SpaceOpus
+import com.dhs0319.bills.core.model.SpacePlaylist
 import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.SpaceRouteTool
 import com.dhs0319.bills.core.model.SpaceVideo
+import com.dhs0319.bills.core.model.VideoQueuePage
 import com.dhs0319.bills.core.space.SpaceRepository
 import com.dhs0319.bills.feature.space.navigation.SPACE_FROM_ARG
 import com.dhs0319.bills.feature.space.navigation.SPACE_FROM_VIEW_AID_ARG
@@ -46,15 +48,19 @@ class SpaceViewModel @Inject constructor(
     val uiState = state.asStateFlow()
     private val videoPages = SpacePages<SpaceVideo, Pair<Long, Long>> { it.aid to it.cid }
     private val dynamicPages = SpacePages<DynamicItem, String> { it.id }
-    private val collectionPages = SpacePages<SpaceCategory.Collection, String> { it.key }
+    private val collectionPages = SpaceCollectionPages()
     private val collectionVideoPages = SpacePages<SpaceVideo, Long> { it.aid }
     private val opusPages = SpacePages<SpaceOpus, String> { it.id }
     private var collectionPage = 1
-    private var collectionVideoPage = 1
+    private var collectionVideoCursor: Long? = null
     private var collectionRequest: Job? = null
     private var opusOffset = ""
     private var cursor = DynamicCursor()
     private var videoRequest: Job? = null
+    private var playlistRequest: Job? = null
+    private var resumeRequest: Job? = null
+    private var refreshAfterPlayback = false
+    private var viewer = 0L
 
     init {
         loadHome()
@@ -67,11 +73,13 @@ class SpaceViewModel @Inject constructor(
         }
         state.update { it.copy(homeError = null) }
         request("加载个人空间失败", { message -> state.update { it.copy(homeError = message) } }) {
+            val user = authStore.mid
             val home = repo.fetchHome(route)
+            if (user != authStore.mid) return@request loadHome()
             val profile = home.profile.let {
                 if (it.mid > 0) it else it.copy(mid = route.mid)
             }
-            val user = authStore.mid
+            viewer = user
             state.value = SpaceUiState(
                 header = SpaceHeaderUiState(
                     profile = profile,
@@ -80,15 +88,18 @@ class SpaceViewModel @Inject constructor(
                     isLogin = user > 0,
                     isSelf = user > 0 && user == profile.mid
                 ),
-                collections = SpaceFeed(hasMore = profile.mid > 0 && (profile.seasonCount > 0 || profile.seriesCount > 0)),
+                collections = collectionPages.seed(home.collections, profile),
+                resumeAid = home.resumeAid,
                 orders = home.orders,
                 selectedOrder = home.defaultOrder,
                 videos = videoPages.accept(home.videos, profile.mid > 0 && home.hasMore)
             )
+            if (state.value.collections.canAutoLoad) loadCollections()
         }
     }
 
     fun selectSection(section: SpaceSection) {
+        cancelPlaylist()
         state.update { it.copy(selectedSection = section) }
         if (section == SpaceSection.DYNAMIC && state.value.dynamics == null) loadDynamics()
     }
@@ -105,21 +116,111 @@ class SpaceViewModel @Inject constructor(
             val page = repo.fetchCollections(mid, collectionPage)
             val collections = collectionPages.accept(page.items, page.hasMore)
             collectionPage++
-            state.update { it.copy(collections = collections) }
+            state.update { it.copy(collections = collections, category = collectionPages.resolve(it.category)) }
         }
     }
 
     fun selectCategory(category: SpaceCategory) {
         val current = state.value
-        state.update { it.openSubmissions(category) }
-        if (current.category == category) return
-        collectionRequest?.cancel()
-        collectionVideoPages.reset()
-        collectionVideoPage = 1
+        cancelPlaylist()
+        state.update { it.openSubmissions(collectionPages.resolve(category)) }
+        if (current.category.key == category.key) return
+        resetCollectionPages()
         when (category) {
             SpaceCategory.Videos -> Unit
             SpaceCategory.Opuses -> if (current.opuses == null) loadOpuses()
             is SpaceCategory.Collection -> loadCollectionVideos(category)
+        }
+    }
+
+    private fun resetCollectionPages() {
+        collectionRequest?.cancel()
+        collectionVideoPages.reset()
+        collectionVideoCursor = null
+    }
+
+    fun toggleCollectionOrder() {
+        val category = state.value.category as? SpaceCategory.Collection ?: return
+        resetCollectionPages()
+        state.update { it.toggleCollectionOrder() }
+        if (state.value.collectionVideos.items.isEmpty()) loadCollectionVideos(category)
+    }
+
+    fun onResume() {
+        if (state.value.header == null) return
+        val user = authStore.mid
+        if (user != viewer) {
+            viewer = user
+            resumeRequest?.cancel()
+            state.update { it.copy(resumeAid = null) }
+            refreshAfterPlayback = true
+        }
+        if (!refreshAfterPlayback) return
+        refreshAfterPlayback = false
+        val current = state.value
+        val mid = current.header?.profile?.mid ?: return
+        if (user <= 0 || mid <= 0) return
+        resumeRequest?.cancel()
+        resumeRequest = request("刷新继续播放失败", {}) {
+            val aid = repo.fetchResumeAid(mid, current.selectedOrder, route.fromViewAid)
+            currentCoroutineContext().ensureActive()
+            if (authStore.mid == user) state.update { it.copy(resumeAid = aid) }
+        }
+    }
+
+    fun cancelPlaylist() {
+        playlistRequest?.cancel()
+        playlistRequest = null
+        state.update { if (it.preparingPlaylist) it.copy(preparingPlaylist = false) else it }
+    }
+
+    fun playAll(onReady: (SpacePlaylist) -> Unit) {
+        val current = state.value
+        val profile = current.header?.profile ?: return
+        val feed = current.activeVideos
+        if (current.selectedSection != SpaceSection.SUBMISSIONS || feed.items.isEmpty() || current.preparingPlaylist) return
+        val startAid = current.resumeAid?.takeIf { current.canResume && viewer == authStore.mid }
+        fun open(page: VideoQueuePage) {
+            refreshAfterPlayback = current.category == SpaceCategory.Videos
+            onReady(
+                SpacePlaylist(
+                    page = page, ownerName = profile.name, total = current.videoCount,
+                    collectionName = (current.category as? SpaceCategory.Collection)?.label,
+                    ascending = current.category is SpaceCategory.Collection && current.collectionAscending,
+                    startAid = startAid,
+                    loadByTime = repo.playlistOrderLoader(profile.mid, current.category is SpaceCategory.Collection)
+                )
+            )
+        }
+        when (val category = current.category) {
+            SpaceCategory.Opuses -> return
+            is SpaceCategory.Collection -> open(repo.collectionQueuePage(
+                feed.items, profile.mid, category, collectionVideoCursor, current.collectionAscending
+            ))
+            SpaceCategory.Videos -> {
+                resumeRequest?.cancel()
+                if (startAid == null || feed.items.any { it.aid == startAid }) {
+                    open(repo.archiveQueuePage(feed.items, feed.hasMore, profile.mid, current.selectedOrder, route.fromViewAid))
+                    return
+                }
+                state.update { it.copy(preparingPlaylist = true) }
+                playlistRequest = request("定位上次播放的视频失败", { message ->
+                    state.update { it.copy(preparingPlaylist = false, actionMessage = message) }
+                }) {
+                    val page = repo.fetchArchive(
+                        profile.mid, current.selectedOrder, startAid, route.fromViewAid, includeCursor = true
+                    )
+                    currentCoroutineContext().ensureActive()
+                    state.update { it.copy(preparingPlaylist = false) }
+                    if (viewer != authStore.mid || page.videos.none { it.aid == startAid }) {
+                        state.update { it.copy(resumeAid = null, actionMessage = "上次播放的视频不可用，请重新播放") }
+                        return@request
+                    }
+                    open(repo.archiveQueuePage(
+                        page.videos, page.hasMore, profile.mid, current.selectedOrder, route.fromViewAid, page.hasPrevious
+                    ))
+                }
+            }
         }
     }
 
@@ -160,36 +261,44 @@ class SpaceViewModel @Inject constructor(
         val current = state.value
         val mid = current.header?.profile?.mid?.takeIf { it > 0 } ?: return
         if (replace) {
+            cancelPlaylist()
+            resumeRequest?.cancel()
             videoRequest?.cancel()
             videoPages.reset()
         }
+        val user = authStore.mid
         val previous = if (replace) emptyList() else current.videos.items
         val after = previous.lastOrNull()?.aid
-        val feed = SpaceFeed(items = previous, loading = true)
-        state.update { it.copy(selectedOrder = order, videos = feed) }
+        val feed = SpaceFeed(items = previous, hasMore = !replace && current.videos.hasMore, loading = true)
+        state.update { it.copy(selectedOrder = order, videos = feed, resumeAid = if (replace) null else it.resumeAid) }
         videoRequest = request("加载视频失败", { message ->
             state.update { it.copy(videos = feed.copy(loading = false, error = message)) }
         }) {
             val page = repo.fetchArchive(mid, order, cursorAid = after, fromViewAid = route.fromViewAid)
             currentCoroutineContext().ensureActive()
             val videos = videoPages.accept(page.videos, page.hasMore && page.videos.lastOrNull()?.aid != after)
-            state.update { it.copy(videos = videos, orders = page.orders.ifEmpty { it.orders }) }
+            state.update {
+                it.copy(
+                    videos = videos, orders = page.orders.ifEmpty { it.orders },
+                    resumeAid = if (replace && user == viewer && user == authStore.mid) page.resumeAid else it.resumeAid
+                )
+            }
         }
     }
 
     private fun loadCollectionVideos(category: SpaceCategory.Collection) {
-        val mid = state.value.header?.profile?.mid ?: return
-        val previous = state.value.collectionVideos.items
-        val feed = SpaceFeed(items = previous, loading = true)
+        val current = state.value
+        val mid = current.header?.profile?.mid ?: return
+        val feed = current.collectionVideos.copy(loading = true, error = null)
         state.update { it.copy(collectionVideos = feed) }
         collectionRequest = request("加载合集或系列失败", { message ->
             state.update { it.copy(collectionVideos = feed.copy(loading = false, error = message)) }
         }) {
-            val page = repo.fetchCollectionVideos(mid, category, collectionVideoPage)
+            val page = repo.fetchCollectionVideos(mid, category, collectionVideoCursor, current.collectionAscending)
             currentCoroutineContext().ensureActive()
-            val videos = collectionVideoPages.accept(page.items, page.hasMore)
-            collectionVideoPage++
-            state.update { it.copy(collectionVideos = videos) }
+            val videos = collectionVideoPages.accept(page.items, page.next != null)
+            collectionVideoCursor = page.next.takeIf { videos.hasMore }
+            state.update { it.withCollectionVideos(videos.copy(total = page.total ?: feed.total)) }
         }
     }
 

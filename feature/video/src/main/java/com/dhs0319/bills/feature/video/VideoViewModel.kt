@@ -14,6 +14,7 @@ import com.dhs0319.bills.core.model.DanmakuConfig
 import com.dhs0319.bills.core.model.PlayBiz
 import com.dhs0319.bills.core.model.PlaybackProgress
 import com.dhs0319.bills.core.model.PlayerBufferProfile
+import com.dhs0319.bills.core.model.SpacePlaylist
 import com.dhs0319.bills.core.model.StreamPlaybackTarget
 import com.dhs0319.bills.core.model.VideoCdnMode
 import com.dhs0319.bills.core.model.VideoDownloadKind
@@ -128,12 +129,27 @@ class VideoViewModel @Inject constructor(
         return first
     }
 
+    fun playSpacePlaylist(playlist: SpacePlaylist): VideoTarget? =
+        playbackController.playSpacePlaylist(playlist)?.also { _targetStack.value = listOf(it) }
+
     internal fun selectWatchLater(index: Int) {
         subtitles.onVideoOpened()
         playbackController.selectWatchLater(index)
     }
 
-    internal fun loadMoreWatchLater() = playbackController.loadMoreWatchLater()
+    internal fun toggleQueueOrder() {
+        viewModelScope.launch {
+            try {
+                if (playbackController.toggleQueueOrder()) subtitles.onVideoOpened()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _watchLaterMessage.value = "切换播放顺序失败，请重试"
+            }
+        }
+    }
+
+    internal fun loadMoreWatchLater(previous: Boolean) = playbackController.loadMoreWatchLater(previous)
 
     fun openTarget(target: VideoTarget) {
         val current = currentTarget()

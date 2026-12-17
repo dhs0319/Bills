@@ -87,6 +87,8 @@ class VideoAudioTracksTest {
         val queue = WatchLaterQueueState(listOf(queueItem(first), queueItem(middle)), 1, true, loading = true)
         assertEquals(VideoAudioTracks(previous = VideoAudioTrack.WatchLater(0)), state.audioTracks(queue))
         assertEquals(VideoAudioTracks(), state.audioTracks(queue.copy(index = 0)))
+        assertEquals(VideoAudioTracks(next = VideoAudioTrack.WatchLater(1)),
+            state.audioTracks(queue.copy(items = queue.items.reversed(), oldestFirst = true, index = 0)))
         assertEquals(VideoAudioTracks(VideoAudioTrack.WatchLater(0), VideoAudioTrack.WatchLater(2)),
             state.audioTracks(queue.copy(items = queue.items + queueItem(last))))
     }

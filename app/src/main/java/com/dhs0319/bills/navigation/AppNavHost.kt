@@ -252,6 +252,10 @@ fun AppNavHost(
         videoViewModel.openRoot(target)
         rootNavController.navigateToVideo(target)
     }
+    val openPlaylist: (VideoTarget) -> Unit = { target ->
+        playbackHostViewModel.hide()
+        rootNavController.navigateToVideo(target, expandWatchLater = true)
+    }
     val openLive: (LiveRoute) -> Unit = { route ->
         liveViewModel.openRoute(route)
         playbackHostViewModel.openLive(route)
@@ -409,10 +413,7 @@ fun AppNavHost(
                 onBack = { rootNavController.popBackStack() },
                 onOpenVideo = openVideo,
                 onPlayAll = { tab, asc, page ->
-                    videoViewModel.playWatchLater(tab, asc, page)?.let { target ->
-                        playbackHostViewModel.hide()
-                        rootNavController.navigateToVideo(target, expandWatchLater = true)
-                    }
+                    videoViewModel.playWatchLater(tab, asc, page)?.let(openPlaylist)
                 },
                 onLogin = openLogin
             )
@@ -438,6 +439,7 @@ fun AppNavHost(
                 )
             }
             spaceScreen(
+                onPlayAll = { videoViewModel.playSpacePlaylist(it)?.let(openPlaylist) },
                 onBack = { rootNavController.popBackStack() },
                 onOpenSpace = rootNavController::navigateToSpace,
                 onOpenVideo = openVideo,
