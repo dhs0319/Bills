@@ -1,10 +1,10 @@
 {
-  "version": "1.2.3",
-  "downloadUrl": "https://github.com/dhs0319/Bills/releases/download/v1.2.3/Bills-1.2.3-arm64-v8a-release.apk",
+  "version": "1.2.4",
+  "downloadUrl": "https://github.com/dhs0319/Bills/releases/download/v1.2.4/Bills-1.2.4-arm64-v8a-release.apk",
   "downloadUrls": {
-    "arm64-v8a": "https://github.com/dhs0319/Bills/releases/download/v1.2.3/Bills-1.2.3-arm64-v8a-release.apk",
-    "armeabi-v7a": "https://github.com/dhs0319/Bills/releases/download/v1.2.3/Bills-1.2.3-armeabi-v7a-release.apk"
+    "arm64-v8a": "https://github.com/dhs0319/Bills/releases/download/v1.2.4/Bills-1.2.4-arm64-v8a-release.apk",
+    "armeabi-v7a": "https://github.com/dhs0319/Bills/releases/download/v1.2.4/Bills-1.2.4-armeabi-v7a-release.apk"
   },
-  "releaseUrl": "https://github.com/dhs0319/Bills/releases/tag/v1.2.3",
-  "releaseNotes": "## 更新内容\n\n- 重构弹幕的处理逻辑，默认开启硬件绘制，降低开启弹幕时的功耗（需Android 8.0以上支持）\n- app设置里新增弹幕设置\n- 新增弹幕字体粗细控制\n- 重构评论区样式布局并支持片段定位和评论点赞\n- 移除原本的卡片圆角风格设置"
+  "releaseUrl": "https://github.com/dhs0319/Bills/releases/tag/v1.2.4",
+  "releaseNotes": "## 更新内容\n\n- 播放器支持听视频开关\n- 视频页新增音频播放器\n- 稍后再看支持一次播放全部\n- 优化视频小窗的UI\n- 修复部分已知问题"
 }
