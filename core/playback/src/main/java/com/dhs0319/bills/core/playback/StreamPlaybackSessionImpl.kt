@@ -36,6 +36,7 @@ import com.dhs0319.bills.core.model.ResolvedVideoIds
 import com.dhs0319.bills.core.model.SpacePlaylist
 import com.dhs0319.bills.core.model.StreamPlaybackSessionState
 import com.dhs0319.bills.core.model.StreamPlaybackTarget
+import com.dhs0319.bills.core.model.VideoDetail
 import com.dhs0319.bills.core.model.VideoDetailResult
 import com.dhs0319.bills.core.model.VideoPlaybackState
 import com.dhs0319.bills.core.model.VideoSleepTimerState
@@ -652,7 +653,11 @@ class StreamPlaybackSessionImpl @Inject constructor(
                 biz = request.playable.biz.biz
             ) { preview ->
                 if (openId.get() == token) {
-                    vodSession.value = vodSession.value.copy(ids = preview.ids, detail = preview.detail)
+                    val state = vodSession.value
+                    vodSession.value = state.copy(
+                        ids = preview.ids,
+                        detail = preview.detail.withPlaybackFallbacks(state.detail)
+                    )
                     refreshVideoState()
                 }
             }
@@ -880,17 +885,10 @@ class StreamPlaybackSessionImpl @Inject constructor(
 
     private fun applyDetailResult(detailResult: VideoDetailResult) {
         val state = vodSession.value
-        val detail = detailResult.detail
-        val season = detail.season?.takeIf { season -> season.sections.any { it.eps.isNotEmpty() } }
         vodSession.value = state.copy(
             biz = detailResult.biz,
             ids = detailResult.ids,
-            detail = detail.copy(
-                cover = state.request?.playable?.src?.coverHint?.takeIf(String::isNotBlank)
-                    ?: detail.cover?.takeIf(String::isNotBlank)
-                    ?: state.detail?.cover,
-                season = season ?: state.detail?.season
-            ),
+            detail = detailResult.detail.withPlaybackFallbacks(state.detail),
             detailLoading = false,
             detailError = null,
             detailConnectionFailed = false,
@@ -1228,6 +1226,14 @@ class StreamPlaybackSessionImpl @Inject constructor(
     private companion object {
         const val TAG = "StreamPlayback"
     }
+}
+
+// The current session starts with the entry preview. Never replace a resolved cover with that hint.
+internal fun VideoDetail.withPlaybackFallbacks(previous: VideoDetail?): VideoDetail {
+    val resolvedCover = cover?.takeIf(String::isNotBlank) ?: previous?.cover?.takeIf(String::isNotBlank)
+    val resolvedSeason = season?.takeIf { it.episodeCount > 0 } ?: previous?.season
+    if (resolvedCover == cover && resolvedSeason === season) return this
+    return copy(cover = resolvedCover, season = resolvedSeason)
 }
 
 private class NoPlayableStreamException(

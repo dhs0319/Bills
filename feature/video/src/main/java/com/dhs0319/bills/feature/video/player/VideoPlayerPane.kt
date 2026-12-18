@@ -30,7 +30,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -253,7 +252,7 @@ internal fun VideoPlayerPane(
 
         if (!settingsVisible && (!returnCoverVisible || state.waitingForPlay)) {
             VideoCoverOverlay(
-                url = state.detail?.cover,
+                url = state.playerCover,
                 title = state.detail?.title,
                 detailLoading = state.detailLoading,
                 waitingForPlay = state.waitingForPlay,
@@ -535,15 +534,13 @@ internal fun VideoPlayerPane(
     }
 }
 
-private enum class CoverLoadState {
-    Pending,
-    Loading,
-    Finished
-}
+// A list hint can be a different crop. Use it only as a fallback once detail loading ends.
+internal val VideoPlaybackState.playerCover: String?
+    get() = detail?.cover?.takeUnless { detailLoading && it == target?.src?.coverHint }
 
 @Composable
 internal fun VideoReturnCover(url: String?, title: String?, modifier: Modifier = Modifier) {
-    val request = rememberBiliImageRequest(url, BiliImageVariant.PlayerCover)
+    val request = rememberBiliImageRequest(url, BiliImageVariant.PlayerCover, crossfade = false)
     Box(modifier.fillMaxSize().background(Color.Black)) {
         if (request != null) {
             AsyncImage(
@@ -557,7 +554,7 @@ internal fun VideoReturnCover(url: String?, title: String?, modifier: Modifier =
 }
 
 @Composable
-private fun BoxScope.VideoCoverOverlay(
+internal fun BoxScope.VideoCoverOverlay(
     url: String?,
     title: String?,
     detailLoading: Boolean,
@@ -569,11 +566,13 @@ private fun BoxScope.VideoCoverOverlay(
     onPlay: () -> Unit
 ) {
     val coverUrl = url?.takeIf(String::isNotBlank)
-    val waitingForCoverUrl = coverUrl == null && detailLoading
-    val showCover = waitingForPlay || (showBeforeFirstFrame && (coverUrl != null || waitingForCoverUrl))
+    val showCover = waitingForPlay || (showBeforeFirstFrame && (coverUrl != null || detailLoading))
     val showCoverLoading = if (showCover) {
-        val coverRequest = if (showCoverImage) rememberBiliImageRequest(coverUrl, BiliImageVariant.PlayerCover) else null
-        var coverLoadState by remember(coverRequest?.data) { mutableStateOf(CoverLoadState.Pending) }
+        val request = if (showCoverImage) {
+            rememberBiliImageRequest(coverUrl, BiliImageVariant.PlayerCover, crossfade = false)
+        } else null
+        var imageLoading by remember(request) { mutableStateOf(request != null) }
+        val loading = imageLoading || (showCoverImage && coverUrl == null && detailLoading)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -586,22 +585,17 @@ private fun BoxScope.VideoCoverOverlay(
                     }
                 )
         ) {
-            if (coverRequest != null) {
-                key(coverRequest.data) {
-                    AsyncImage(
-                        model = coverRequest,
-                        contentDescription = title,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Fit,
-                        onLoading = { coverLoadState = CoverLoadState.Loading },
-                        onSuccess = { coverLoadState = CoverLoadState.Finished },
-                        onError = { coverLoadState = CoverLoadState.Finished }
-                    )
-                }
+            if (request != null) {
+                AsyncImage(
+                    model = request,
+                    contentDescription = title,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit,
+                    onSuccess = { imageLoading = false },
+                    onError = { imageLoading = false }
+                )
             }
-            if (waitingForPlay && !waitingForCoverUrl &&
-                (coverRequest == null || coverLoadState == CoverLoadState.Finished)
-            ) {
+            if (waitingForPlay && !loading) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -617,7 +611,7 @@ private fun BoxScope.VideoCoverOverlay(
                 }
             }
         }
-        waitingForCoverUrl || coverLoadState == CoverLoadState.Loading
+        loading
     } else {
         false
     }

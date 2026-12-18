@@ -11,8 +11,8 @@ import androidx.compose.ui.res.painterResource
 import coil3.ComponentRegistry
 import coil3.compose.AsyncImage
 import coil3.map.Mapper
-import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import coil3.request.crossfade
 import coil3.size.pxOrElse
 import com.dhs0319.bills.core.common.media.BILI_IMAGE_DEFAULT_Q
 import com.dhs0319.bills.core.common.media.avatarThumbnailUrl
@@ -58,13 +58,14 @@ fun ComponentRegistry.Builder.addCardCoverMapper() {
 @Composable
 fun rememberBiliImageRequest(
     url: String?,
-    variant: BiliImageVariant = BiliImageVariant.CardCover
+    variant: BiliImageVariant = BiliImageVariant.CardCover,
+    crossfade: Boolean? = null
 ): ImageRequest? {
     if (url.isNullOrBlank()) return null
     val context = LocalContext.current
     val sized = variant == BiliImageVariant.CardCover || variant == BiliImageVariant.GridThumb
     val windowWidthDp = if (sized) LocalConfiguration.current.screenWidthDp else 0
-    return remember(context, url, variant, windowWidthDp) {
+    return remember(context, url, variant, windowWidthDp, crossfade) {
         val data = when {
             variant.original -> originImageUrl(url)
             variant == BiliImageVariant.Avatar -> avatarThumbnailUrl(url)
@@ -72,11 +73,9 @@ fun rememberBiliImageRequest(
             variant == BiliImageVariant.PlayerCover -> PlayerCoverImage(url)
             else -> thumbnailUrl(url, variant.q)
         }
-        ImageRequest.Builder(context)
-            .data(data)
-            .memoryCachePolicy(CachePolicy.ENABLED)
-            .diskCachePolicy(CachePolicy.ENABLED)
-            .build()
+        ImageRequest.Builder(context).data(data).apply {
+            if (crossfade != null) crossfade(crossfade)
+        }.build()
     }
 }
 

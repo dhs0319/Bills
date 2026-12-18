@@ -67,6 +67,7 @@ import com.dhs0319.bills.feature.video.player.VideoAudioPane
 import com.dhs0319.bills.feature.video.player.VideoPlayerPane
 import com.dhs0319.bills.feature.video.player.VideoPlaybackSidebar
 import com.dhs0319.bills.feature.video.player.VideoReturnCover
+import com.dhs0319.bills.feature.video.player.playerCover
 import java.util.Locale
 
 @Suppress("UnsafeOptInUsageError")
@@ -92,10 +93,14 @@ fun VideoScreen(
     } else null
     val canInteract = pageActive && liveState != null
     var hasShownPlayer by remember { mutableStateOf(false) }
-    val showPlayer = liveState != null && (pageActive || hasShownPlayer)
     val viewer = remember(viewModel, pageActive) { viewModel.detailViewer() }
+    // Back can close the session before the exit animation ends. Keep the waiting pane
+    // mounted during that animation without retaining a playing surface.
+    var waitingPreview by remember(viewer) { mutableStateOf<VideoPlaybackState?>(null) }
+    val exitingPreview = if (!pageActive && liveState == null) waitingPreview else null
+    val showPlayer = exitingPreview != null || liveState != null && (pageActive || hasShownPlayer)
     val retained = page.presentationFor(viewer)
-    val videoState = liveState ?: EMPTY_VIDEO_STATE
+    val videoState = liveState ?: exitingPreview ?: EMPTY_VIDEO_STATE
     val keptDetail = retained?.takeIf {
         liveState == null || liveState.detailLoading && liveState.target == it.target
     }?.detail
@@ -109,6 +114,7 @@ fun VideoScreen(
         val versionFor = remember(viewModel) { viewModel::playbackDetailVersion }
         SideEffect {
             if (!hasShownPlayer) hasShownPlayer = true
+            waitingPreview = videoState.takeIf { it.waitingForPlay && !it.isAudioOnly }
             page.bindPlayback()
             page.rememberDetail(videoState, versionFor)
             page.rememberActions(displayActions, videoState.ids.aid)
@@ -250,7 +256,7 @@ fun VideoScreen(
                 }
                 if (showReturnCover) {
                     VideoReturnCover(
-                        url = displayDetail?.cover ?: routeTarget.src.coverHint,
+                        url = keptDetail?.detail?.cover ?: videoState.playerCover,
                         title = displayDetail?.title,
                         modifier = Modifier.zIndex(if (showPlayer && videoState.waitingForPlay) -1f else 1f),
                     )

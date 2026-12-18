@@ -5,8 +5,11 @@ import com.dhs0319.bills.core.model.PlaybackSource
 import com.dhs0319.bills.core.model.ResolvedVideoIds
 import com.dhs0319.bills.core.model.VideoDetail
 import com.dhs0319.bills.core.model.VideoPlaybackState
+import com.dhs0319.bills.core.model.VideoSrc
 import com.dhs0319.bills.core.model.VideoTarget
+import com.dhs0319.bills.core.model.previewDetail
 import com.dhs0319.bills.core.video.PlaybackDetailVersion
+import com.dhs0319.bills.feature.video.player.playerCover
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -79,6 +82,16 @@ class VideoPageViewModelTest {
         val state = video(part).copy(target = route)
         assertTrue(page.canShowPlayback(part, state))
         assertFalse(page.canShowPlayback(part.copy(cid = 11), state))
+    }
+
+    @Test
+    fun entryCoverIsOnlyUsedAfterResolutionOrFailure() {
+        val target = route.copy(src = VideoSrc(coverHint = "entry.jpg"))
+        val pending = video(target).copy(detail = target.previewDetail(), detailLoading = true)
+        assertNull(pending.playerCover)
+        assertEquals("entry.jpg", pending.copy(detailLoading = false).playerCover)
+        assertEquals("entry.jpg", pending.copy(detailLoading = false, detailError = "failed").playerCover)
+        assertEquals("detail.jpg", pending.copy(detail = VideoDetail("Video", "detail.jpg")).playerCover)
     }
 
     @Test
