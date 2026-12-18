@@ -290,7 +290,7 @@ fun VideoScreen(
                 onToggleDislike = viewModel::toggleDislike,
                 onToggleFollow = viewModel::toggleFollow,
                 onRetryTeam = viewModel::retryTeamFollowing,
-                isSelf = viewModel::isSelf,
+                viewer = viewer,
                 isLoggedIn = viewModel::isLoggedIn,
                 onSubmitCoins = viewModel::submitCoins,
                 onLoadFavoriteFolders = viewModel::loadFavoriteFolders,

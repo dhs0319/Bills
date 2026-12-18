@@ -153,7 +153,6 @@ import com.dhs0319.bills.core.model.VideoRelate
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.model.VideoSeason
 import com.dhs0319.bills.core.model.VideoSeasonEpisode
-import com.dhs0319.bills.core.model.VideoStaff
 import com.dhs0319.bills.core.model.VideoStat
 import com.dhs0319.bills.core.playback.WatchLaterQueueState
 import com.dhs0319.bills.feature.comment.CommentPanel
@@ -201,7 +200,7 @@ internal fun VideoDetailPage(
     onToggleDislike: () -> Unit,
     onToggleFollow: (Long) -> Unit,
     onRetryTeam: () -> Unit,
-    isSelf: (Long) -> Boolean,
+    viewer: Long,
     isLoggedIn: () -> Boolean,
     onSubmitCoins: (Int, () -> Unit) -> Unit,
     onLoadFavoriteFolders: ((List<VideoFavoriteFolder>) -> Unit) -> Unit,
@@ -275,16 +274,11 @@ internal fun VideoDetailPage(
     var originalFavoriteFolderIds by remember(aidKey) { mutableStateOf(emptySet<Long>()) }
     var selectedFavoriteFolderIds by remember(aidKey) { mutableStateOf(emptySet<Long>()) }
     var shareUrl by remember(aidKey) { mutableStateOf<String?>(null) }
-    var teamSheetVisible by remember(aidKey) { mutableStateOf(false) }
     var unfollowMid by remember(aidKey) { mutableStateOf<Long?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
 
     if (pageActive && extras != null) {
         LaunchedEffect(extras) { extras.load(detail?.takeIf { it.staffs.isEmpty() }?.owner) }
-        val owner = detail?.owner
-        if (teamSheetVisible && owner != null) {
-            LaunchedEffect(extras) { extras.loadTeamOwner(owner) }
-        }
         if (infoExpanded) LaunchedEffect(extras) { extras.loadTags() }
     }
     val replyCount = detail?.stat?.reply
@@ -305,10 +299,6 @@ internal fun VideoDetailPage(
             }
         }
     }
-    val onOpenTeamMember: (VideoStaff) -> Unit = { member ->
-        teamSheetVisible = false
-        onOpenSpace(SpaceRoute(mid = member.mid, name = member.name, fromViewAid = aidKey))
-    }
 
     val summary: @Composable (Modifier) -> Unit = { modifier ->
         VideoSummarySection(
@@ -327,14 +317,13 @@ internal fun VideoDetailPage(
             onOpenComments = { scope.launch { pagerState.animateScrollToPage(commentsPage) } },
             onOpenSpace = onOpenSpace,
             onSearchTag = onSearchTag,
-            onOpenTeam = { teamSheetVisible = true },
+            pageActive = pageActive,
             onRetryTeam = onRetryTeam,
-            onOpenTeamMember = onOpenTeamMember,
             onDownloadClick = onDownloadClick,
             onToggleLike = onToggleLike,
             onToggleDislike = onToggleDislike,
             onFollowClick = onFollowClick,
-            isSelf = isSelf,
+            viewer = viewer,
             onOpenCoinPicker = {
                 if (!isLoggedIn()) {
                     context.showAppToast("请先登录")
@@ -576,20 +565,6 @@ internal fun VideoDetailPage(
         )
     }
 
-    val team = detail?.staffs.orEmpty()
-    if (teamSheetVisible && team.isNotEmpty()) {
-        VideoTeamSheet(
-            members = team,
-            owner = extras?.owner,
-            actions = actionState,
-            onRetryTeam = onRetryTeam,
-            isSelf = isSelf,
-            onOpenMember = onOpenTeamMember,
-            onFollowClick = onFollowClick,
-            onDismiss = { teamSheetVisible = false }
-        )
-    }
-
     unfollowMid?.let { mid ->
         AlertDialog(
             onDismissRequest = { unfollowMid = null },
@@ -819,11 +794,10 @@ private fun VideoSummarySection(
     onToggleInfo: () -> Unit,
     onOpenSpace: (SpaceRoute) -> Unit,
     onSearchTag: (String) -> Unit,
-    onOpenTeam: () -> Unit,
+    pageActive: Boolean,
     onRetryTeam: () -> Unit,
-    onOpenTeamMember: (VideoStaff) -> Unit,
     onFollowClick: (Long) -> Unit,
-    isSelf: (Long) -> Boolean,
+    viewer: Long,
     onDownloadClick: () -> Unit,
     actionState: VideoActionUiState,
     onToggleLike: () -> Unit,
@@ -861,15 +835,25 @@ private fun VideoSummarySection(
                 verticalArrangement = if (isLandscape) Arrangement.SpaceBetween else Arrangement.spacedBy(12.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val openProfile: (Long, String) -> Unit = { mid, name ->
+                        onOpenSpace(SpaceRoute(
+                            mid = mid,
+                            name = name.takeIf(String::isNotBlank),
+                            fromViewAid = ids.aid.takeIf { it > 0L }
+                        ))
+                    }
                     if (detail.staffs.isNotEmpty()) {
                         key(ids.aid) {
                             VideoTeamPreview(
                                 members = detail.staffs,
-                                actions = actionState,
-                                isSelf = isSelf,
-                                onOpenTeam = onOpenTeam,
-                                onRetryTeam = onRetryTeam,
-                                onOpenMember = onOpenTeamMember,
+                                followingByMid = actionState.followingByMid,
+                                followBusyMids = actionState.followBusyMids,
+                                viewer = viewer,
+                                owner = detail.owner,
+                                extras = extras,
+                                pageActive = pageActive,
+                                onRetryTeam = onRetryTeam.takeIf { actionState.failedTeamMids.isNotEmpty() },
+                                onOpenMember = openProfile,
                                 onFollowClick = onFollowClick
                             )
                         }
@@ -881,17 +865,11 @@ private fun VideoSummarySection(
                                 previousOwner = previousOwner,
                                 loading = loading,
                                 onClick = if (owner.mid <= 0 && owner.name.isBlank()) null else {
-                                    {
-                                        onOpenSpace(SpaceRoute(
-                                            mid = owner.mid,
-                                            name = owner.name.takeIf(String::isNotBlank),
-                                            fromViewAid = ids.aid.takeIf { it > 0 }
-                                        ))
-                                    }
+                                    { openProfile(owner.mid, owner.name) }
                                 },
                                 following = actionState.followingByMid[owner.mid] ?: owner.isFollowing,
                                 followBusy = owner.mid in actionState.followBusyMids,
-                                onFollowClick = if (loading || isSelf(owner.mid)) null else {
+                                onFollowClick = if (loading || (viewer > 0L && owner.mid == viewer)) null else {
                                     { onFollowClick(owner.mid) }
                                 }
                             )
@@ -1018,7 +996,7 @@ internal fun FollowButton(
         } else {
             PaddingValues(0.dp)
         },
-        modifier = if (compactName == null) Modifier.height(32.dp) else Modifier.size(32.dp)
+        modifier = if (compactName == null) Modifier.height(32.dp) else TeamFollowButtonModifier
     ) {
         if (compactName == null) {
             Text(text = text, style = MaterialTheme.typography.labelMedium)
@@ -1026,7 +1004,7 @@ internal fun FollowButton(
             Icon(
                 imageVector = if (following) MaterialSymbols.OutlinedFilled.Check else MaterialSymbols.Outlined.Add,
                 contentDescription = "$text $compactName",
-                modifier = Modifier.size(18.dp)
+                modifier = TeamFollowIconModifier
             )
         }
     }

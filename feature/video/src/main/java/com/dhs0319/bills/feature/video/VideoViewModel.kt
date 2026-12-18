@@ -207,8 +207,6 @@ class VideoViewModel @Inject constructor(
 
     fun isLoggedIn(): Boolean = videoActionRepository.isLoggedIn()
 
-    fun isSelf(mid: Long): Boolean = mid > 0L && videoActionRepository.currentMid() == mid
-
     fun submitCoins(amount: Int, onSuccess: () -> Unit) {
         videoActions.submitCoins(amount, onSuccess)
     }
