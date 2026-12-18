@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -23,22 +25,27 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Chevron_right
+import com.composables.icons.materialsymbols.outlined.Replay
 import com.dhs0319.bills.core.designsystem.component.AvatarImage
+import com.dhs0319.bills.core.designsystem.component.SkeletonBlock
+import com.dhs0319.bills.core.model.VideoOwner
 import com.dhs0319.bills.core.model.VideoStaff
+import com.dhs0319.bills.feature.video.action.VideoActionUiState
 
 @Composable
 internal fun VideoTeamPreview(
     members: List<VideoStaff>,
-    followingByMid: Map<Long, Boolean>,
-    followBusyMids: Set<Long>,
+    actions: VideoActionUiState,
     isSelf: (Long) -> Boolean,
     onOpenTeam: () -> Unit,
+    onRetryTeam: () -> Unit,
     onOpenMember: (VideoStaff) -> Unit,
     onFollowClick: (Long) -> Unit
 ) {
@@ -73,20 +80,26 @@ internal fun VideoTeamPreview(
             )
         }
 
+        val nameSize = MaterialTheme.typography.titleSmall.fontSize
+        // 头像、按钮和间距共 94.dp，昵称留出六个汉字和字距。
+        val cardWidth = with(LocalDensity.current) {
+            (100.dp + nameSize.toDp() * 6).coerceAtLeast(184.dp)
+        }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(members) { member ->
                 Surface(
-                    modifier = Modifier.width(178.dp),
+                    modifier = Modifier.width(cardWidth),
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceContainer
                 ) {
                     TeamMemberRow(
                         member = member,
-                        following = followingByMid[member.mid] ?: member.isFollowing,
-                        followBusy = member.mid in followBusyMids,
+                        following = actions.followingByMid[member.mid],
+                        followBusy = member.mid in actions.followBusyMids,
                         isSelf = isSelf,
                         onOpenMember = onOpenMember,
                         onFollowClick = onFollowClick,
+                        onRetryTeam = onRetryTeam.takeIf { member.mid in actions.failedTeamMids },
                         compact = true,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                     )
@@ -100,11 +113,12 @@ internal fun VideoTeamPreview(
 @Composable
 internal fun VideoTeamSheet(
     members: List<VideoStaff>,
-    followingByMid: Map<Long, Boolean>,
-    followBusyMids: Set<Long>,
+    owner: VideoOwner?,
+    actions: VideoActionUiState,
     isSelf: (Long) -> Boolean,
     onOpenMember: (VideoStaff) -> Unit,
     onFollowClick: (Long) -> Unit,
+    onRetryTeam: () -> Unit,
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(
@@ -141,11 +155,13 @@ internal fun VideoTeamSheet(
                     items(members) { member ->
                         TeamMemberRow(
                             member = member,
-                            following = followingByMid[member.mid] ?: member.isFollowing,
-                            followBusy = member.mid in followBusyMids,
+                            following = actions.followingByMid[member.mid],
+                            followBusy = member.mid in actions.followBusyMids,
+                            followedBy = if (owner?.mid == member.mid) owner.isFollowedBy else member.isFollowedBy,
                             isSelf = isSelf,
                             onOpenMember = onOpenMember,
                             onFollowClick = onFollowClick,
+                            onRetryTeam = onRetryTeam.takeIf { member.mid in actions.failedTeamMids },
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         )
                     }
@@ -158,13 +174,15 @@ internal fun VideoTeamSheet(
 @Composable
 private fun TeamMemberRow(
     member: VideoStaff,
-    following: Boolean,
+    following: Boolean?,
     followBusy: Boolean,
     isSelf: (Long) -> Boolean,
     onOpenMember: (VideoStaff) -> Unit,
     onFollowClick: (Long) -> Unit,
+    onRetryTeam: (() -> Unit)?,
     modifier: Modifier = Modifier,
-    compact: Boolean = false
+    compact: Boolean = false,
+    followedBy: Boolean = member.isFollowedBy
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -203,13 +221,22 @@ private fun TeamMemberRow(
             }
         }
         if (member.mid > 0L && !isSelf(member.mid)) {
-            FollowButton(
-                following = following,
-                followedBy = member.isFollowedBy,
-                busy = followBusy,
-                onClick = { onFollowClick(member.mid) },
-                compactName = member.name.takeIf { compact }
-            )
+            when {
+                following != null -> FollowButton(
+                    following = following,
+                    followedBy = followedBy,
+                    busy = followBusy,
+                    onClick = { onFollowClick(member.mid) },
+                    compactName = member.name.takeIf { compact }
+                )
+                onRetryTeam != null -> IconButton(
+                    onClick = onRetryTeam,
+                    modifier = Modifier.size(if (compact) 32.dp else 64.dp, 32.dp)
+                ) {
+                    Icon(MaterialSymbols.Outlined.Replay, "重试加载关注状态", Modifier.size(18.dp))
+                }
+                else -> SkeletonBlock(Modifier.size(if (compact) 32.dp else 64.dp, 32.dp), CircleShape)
+            }
         }
     }
 }

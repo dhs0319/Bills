@@ -53,6 +53,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.process)
 
     implementation(libs.coil.compose)
+    testImplementation(libs.junit)
 
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     androidTestImplementation(libs.androidx.junit)

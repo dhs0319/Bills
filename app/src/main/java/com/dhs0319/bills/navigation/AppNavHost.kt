@@ -108,10 +108,8 @@ import com.dhs0319.bills.core.model.LiveRoute
 import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.SearchDefaultWord
 import com.dhs0319.bills.core.model.StreamPlaybackTarget
-import com.dhs0319.bills.core.model.VideoSrc
 import com.dhs0319.bills.core.model.VideoTarget
 
-import com.dhs0319.bills.core.model.VideoTargetTool
 import com.dhs0319.bills.core.model.WebLinkTarget
 import com.dhs0319.bills.feature.dynamic.DynamicScreen
 import com.dhs0319.bills.feature.dynamic.navigation.dynamicDetailScreen
@@ -181,6 +179,7 @@ fun AppNavHost(
     onAppLinkConsumed: () -> Unit = {}
 ) {
     val rootNavController = rememberNavController()
+    val currentEntry = rootNavController.currentBackStackEntryAsState()
     val navigationViewModel: AppNavigationViewModel = hiltViewModel()
     val openLogin: () -> Unit = {
         rootNavController.navigate(SMS_LOGIN_ROUTE) { launchSingleTop = true }
@@ -247,14 +246,17 @@ fun AppNavHost(
         rootNavController.popBackStack(MAIN_ROUTE, false)
         currentTab = TopLevelRoute.HOME
     }
-    val openVideo: (VideoTarget) -> Unit = { target ->
+    val showVideoDetail: (VideoTarget, Boolean) -> Unit = { target, expandWatchLater ->
         playbackHostViewModel.hide()
+        playbackHostViewModel.videoSessionEntryId =
+            rootNavController.navigateToVideo(target, expandWatchLater).id
+    }
+    val openVideo: (VideoTarget) -> Unit = { target ->
         videoViewModel.openRoot(target)
-        rootNavController.navigateToVideo(target)
+        showVideoDetail(target, false)
     }
     val openPlaylist: (VideoTarget) -> Unit = { target ->
-        playbackHostViewModel.hide()
-        rootNavController.navigateToVideo(target, expandWatchLater = true)
+        showVideoDetail(target, true)
     }
     val openLive: (LiveRoute) -> Unit = { route ->
         liveViewModel.openRoute(route)
@@ -355,6 +357,7 @@ fun AppNavHost(
             videoScreen(
                 exitFade = exitFade,
                 navController = rootNavController,
+                currentEntry = currentEntry,
                 videoViewModel = videoViewModel,
                 playbackHostViewModel = playbackHostViewModel,
                 onBack = {
@@ -513,10 +516,9 @@ fun AppNavHost(
             )
         }
 
-        val currentEntry by rootNavController.currentBackStackEntryAsState()
         val onDetailPage by remember(rootNavController) {
             derivedStateOf {
-                val route = currentEntry?.destination?.route
+                val route = currentEntry.value?.destination?.route
                 route?.substringBefore('?') == VIDEO_ROUTE || route?.startsWith("$LISTEN_DETAIL_ROUTE/") == true
             }
         }
@@ -532,10 +534,7 @@ fun AppNavHost(
             playbackHostViewModel = playbackHostViewModel,
             onExpand = {
                 when (val target = playbackHostViewModel.currentTarget.value) {
-                    is StreamPlaybackTarget.Video -> {
-                        playbackHostViewModel.hide()
-                        rootNavController.navigateToVideo(target.target)
-                    }
+                    is StreamPlaybackTarget.Video -> showVideoDetail(target.target, false)
                     is StreamPlaybackTarget.Live -> playbackHostViewModel.expand()
                     null -> Unit
                 }

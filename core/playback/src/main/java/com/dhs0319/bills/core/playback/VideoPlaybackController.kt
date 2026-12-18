@@ -5,12 +5,20 @@ import com.dhs0319.bills.core.model.DanmakuSessionState
 import com.dhs0319.bills.core.model.PlaybackProgress
 import com.dhs0319.bills.core.model.SpacePlaylist
 import com.dhs0319.bills.core.model.StreamPlaybackTarget
+import com.dhs0319.bills.core.model.VideoDetailResult
 import com.dhs0319.bills.core.model.VideoPlaybackState
 import com.dhs0319.bills.core.model.VideoSleepTimerState
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.model.WatchLaterPage
 import com.dhs0319.bills.core.model.WatchLaterTab
 import kotlinx.coroutines.flow.StateFlow
+
+class VideoPlaybackRestore(
+    val target: VideoTarget,
+    val detail: VideoDetailResult?,
+    val positionMs: Long?,
+    val audioOnly: Boolean,
+)
 
 interface VideoPlaybackController {
     val player: StateFlow<Player?>
@@ -23,6 +31,7 @@ interface VideoPlaybackController {
     val watchLaterQueue: StateFlow<WatchLaterQueueState?>
 
     fun openVideo(target: VideoTarget, audioOnly: Boolean = false)
+    fun restoreVideo(restore: VideoPlaybackRestore, autoPlay: Boolean?)
     fun playWatchLater(tab: WatchLaterTab, asc: Boolean, page: WatchLaterPage): VideoTarget?
     fun playSpacePlaylist(playlist: SpacePlaylist): VideoTarget?
     fun selectWatchLater(index: Int)

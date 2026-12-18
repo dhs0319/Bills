@@ -11,9 +11,9 @@ import com.dhs0319.bills.core.playback.VideoPlaybackController
 import com.dhs0319.bills.core.playback.subtitle.VideoSubtitleRepository
 import com.dhs0319.bills.core.playback.subtitle.VideoSubtitleSession
 import com.dhs0319.bills.core.model.DanmakuConfig
-import com.dhs0319.bills.core.model.PlayBiz
 import com.dhs0319.bills.core.model.PlaybackProgress
 import com.dhs0319.bills.core.model.PlayerBufferProfile
+import com.dhs0319.bills.core.model.ResolvedVideoIds
 import com.dhs0319.bills.core.model.SpacePlaylist
 import com.dhs0319.bills.core.model.StreamPlaybackTarget
 import com.dhs0319.bills.core.model.VideoCdnMode
@@ -36,9 +36,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @HiltViewModel
@@ -51,7 +49,7 @@ class VideoViewModel @Inject constructor(
     subtitleRepository: VideoSubtitleRepository
 ) : ViewModel() {
 
-    private val _targetStack = MutableStateFlow<List<VideoTarget>>(emptyList())
+    private val targetStack = ArrayDeque<VideoTarget>()
     private val _watchLaterMessage = MutableStateFlow<String?>(null)
     val watchLaterMessage = _watchLaterMessage.asStateFlow()
     internal val watchLaterQueue = playbackController.watchLaterQueue
@@ -65,38 +63,41 @@ class VideoViewModel @Inject constructor(
     val sleepTimerState = playbackController.sleepTimerState
     val settingsState = playerSettings.state
     internal val subtitles = VideoSubtitleSession(viewModelScope, subtitleRepository)
+    internal val danmakuState = playbackController.danmakuState
 
     internal val webDetails = videoDetailRepository.web
-    internal val videoActions = VideoActionController(videoActionRepository, viewModelScope)
+    private val videoActions = VideoActionController(videoActionRepository, viewModelScope, webDetails)
     internal val actionUiState: StateFlow<VideoActionUiState> = videoActions.state
 
     init {
         viewModelScope.launch {
-            videoState.map { it.ids }.distinctUntilChanged().collect(subtitles::setSource)
-        }
-        viewModelScope.launch {
             playbackController.currentTarget.collect { playbackTarget ->
                 val target = (playbackTarget as? StreamPlaybackTarget.Video)?.target
-                if (target == null) {
-                    _targetStack.value = emptyList()
-                    return@collect
-                }
-                val stack = _targetStack.value
-                if (stack.lastOrNull() != target) {
-                    _targetStack.value = stack.dropLast(1) + target
-                }
+                if (target == null) targetStack.clear()
+                else if (target != currentTarget()) replaceCurrent(target)
             }
         }
         viewModelScope.launch {
+            var lastIds: ResolvedVideoIds? = null
             videoState.collect { state ->
+                if (lastIds != state.ids) {
+                    lastIds = state.ids
+                    subtitles.setSource(state.ids)
+                }
                 videoActions.sync(state.ids.aid, state.detail, state.detailLoading)
             }
         }
     }
 
-    internal val commentSource get() = currentTarget()?.src
+    private fun replaceCurrent(target: VideoTarget) {
+        targetStack.removeLastOrNull()
+        targetStack.addLast(target)
+    }
 
-    internal val danmakuState = playbackController.danmakuState
+    private fun resetStack(target: VideoTarget) {
+        targetStack.clear()
+        targetStack.addLast(target)
+    }
 
     fun openRoot(target: VideoTarget) {
         val playing = (playbackController.currentTarget.value as? StreamPlaybackTarget.Video)?.target
@@ -112,25 +113,36 @@ class VideoViewModel @Inject constructor(
             subtitles.onVideoOpened()
             return
         }
-        _targetStack.value = listOf(target)
+        resetStack(target)
         openVideo(target)
     }
 
-    // The stack is already populated while the first open is waiting for player settings.
-    fun restoreRootIfNeeded(target: VideoTarget) {
-        if (currentTarget() == null && playbackController.currentTarget.value !is StreamPlaybackTarget.Video) {
-            openRoot(target)
-        }
+    fun restoreRootIfNeeded(
+        target: VideoTarget,
+        replaceSession: Boolean,
+        autoPlay: Boolean?,
+        page: VideoPageViewModel,
+    ): Boolean {
+        // The stack is already populated while the first open is waiting for player settings.
+        if (!replaceSession &&
+            (currentTarget() != null || playbackController.currentTarget.value is StreamPlaybackTarget.Video)
+        ) return false
+        val restored = page.restore(target, detailViewer(), ::playbackDetailVersion)
+        resetStack(restored.target)
+        subtitles.onVideoOpened()
+        playbackController.restoreVideo(restored, autoPlay)
+        return true
     }
 
-    fun playWatchLater(tab: WatchLaterTab, asc: Boolean, page: WatchLaterPage): VideoTarget? {
-        val first = playbackController.playWatchLater(tab, asc, page) ?: return null
-        _targetStack.value = listOf(first)
-        return first
-    }
+    internal fun playbackDetailVersion(aid: Long) = videoActionRepository.playbackDetailVersion(aid)
+
+    internal fun detailViewer(): Long = videoActionRepository.currentMid()
+
+    fun playWatchLater(tab: WatchLaterTab, asc: Boolean, page: WatchLaterPage): VideoTarget? =
+        playbackController.playWatchLater(tab, asc, page)?.also(::resetStack)
 
     fun playSpacePlaylist(playlist: SpacePlaylist): VideoTarget? =
-        playbackController.playSpacePlaylist(playlist)?.also { _targetStack.value = listOf(it) }
+        playbackController.playSpacePlaylist(playlist)?.also(::resetStack)
 
     internal fun selectWatchLater(index: Int) {
         subtitles.onVideoOpened()
@@ -154,21 +166,14 @@ class VideoViewModel @Inject constructor(
     fun openTarget(target: VideoTarget) {
         val current = currentTarget()
         if (current == target) return
-        _targetStack.value = when {
-            current == null -> listOf(target)
-            current.isSameEntry(target) -> _targetStack.value.dropLast(1) + target
-            else -> _targetStack.value + target
-        }
+        if (target.isSameEntry(current)) replaceCurrent(target) else targetStack.addLast(target)
         openVideo(target)
     }
 
     fun popPage(): Boolean {
-        val stack = _targetStack.value
-        if (stack.size <= 1) return false
-        val nextStack = stack.dropLast(1)
-        val nextTarget = nextStack.last()
-        _targetStack.value = nextStack
-        openVideo(nextTarget)
+        if (targetStack.size <= 1) return false
+        targetStack.removeLast()
+        openVideo(targetStack.last())
         return true
     }
 
@@ -193,6 +198,8 @@ class VideoViewModel @Inject constructor(
     fun toggleDislike() {
         videoActions.toggleDislike()
     }
+
+    fun retryTeamFollowing() = videoActions.retryTeamFollowing()
 
     fun toggleFollow(mid: Long) {
         videoActions.toggleFollow(mid)
@@ -269,8 +276,10 @@ class VideoViewModel @Inject constructor(
         videoActions.consumeDislikeThanks()
     }
 
-    fun pause(): Boolean {
-        val wasPlaying = videoState.value.playWhenReady
+    fun pause(page: VideoPageViewModel): Boolean {
+        val state = videoState.value
+        page.rememberDeparture(state, playbackProgress.value.positionMs, detailViewer())
+        val wasPlaying = state.playWhenReady
         if (wasPlaying) {
             playbackController.pause()
         }
@@ -431,7 +440,7 @@ class VideoViewModel @Inject constructor(
     fun switchEpisode(target: VideoTarget) {
         val cur = currentTarget() ?: return
         if (cur == target) return
-        _targetStack.value = _targetStack.value.dropLast(1) + target
+        replaceCurrent(target)
         openVideo(target, audioOnly = videoState.value.isAudioOnly)
     }
 
@@ -479,6 +488,6 @@ class VideoViewModel @Inject constructor(
     }
 
     private fun currentTarget(): VideoTarget? {
-        return _targetStack.value.lastOrNull()
+        return targetStack.lastOrNull()
     }
 }

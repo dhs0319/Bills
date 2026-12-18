@@ -16,6 +16,7 @@ import com.dhs0319.bills.core.model.VideoRequestIds
 import com.dhs0319.bills.core.model.VideoSeason
 import com.dhs0319.bills.core.model.VideoSeasonEpisode
 import com.dhs0319.bills.core.model.VideoSeasonSection
+import com.dhs0319.bills.core.model.VideoStaff
 import com.dhs0319.bills.core.model.VideoStat
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.model.VideoTargetTool
@@ -36,10 +37,12 @@ class WebVideoDetails @Inject constructor(
     private val auth: AuthProvider
 ) {
     private val cards = DetailCache<Long, OwnerCounts>(16, 60_000)
-    private val recommendations = DetailCache<Pair<Long, Long>, List<VideoRelate>>(4, 30_000)
+    private val recommendations = DetailCache<Pair<Long, Long>, List<VideoRelate>>(4, 60_000)
+    private val tags = DetailCache<Long, List<String>>(8, 60_000)
+    private val followsViewer = DetailCache<Pair<Long, Long>, Boolean>(16, 60_000)
 
     // Use the same signed REST transport as the existing page-cover lookup. Only the
-    // viewer-specific calls need login. Never cache likes, coins or follow state.
+    // viewer-specific calls need login. The reverse relation is keyed by both accounts.
     private suspend fun get(path: String, params: Map<String, String>, personalized: Boolean = false) =
         rest.getSigned(
             url = "${BiliConstants.BASE_URL_API}/x/$path",
@@ -74,14 +77,29 @@ class WebVideoDetails @Inject constructor(
     internal suspend fun view(params: Map<String, String>): JSONObject =
         get("web-interface/view", params).getJSONObject("data")
 
+    suspend fun teamFollowing(viewer: Long, mids: List<Long>): Map<Long, Boolean>? = withContext(Dispatchers.IO) {
+        if (viewer <= 0 || auth.mid != viewer || mids.isEmpty()) return@withContext null
+        optional {
+            val response = get("relation/relations", mapOf("fids" to mids.joinToString(",")), personalized = true)
+            parseTeamFollowing(mids, response).takeIf { auth.mid == viewer }
+        }
+    }
+
+    suspend fun ownerFollowsViewer(mid: Long): Boolean = withContext(Dispatchers.IO) {
+        val viewer = auth.mid
+        if (viewer <= 0 || viewer == mid) return@withContext false
+        optional {
+            followsViewer.getOrLoad(viewer to mid) {
+                val attribute = get("space/acc/relation", mapOf("mid" to mid.toString()), personalized = true)
+                    .getJSONObject("data").getJSONObject("be_relation").optInt("attribute")
+                (attribute in 2..6).takeIf { auth.mid == viewer }
+            }
+        } == true
+    }
+
     suspend fun ownerInfo(owner: VideoOwner): VideoOwner = withContext(Dispatchers.IO) {
         val mid = owner.mid
-        val followedBy = if (auth.mid > 0 && mid != auth.mid) async {
-            optional {
-                get("space/acc/relation", mapOf("mid" to mid.toString()), personalized = true)
-                    .getJSONObject("data").getJSONObject("be_relation").optInt("attribute") in 2..6
-            }
-        } else null
+        val followedBy = if (auth.mid > 0 && mid != auth.mid) async { ownerFollowsViewer(mid) } else null
         val counts = optional {
             cards.getOrLoad(mid) {
                 val card = get("web-interface/card", mapOf("mid" to mid.toString(), "photo" to "false"))
@@ -108,8 +126,10 @@ class WebVideoDetails @Inject constructor(
 
     suspend fun tags(aid: Long): List<String> = withContext(Dispatchers.IO) {
         optional {
-            get("web-interface/view/detail/tag", mapOf("aid" to aid.toString()))
-                .getJSONArray("data").objects { it.text("tag_name") }.distinct()
+            tags.getOrLoad(aid) {
+                get("web-interface/view/detail/tag", mapOf("aid" to aid.toString()))
+                    .getJSONArray("data").objects { it.text("tag_name") }.distinct()
+            }
         }.orEmpty()
     }
 
@@ -144,26 +164,70 @@ internal inline fun <T> optional(block: () -> T): T? = try {
     null
 }
 
-internal fun VideoDetailResult.withRelation(relation: JSONObject) = copy(
-    detail = detail.copy(
-        owner = detail.owner?.copy(isFollowing = relation.getBoolean("attention")),
+internal fun parseTeamFollowing(mids: List<Long>, response: JSONObject): Map<Long, Boolean> {
+    // A successful lookup can omit the entire map when none of the requested users are followed.
+    require(response.optInt("code", -1) == 0)
+    if (response.isNull("data") || response.optJSONArray("data")?.length() == 0) {
+        return mids.associateWith { false }
+    }
+    val data = response.getJSONObject("data")
+    return mids.associateWith { mid ->
+        val key = mid.toString()
+        val attribute = if (data.isNull(key)) 0 else data.getJSONObject(key).getInt("attribute")
+        attribute == 1 || attribute == 2 || attribute == 6
+    }
+}
+
+internal fun VideoDetailResult.withRelation(relation: JSONObject): VideoDetailResult {
+    val following = relation.getBoolean("attention")
+    return copy(detail = detail.copy(
+        owner = detail.owner?.copy(isFollowing = following),
+        staffs = if (detail.staffs.isEmpty()) detail.staffs else detail.staffs.map {
+            if (it.mid == detail.owner?.mid) it.copy(isFollowing = following) else it
+        },
         isLiked = relation.getBoolean("like"),
         isDisliked = relation.getBoolean("dislike"),
         isFavorited = relation.getBoolean("favorite"),
         userCoinCount = relation.getInt("coin").coerceIn(0, 2)
-    )
-)
+    ))
+}
+
+private fun JSONObject.webTeam(owner: VideoOwner): List<VideoStaff>? {
+    val staff = optJSONArray("staff")
+    if (staff == null && !isNull("staff")) return null
+    if (staff == null || staff.length() == 0) {
+        return if (optJSONObject("rights")?.optInt("is_cooperation") == 1) null else emptyList()
+    }
+    val members = ArrayList<VideoStaff>(staff.length())
+    for (i in 0 until staff.length()) {
+        val entry = staff.optJSONObject(i) ?: return null
+        val mid = entry.optLong("mid").takeIf { it > 0 } ?: return null
+        members += VideoStaff(
+            role = entry.text("title") ?: "成员",
+            name = entry.text("name") ?: return null,
+            mid = mid,
+            face = entry.text("face")?.httpsImageUrl(),
+            isFollowing = false
+        )
+    }
+    return mapTeam(members, owner).takeIf { it.isNotEmpty() }
+}
 
 internal fun mapWebDetail(ids: VideoRequestIds, view: JSONObject): VideoDetailResult? {
-    // Redirects, joint submissions and incomplete responses need the richer App modules.
-    if (view.text("redirect_url") != null || view.optInt("is_ogv") != 0 ||
-        (view.optJSONArray("staff")?.length() ?: 0) > 0 || view.optJSONObject("rights")?.optInt("is_cooperation") == 1
-    ) return null
+    if (view.text("redirect_url") != null || view.optInt("is_ogv") != 0) return null
     val aid = view.optLong("aid").takeIf { it > 0 } ?: return null
     val bvid = view.text("bvid") ?: return null
     if (ids.aid > 0 && ids.aid != aid) return null
     if (!ids.bvid.isNullOrBlank() && bvid != ids.bvid) return null
     val author = view.optJSONObject("owner") ?: return null
+    val owner = VideoOwner(
+        mid = author.optLong("mid").takeIf { it > 0 } ?: return null,
+        name = author.text("name") ?: return null,
+        face = author.text("face")?.httpsImageUrl(),
+        fansText = null,
+        arcCountText = null
+    )
+    val team = view.webTeam(owner) ?: return null
     val stat = view.optJSONObject("stat") ?: return null
     val pages = view.optJSONArray("pages").objects { page ->
         VideoPagePart(
@@ -181,13 +245,8 @@ internal fun mapWebDetail(ids: VideoRequestIds, view: JSONObject): VideoDetailRe
     val detail = VideoDetail(
         title = view.text("title") ?: return null,
         cover = view.text("pic")?.httpsImageUrl(),
-        owner = VideoOwner(
-            mid = author.optLong("mid").takeIf { it > 0 } ?: return null,
-            name = author.text("name") ?: return null,
-            face = author.text("face")?.httpsImageUrl(),
-            fansText = null,
-            arcCountText = null
-        ),
+        owner = owner,
+        staffs = team,
         stat = VideoStat(
             view = compactCount(stat.text("view") ?: return null),
             danmaku = compactCount(stat.text("danmaku") ?: return null),

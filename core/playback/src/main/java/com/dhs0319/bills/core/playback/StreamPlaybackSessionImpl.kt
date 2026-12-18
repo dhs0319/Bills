@@ -25,13 +25,10 @@ import com.dhs0319.bills.core.model.LiveRoute
 import com.dhs0319.bills.core.model.PlayBiz
 import com.dhs0319.bills.core.model.PlayReportParams
 import com.dhs0319.bills.core.model.PlaybackAudio
-import com.dhs0319.bills.core.model.PlaybackControlMode
 import com.dhs0319.bills.core.model.PlaybackError
-import com.dhs0319.bills.core.model.PlaybackHistory
 import com.dhs0319.bills.core.model.PlaybackHistoryKey
 import com.dhs0319.bills.core.model.PlaybackProgress
 import com.dhs0319.bills.core.model.PlaybackRequest
-import com.dhs0319.bills.core.model.PlaybackSource
 import com.dhs0319.bills.core.model.PlaybackState
 import com.dhs0319.bills.core.model.PlaybackStream
 import com.dhs0319.bills.core.model.PlayerSessionState
@@ -229,9 +226,11 @@ class StreamPlaybackSessionImpl @Inject constructor(
     }
 
     override fun openVideo(target: VideoTarget, audioOnly: Boolean) {
-        val playlist = watchLaterQueue.value
-        if (playlist != null && !target.isSameEntry(playlist.current.target)) queue.clear()
         launchVideo(target, audioOnly = audioOnly)
+    }
+
+    override fun restoreVideo(restore: VideoPlaybackRestore, autoPlay: Boolean?) {
+        launchVideo(restore.target, autoPlay, restore.audioOnly, restore)
     }
 
     override fun playWatchLater(tab: WatchLaterTab, asc: Boolean, page: WatchLaterPage): VideoTarget? =
@@ -253,7 +252,14 @@ class StreamPlaybackSessionImpl @Inject constructor(
 
     override fun loadMoreWatchLater(previous: Boolean) = queue.loadMore(previous)
 
-    private fun launchVideo(target: VideoTarget, autoPlay: Boolean? = null, audioOnly: Boolean = false) {
+    private fun launchVideo(
+        target: VideoTarget,
+        autoPlay: Boolean? = null,
+        audioOnly: Boolean = false,
+        restore: VideoPlaybackRestore? = null,
+    ) {
+        val playlist = watchLaterQueue.value
+        if (playlist != null && !target.isSameEntry(playlist.current.target)) queue.clear()
         liveOpenGeneration++
         liveLoadJob?.cancel()
         liveLoadJob = null
@@ -267,7 +273,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
             ) {
                 setSleepTimer(0)
             }
-            openVideoInternal(target, autoPlay = autoPlay, audioOnly = audioOnly)
+            openVideoInternal(target, autoPlay = autoPlay, audioOnly = audioOnly, restore = restore)
         }
     }
 
@@ -565,53 +571,47 @@ class StreamPlaybackSessionImpl @Inject constructor(
     private suspend fun openVideoInternal(
         target: VideoTarget,
         seekToMs: Long? = null,
-        preferredQuality: Int? = null,
-        controlMode: PlaybackControlMode = PlaybackControlMode.Default,
         autoPlay: Boolean? = null,
-        audioOnly: Boolean = false
+        audioOnly: Boolean = false,
+        restore: VideoPlaybackRestore? = null,
     ) {
-        val request = target.toPlayableParams().getResolveParams(
-            seekToMs = seekToMs,
-            preferredQuality = preferredQuality,
-            controlMode = controlMode
-        )
         val currentVideoTarget = (_currentTarget.value as? StreamPlaybackTarget.Video)?.target
         val currentState = vodSession.value
         if (
-            autoPlay != true && currentVideoTarget == target &&
+            restore == null && autoPlay == null && currentVideoTarget == target &&
             currentState.error == null &&
             (currentState.playbackSource != null || currentState.isPreparing || currentState.waitingForPlay)
         ) {
-            _currentTarget.value = StreamPlaybackTarget.Video(target)
-            syncSessionState()
             return
         }
+        val request = target.toPlayableParams().getResolveParams(seekToMs = restore?.positionMs ?: seekToMs)
         val reuseDetail = currentState.takeIf {
-            request.ids.aid > 0L && request.ids.cid > 0L &&
+            restore == null && request.ids.aid > 0L && request.ids.cid > 0L &&
                 !it.detailLoading && it.detailError == null && it.detail != null &&
                 (currentVideoTarget == target ||
                     currentVideoTarget is VideoTarget.Ugc &&
                     target is VideoTarget.Ugc &&
                     it.ids.aid == request.ids.aid)
         }
+        val token = openId.incrementAndGet()
+        val shouldAutoPlay = autoPlay ?: (audioOnly || playerSettings.state.first().playback.autoPlay)
+        if (openId.get() != token) return
+        val retainedDetail = restore?.detail
         val season = currentState.detail?.season?.takeIf { season ->
-            reuseDetail == null && season.containsEntry(target)
+            reuseDetail == null && retainedDetail == null && season.containsEntry(target)
         }
-        val detail = reuseDetail?.detail ?: target.previewDetail(season)
+        val detail = reuseDetail?.detail ?: retainedDetail?.detail ?: target.previewDetail(season)
         val detailPlaceholder = when {
             season == null || currentState.detailError != null -> null
             currentState.detailLoading -> currentState.detailPlaceholder
             else -> currentState.detail
         }
 
-        val token = openId.incrementAndGet()
-        val shouldAutoPlay = audioOnly || (autoPlay ?: playerSettings.state.first().playback.autoPlay)
-        if (openId.get() != token) return
         reporter.bindOwner(token)
         val initState = PlayerSessionState(
             request = request,
-            biz = reuseDetail?.biz ?: request.playable.biz.biz,
-            ids = ResolvedVideoIds(
+            biz = reuseDetail?.biz ?: retainedDetail?.biz ?: request.playable.biz.biz,
+            ids = retainedDetail?.ids ?: ResolvedVideoIds(
                 aid = request.ids.aid,
                 cid = request.ids.cid,
                 epId = request.ids.epId,
@@ -619,7 +619,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
                 bvid = request.ids.bvid
             ),
             detail = detail,
-            detailLoading = reuseDetail == null,
+            detailLoading = reuseDetail == null && retainedDetail == null,
             waitingForPlay = !shouldAutoPlay,
             isPreparing = shouldAutoPlay,
             openingAudioOnly = audioOnly,
@@ -636,7 +636,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
         nextPlayWhenReady = shouldAutoPlay && !sleepTimerState.value.hasExpired
 
         val loadScope = videoLoadScope ?: return
-        if (reuseDetail == null) {
+        if (initState.detailLoading) {
             loadScope.launch { loadVideoDetail(request, token) }
         }
         if (shouldAutoPlay) {
@@ -680,7 +680,13 @@ class StreamPlaybackSessionImpl @Inject constructor(
                 vodSession.value = vodSession.value.copy(request = playbackRequest)
                 val prepareJob = async { prepare() }
                 val sourceJob = async { videoRepository.fetchPlaybackSource(playbackRequest) }
-                val localResumeJob = async(Dispatchers.IO) { readLocalResumeIfResolvable(playbackRequest) }
+                val historyKey = if (playbackRequest.seekToMs == null) {
+                    playbackRequest.toInitialReportParams()?.let(PlaybackHistoryKey::video)
+                } else null
+                val historyViewer = if (historyKey != null) authProvider.mid else 0L
+                val localResumeJob = historyKey?.let { key ->
+                    async { playbackHistoryRepo.getVideo(historyViewer, key) }
+                }
                 val qualityJob = async {
                     playbackRequest.preferredQuality ?: playerSettings.defaultVideoQuality.first()
                 }
@@ -690,7 +696,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
                 val source = sourceJob.await()
                 val preferredQualityValue = qualityJob.await()
                 val preferredAudioId = audioJob.await()
-                val localResume = localResumeJob.await()
+                val localResume = localResumeJob?.await()
                 if (openId.get() != token) return@coroutineScope
 
                 val stream = source.streams.firstOrNull { it.quality == preferredQualityValue }
@@ -705,7 +711,14 @@ class StreamPlaybackSessionImpl @Inject constructor(
                     durationMs = source.durationMs
                 )
                     ?: throw NoPlayableStreamException("暂无可用播放流")
-                val startMs = pendingVideoSeekToMs ?: resolveStartMs(playbackRequest, source, localResume)
+                val startMs = pendingVideoSeekToMs ?: run {
+                    // A missing history row is also a completed lookup. Only a viewer change needs a retry.
+                    val local = historyKey?.let { key ->
+                        val viewer = authProvider.mid
+                        if (viewer == historyViewer) localResume else playbackHistoryRepo.getVideo(viewer, key)
+                    }
+                    resolveVideoStartPosition(playbackRequest, source, local)
+                }
                 if (openId.get() != token) return@coroutineScope
 
                 val playbackState = vodSession.value.copy(
@@ -814,7 +827,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
         nextPlayWhenReady = true
         vodSession.value = nextState ?: PlayerSessionState(biz = PlayBiz.UGC)
         _videoState.value = nextState?.toVideoPlaybackState(
-            state = playerEngine.playbackState.value,
+            state = PlayerPlaybackState(),
             prev = _videoState.value,
             isNewSeekEvent = false
         ) ?: VideoPlaybackState(biz = PlayBiz.UGC)
@@ -1019,28 +1032,6 @@ class StreamPlaybackSessionImpl @Inject constructor(
         return request.withResolvedVideoIds(state.ids)
     }
 
-    private suspend fun resolveStartMs(
-        request: PlaybackRequest,
-        source: PlaybackSource,
-        prefetchedLocal: PlaybackHistory?
-    ): Long {
-        request.seekToMs?.let { return it.coerceAtLeast(0L) }
-        val key = request.toInitialReportParams()?.let(PlaybackHistoryKey::video)
-        val local = when {
-            key == null -> null
-            prefetchedLocal?.key == key && prefetchedLocal.uid == authProvider.mid -> prefetchedLocal
-            else -> playbackHistoryRepo.getVideo(authProvider.mid, key)
-        }
-        return resolveVideoStartPosition(request, source, local)
-    }
-
-    private suspend fun readLocalResumeIfResolvable(request: PlaybackRequest): PlaybackHistory? {
-        if (request.seekToMs != null) return null
-        val report = request.toInitialReportParams() ?: return null
-        val key = PlaybackHistoryKey.video(report)
-        return playbackHistoryRepo.getVideo(authProvider.mid, key)
-    }
-
     private fun PlaybackRequest.toInitialReportParams(): PlayReportParams? {
         val reqIds = ids
         val resolved = ResolvedVideoIds(
@@ -1096,6 +1087,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
         isNewSeekEvent: Boolean
     ): VideoPlaybackState {
         return VideoPlaybackState(
+            target = (_currentTarget.value as? StreamPlaybackTarget.Video)?.target,
             biz = biz,
             isAudioOnly = openingAudioOnly ||
                 videoAudioHandoff?.let { it.audioSource === playerEngine.currentSource.value } == true,
@@ -1118,7 +1110,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
             videoHeight = state.videoHeight,
             videoDecoderName = state.videoDecoderName,
             audioDecoderName = state.audioDecoderName,
-            hasRenderedFirstFrame = state.firstFrameSeq > 0L,
+            renderedFrameCount = if (playbackSource == null) 0L else state.firstFrameSeq,
             seekEventId = if (isNewSeekEvent) prev.seekEventId + 1L else prev.seekEventId,
             playerError = state.errorMessage,
             detailPlaceholder = detailPlaceholder

@@ -1,6 +1,8 @@
 package com.dhs0319.bills.playback
 
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dhs0319.bills.core.settings.AppSettings
@@ -29,6 +31,7 @@ class PlaybackHostViewModel @Inject constructor(
 
     val player = playbackSession.player
     val currentTarget = playbackSession.currentTarget
+    internal var videoSessionEntryId by mutableStateOf<String?>(null)
     val sessionState = playbackSession.sessionState
     val playbackProgress = videoPlaybackController.playbackProgress
     val playbackPrefs = playerSettings.state.map { it.playback }

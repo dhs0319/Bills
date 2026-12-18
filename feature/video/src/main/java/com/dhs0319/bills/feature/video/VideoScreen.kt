@@ -5,6 +5,7 @@ import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -18,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -30,6 +32,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -45,23 +48,25 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.media3.common.util.UnstableApi
 import com.dhs0319.bills.core.designsystem.component.showAppToast
+import com.dhs0319.bills.core.model.PlayBiz
 import com.dhs0319.bills.core.model.PlaybackSource
 import com.dhs0319.bills.core.model.PlaybackStream
 import com.dhs0319.bills.core.model.PlayerSettingsState
 import com.dhs0319.bills.core.model.SpaceRoute
-import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.model.VideoDownloadKind
 import com.dhs0319.bills.core.model.VideoDownloadOption
 import com.dhs0319.bills.core.model.VideoDownloadOptions
 import com.dhs0319.bills.core.model.VideoDownloadRequest
+import com.dhs0319.bills.core.model.VideoPlaybackState
+import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.video.formatVideoSeconds
 import com.dhs0319.bills.feature.video.action.VideoActionUiState
 import com.dhs0319.bills.feature.video.detail.VideoDetailLayout
 import com.dhs0319.bills.feature.video.detail.VideoDetailPage
-import com.dhs0319.bills.feature.video.detail.VideoExtras
 import com.dhs0319.bills.feature.video.player.VideoAudioPane
 import com.dhs0319.bills.feature.video.player.VideoPlayerPane
 import com.dhs0319.bills.feature.video.player.VideoPlaybackSidebar
+import com.dhs0319.bills.feature.video.player.VideoReturnCover
 import java.util.Locale
 
 @Suppress("UnsafeOptInUsageError")
@@ -76,12 +81,48 @@ fun VideoScreen(
     onStartDownload: (VideoDownloadRequest) -> Unit,
     viewModel: VideoViewModel,
     playbackSurfaceVisible: State<Boolean>,
+    ownsPlaybackSession: Boolean,
+    pageActive: Boolean,
+    page: VideoPageViewModel,
+    routeTarget: VideoTarget,
     expandWatchLaterOnOpen: Boolean = false,
-    hostExpanded: Boolean = true
 ) {
-    val videoState by viewModel.videoState.collectAsStateWithLifecycle()
-    val actionUiState = viewModel.actionUiState.collectAsStateWithLifecycle()
-    val settingsState by viewModel.settingsState.collectAsStateWithLifecycle(initialValue = PlayerSettingsState())
+    val liveState = if (ownsPlaybackSession) {
+        viewModel.videoState.collectAsStateWithLifecycle().value.takeIf { page.canShowPlayback(routeTarget, it) }
+    } else null
+    val canInteract = pageActive && liveState != null
+    var hasShownPlayer by remember { mutableStateOf(false) }
+    val showPlayer = liveState != null && (pageActive || hasShownPlayer)
+    val viewer = remember(viewModel, pageActive) { viewModel.detailViewer() }
+    val retained = page.presentationFor(viewer)
+    val videoState = liveState ?: EMPTY_VIDEO_STATE
+    val keptDetail = retained?.takeIf {
+        liveState == null || liveState.detailLoading && liveState.target == it.target
+    }?.detail
+    val displayDetail = keptDetail?.detail ?: videoState.detail
+    val displayIds = keptDetail?.ids ?: videoState.ids
+    val actionUiState = if (showPlayer) viewModel.actionUiState.collectAsStateWithLifecycle() else null
+    val displayActions = actionUiState?.value?.takeIf { it.initialized && it.aid == displayIds.aid }
+        ?: page.actions.takeIf { retained != null && it.aid == displayIds.aid }
+        ?: EMPTY_VIDEO_ACTIONS
+    if (canInteract) {
+        val versionFor = remember(viewModel) { viewModel::playbackDetailVersion }
+        SideEffect {
+            if (!hasShownPlayer) hasShownPlayer = true
+            page.bindPlayback()
+            page.rememberDetail(videoState, versionFor)
+            page.rememberActions(displayActions, videoState.ids.aid)
+        }
+    }
+    // Keep the preview image mounted until this surface receives a frame.
+    var returning by remember { mutableStateOf(retained != null) }
+    val previousFrame = remember { if (retained != null) videoState.renderedFrameCount else 0L }
+    val showReturnCover = !showPlayer || returning && !videoState.canDismissReturnCover(previousFrame)
+    if (returning && !showReturnCover) SideEffect { returning = false }
+    if (!returning && !showPlayer && retained != null) SideEffect { returning = true }
+    val settingsState = if (showPlayer) {
+        viewModel.settingsState.collectAsStateWithLifecycle(initialValue = DEFAULT_VIDEO_SETTINGS).value
+    } else DEFAULT_VIDEO_SETTINGS
     val act = LocalActivity.current
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -91,27 +132,18 @@ fun VideoScreen(
     val themeUsesDarkSystemBarIcons = MaterialTheme.colorScheme.background.luminance() > 0.5f
     var isFull by rememberSaveable { mutableStateOf(false) }
     var downloadSheetOn by rememberSaveable { mutableStateOf(false) }
-    val audioOnly = videoState.isAudioOnly
-    val fullOn = hostExpanded && isFull && !audioOnly
-    var showPlaybackSettings by remember(fullOn, hostExpanded, videoState.waitingForPlay) {
+    val audioOnly = liveState?.isAudioOnly ?: page.wasAudioOnly(viewer)
+    val fullOn = isFull && !audioOnly
+    var showPlaybackSettings by remember(fullOn, videoState.waitingForPlay) {
         mutableStateOf(false)
     }
     val isPortraitVideo = remember(videoState.currentStream) {
         val stream = videoState.currentStream ?: return@remember false
         (stream.width ?: 0) in 1..<(stream.height ?: 0)
     }
-    val openTarget = remember(viewModel) {
-        { target: VideoTarget -> viewModel.openTarget(target) }
-    }
-    val switchPage = remember(viewModel) {
-        { cid: Long -> viewModel.switchPage(cid) }
-    }
-    val switchEpisode = remember(viewModel) {
-        { target: VideoTarget -> viewModel.switchEpisode(target) }
-    }
     // Keep completed requests when fullscreen temporarily removes the detail pane.
-    val extras = if (videoState.detail?.needsWebExtras == true) {
-        remember(videoState.ids.aid) { VideoExtras(viewModel.webDetails, videoState.ids.aid) }
+    val extras = if (displayDetail?.needsWebExtras == true && displayIds.aid > 0) {
+        remember(page, displayIds.aid, viewer) { page.extrasFor(displayIds.aid, viewer, viewModel.webDetails) }
     } else null
     val loadSeasonPublishTimes = remember(viewModel) { viewModel::loadSeasonPublishTimes }
     val loadPageCovers = remember(viewModel) { viewModel::loadPageCovers }
@@ -126,26 +158,16 @@ fun VideoScreen(
         }
     }
 
-    if (hostExpanded) {
-        BackHandler {
-            handleBack()
-        }
-    }
+    if (canInteract) BackHandler(onBack = handleBack)
 
-    LaunchedEffect(audioOnly) {
-        if (audioOnly) {
+    if (audioOnly && (isFull || showPlaybackSettings)) {
+        SideEffect {
             isFull = false
             showPlaybackSettings = false
         }
     }
 
-    LaunchedEffect(hostExpanded) {
-        if (!hostExpanded) {
-            downloadSheetOn = false
-        }
-    }
-
-    if (act != null) {
+    if (act != null && pageActive) {
         val win = act.window
         val ctrl = remember(win) { WindowInsetsControllerCompat(win, win.decorView) }
         val restoreLightSystemBars by rememberUpdatedState(themeUsesDarkSystemBarIcons)
@@ -181,46 +203,58 @@ fun VideoScreen(
     } else {
         ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
-    DisposableEffect(act, requestedOrientation) {
-        act?.requestedOrientation = requestedOrientation
-        onDispose { }
+    if (pageActive) {
+        DisposableEffect(act, requestedOrientation) {
+            act?.requestedOrientation = requestedOrientation
+            onDispose { }
+        }
     }
 
     val detailStateHolder = rememberSaveableStateHolder()
     VideoDetailLayout(
         isLandscape = isLandscape,
         isExpandedWidth = isExpandedWidth,
-        playerOnly = !hostExpanded || fullOn,
+        playerOnly = fullOn,
         audioOnly = audioOnly,
         player = { modifier ->
-            if (audioOnly) {
-                VideoAudioPane(
-                    modifier = modifier,
-                    viewModel = viewModel,
-                    state = videoState,
-                    padStatusBar = !insetPlayer,
-                    onBackClick = handleBack,
-                    onGoHome = onGoHome,
-                    onReturnToVideo = {
-                        viewModel.setAudioOnly(false) { context.showAppToast("恢复视频失败，请重试") }
-                    }
-                )
-            } else {
-                VideoPlayerPane(
-                    playbackSurfaceVisible = playbackSurfaceVisible,
-                    modifier = modifier,
-                    viewModel = viewModel,
-                    state = videoState,
-                    settingsState = settingsState,
-                    isFull = fullOn,
-                    onToggleFull = { isFull = !isFull },
-                    onBackClick = handleBack,
-                    onGoHome = onGoHome,
-                    onShowPlaybackSettings = { showPlaybackSettings = true },
-                    onOpenAudioOnly = {
-                        viewModel.setAudioOnly(true) { context.showAppToast("切换听视频失败，请重试") }
-                    }
-                )
+            Box(modifier) {
+                if (showPlayer && audioOnly) {
+                    VideoAudioPane(
+                        modifier = Modifier.fillMaxSize(),
+                        viewModel = viewModel,
+                        state = videoState,
+                        padStatusBar = !insetPlayer,
+                        onBackClick = handleBack,
+                        onGoHome = onGoHome,
+                        onReturnToVideo = {
+                            viewModel.setAudioOnly(false) { context.showAppToast("恢复视频失败，请重试") }
+                        }
+                    )
+                } else if (showPlayer) {
+                    VideoPlayerPane(
+                        playbackSurfaceVisible = playbackSurfaceVisible,
+                        modifier = Modifier.fillMaxSize(),
+                        viewModel = viewModel,
+                        state = videoState,
+                        settingsState = settingsState,
+                        returnCoverVisible = showReturnCover,
+                        isFull = fullOn,
+                        onToggleFull = { isFull = !isFull },
+                        onBackClick = handleBack,
+                        onGoHome = onGoHome,
+                        onShowPlaybackSettings = { showPlaybackSettings = true },
+                        onOpenAudioOnly = {
+                            viewModel.setAudioOnly(true) { context.showAppToast("切换听视频失败，请重试") }
+                        }
+                    )
+                }
+                if (showReturnCover) {
+                    VideoReturnCover(
+                        url = displayDetail?.cover ?: routeTarget.src.coverHint,
+                        title = displayDetail?.title,
+                        modifier = Modifier.zIndex(if (showPlayer && videoState.waitingForPlay) -1f else 1f),
+                    )
+                }
             }
         }
     ) { summaryModifier, tabsModifier ->
@@ -230,37 +264,39 @@ fun VideoScreen(
                 tabsModifier = tabsModifier,
                 isLandscape = isLandscape,
                 isExpandedWidth = isExpandedWidth,
-                detail = videoState.detail,
+                detail = displayDetail,
                 extras = extras,
                 detailPlaceholder = videoState.detailPlaceholder,
-                ids = videoState.ids,
-                detailLoading = videoState.detailLoading,
+                ids = displayIds,
+                detailLoading = videoState.detailLoading && keptDetail == null,
                 detailError = videoState.detailError,
                 detailConnectionFailed = videoState.detailConnectionFailed,
-                actionState = actionUiState.value,
-                commentSource = viewModel.commentSource,
-                onOpenVideo = openTarget,
+                pageActive = canInteract,
+                actionState = displayActions,
+                commentSource = (videoState.target ?: retained?.target ?: routeTarget).src,
+                onOpenVideo = viewModel::openTarget,
                 onAddToWatchLater = viewModel::addToWatchLater,
-                watchLaterQueue = viewModel.watchLaterQueue,
+                watchLaterQueue = if (showPlayer) viewModel.watchLaterQueue else null,
                 expandWatchLaterOnOpen = expandWatchLaterOnOpen,
                 onSelectWatchLater = viewModel::selectWatchLater,
                 onLoadMoreWatchLater = viewModel::loadMoreWatchLater,
                 onToggleQueueOrder = viewModel::toggleQueueOrder,
-                loadSeasonPublishTimes = if (extras == null) loadSeasonPublishTimes else null,
-                loadPageCovers = if (extras == null) loadPageCovers else null,
+                loadSeasonPublishTimes = if (canInteract && extras == null) loadSeasonPublishTimes else null,
+                loadPageCovers = if (canInteract && extras == null) loadPageCovers else null,
                 onOpenSpace = onOpenSpace,
                 onSearchTag = onSearchTag,
                 onDownloadClick = downloadClick,
                 onToggleLike = viewModel::toggleLike,
                 onToggleDislike = viewModel::toggleDislike,
                 onToggleFollow = viewModel::toggleFollow,
+                onRetryTeam = viewModel::retryTeamFollowing,
                 isSelf = viewModel::isSelf,
                 isLoggedIn = viewModel::isLoggedIn,
                 onSubmitCoins = viewModel::submitCoins,
                 onLoadFavoriteFolders = viewModel::loadFavoriteFolders,
                 onSaveFavoriteFolders = viewModel::saveFavoriteFolders,
-                onOpenEpisode = switchEpisode,
-                onSwitchPage = switchPage,
+                onOpenEpisode = viewModel::switchEpisode,
+                onSwitchPage = viewModel::switchPage,
                 onSeekTo = { positionMs ->
                     viewModel.seekToFromComment(positionMs) { locatedPositionMs ->
                         context.showAppToast("已定位至 ${formatDuration(locatedPositionMs)}")
@@ -282,7 +318,7 @@ fun VideoScreen(
         }
     }
 
-    if (hostExpanded && downloadSheetOn) {
+    if (canInteract && downloadSheetOn) {
         val sheetVideoQuality = videoState.currentStream?.quality ?: 80
         val sheetAudioQuality = videoState.currentAudio?.id ?: 0
         DownloadTaskSheet(
@@ -309,8 +345,12 @@ fun VideoScreen(
         )
     }
 
-    VideoFeedback(viewModel, actionUiState)
+    if (canInteract && actionUiState != null) VideoFeedback(viewModel, actionUiState)
 }
+
+private val EMPTY_VIDEO_ACTIONS = VideoActionUiState()
+private val EMPTY_VIDEO_STATE = VideoPlaybackState(biz = PlayBiz.UGC, detailLoading = true)
+private val DEFAULT_VIDEO_SETTINGS = PlayerSettingsState()
 
 @Composable
 private fun VideoFeedback(viewModel: VideoViewModel, actions: State<VideoActionUiState>) {

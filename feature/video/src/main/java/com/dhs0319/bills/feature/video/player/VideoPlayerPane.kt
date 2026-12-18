@@ -144,6 +144,7 @@ internal fun VideoPlayerPane(
     viewModel: VideoViewModel,
     state: VideoPlaybackState,
     settingsState: PlayerSettingsState,
+    returnCoverVisible: Boolean,
     isFull: Boolean,
     onToggleFull: () -> Unit,
     onBackClick: () -> Unit,
@@ -238,7 +239,7 @@ internal fun VideoPlayerPane(
 
     Box(
         modifier = modifier
-            .background(Color.Black)
+            .background(if (returnCoverVisible && state.waitingForPlay) Color.Transparent else Color.Black)
     ) {
         if (!state.waitingForPlay && playbackSurfaceVisible.value) {
             VideoPlaybackSurface(
@@ -250,12 +251,13 @@ internal fun VideoPlayerPane(
             )
         }
 
-        if (!settingsVisible) {
+        if (!settingsVisible && (!returnCoverVisible || state.waitingForPlay)) {
             VideoCoverOverlay(
                 url = state.detail?.cover,
                 title = state.detail?.title,
                 detailLoading = state.detailLoading,
                 waitingForPlay = state.waitingForPlay,
+                showCoverImage = !returnCoverVisible,
                 showBeforeFirstFrame = !state.hasRenderedFirstFrame &&
                     (state.isPreparing || state.playbackSource != null),
                 showBuffering = !state.waitingForPlay && state.playerError.isNullOrBlank() &&
@@ -540,11 +542,27 @@ private enum class CoverLoadState {
 }
 
 @Composable
+internal fun VideoReturnCover(url: String?, title: String?, modifier: Modifier = Modifier) {
+    val request = rememberBiliImageRequest(url, BiliImageVariant.PlayerCover)
+    Box(modifier.fillMaxSize().background(Color.Black)) {
+        if (request != null) {
+            AsyncImage(
+                model = request,
+                contentDescription = title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit,
+            )
+        }
+    }
+}
+
+@Composable
 private fun BoxScope.VideoCoverOverlay(
     url: String?,
     title: String?,
     detailLoading: Boolean,
     waitingForPlay: Boolean,
+    showCoverImage: Boolean,
     showBeforeFirstFrame: Boolean,
     showBuffering: Boolean,
     isFull: Boolean,
@@ -554,12 +572,12 @@ private fun BoxScope.VideoCoverOverlay(
     val waitingForCoverUrl = coverUrl == null && detailLoading
     val showCover = waitingForPlay || (showBeforeFirstFrame && (coverUrl != null || waitingForCoverUrl))
     val showCoverLoading = if (showCover) {
-        val coverRequest = rememberBiliImageRequest(coverUrl, BiliImageVariant.PlayerCover)
+        val coverRequest = if (showCoverImage) rememberBiliImageRequest(coverUrl, BiliImageVariant.PlayerCover) else null
         var coverLoadState by remember(coverRequest?.data) { mutableStateOf(CoverLoadState.Pending) }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .background(if (showCoverImage) Color.Black else Color.Transparent)
                 .then(
                     if (waitingForPlay) {
                         Modifier.clickable(onClickLabel = "播放视频", onClick = onPlay)

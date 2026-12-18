@@ -3,6 +3,7 @@ package com.dhs0319.bills.core.space
 import com.bapis.bilibili.relation.interfaces.Act
 import com.bapis.bilibili.relation.interfaces.FollowingReq
 import com.bapis.bilibili.relation.interfaces.ModifyRelationReply
+import com.dhs0319.bills.core.auth.AccountRelationChanges
 import com.dhs0319.bills.core.auth.AuthStore
 import com.dhs0319.bills.core.common.BiliConstants
 import com.dhs0319.bills.core.common.media.httpsImageUrl
@@ -52,7 +53,8 @@ class SpaceRepository @Inject constructor(
     private val restClient: BiliRestClient,
     private val restParamBuilder: BiliRestParamBuilder,
     private val authStore: AuthStore,
-    private val grpcClient: BiliGrpcClient
+    private val grpcClient: BiliGrpcClient,
+    private val relationChanges: AccountRelationChanges
 ) {
 
     // 空间页专用的关系操作与空间数据请求放在同一职责模块，避免为薄封装增加独立模块。
@@ -70,6 +72,7 @@ class SpaceRepository @Inject constructor(
             requestBytes = req.toByteArray(),
             parser = ModifyRelationReply.parser()
         )
+        relationChanges.markChanged()
     }
 
     suspend fun modifyRelation(fid: Long, isFollow: Boolean) {

@@ -8,21 +8,21 @@ import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.snap
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.StreamPlaybackTarget
@@ -32,8 +32,12 @@ import com.dhs0319.bills.core.model.VideoSrc
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.model.VideoTargetTool
 import com.dhs0319.bills.feature.video.VideoScreen
+import com.dhs0319.bills.feature.video.VideoPageViewModel
 import com.dhs0319.bills.feature.video.VideoViewModel
 import com.dhs0319.bills.playback.PlaybackHostViewModel
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 const val VIDEO_ROUTE = "video"
 
@@ -69,15 +73,18 @@ private const val VIDEO_ROUTE_PATTERN =
 fun NavController.navigateToVideo(
     target: VideoTarget,
     expandWatchLater: Boolean = false
-) {
+): NavBackStackEntry {
     navigate(target.toRoute())
-    if (expandWatchLater) currentBackStackEntry?.savedStateHandle?.set(VIDEO_EXPAND_WATCH_LATER_KEY, true)
+    return checkNotNull(currentBackStackEntry).also { entry ->
+        if (expandWatchLater) entry.savedStateHandle[VIDEO_EXPAND_WATCH_LATER_KEY] = true
+    }
 }
 
 @OptIn(UnstableApi::class)
 fun NavGraphBuilder.videoScreen(
     exitFade: State<FiniteAnimationSpec<Float>>,
     navController: NavController,
+    currentEntry: State<NavBackStackEntry?>,
     videoViewModel: VideoViewModel,
     playbackHostViewModel: PlaybackHostViewModel,
     onBack: () -> Unit,
@@ -91,42 +98,48 @@ fun NavGraphBuilder.videoScreen(
         route = VIDEO_ROUTE_PATTERN,
         arguments = videoNavArguments,
     ) { entry ->
-        val currentTarget by playbackHostViewModel.currentTarget.collectAsStateWithLifecycle()
-
-        DisposableEffect(entry) {
-            val observer = LifecycleEventObserver { _, event ->
-                if (
-                    event == Lifecycle.Event.ON_RESUME &&
-                    entry.savedStateHandle.remove<Boolean>(VIDEO_RESUME_PLAYBACK_KEY) == true
-                ) {
-                    videoViewModel.resume()
+        val page: VideoPageViewModel = viewModel(viewModelStoreOwner = entry)
+        val routeTarget = remember(entry) { entry.toVideoTarget() }
+        ObserveActiveVideoEntry(entry, navController, playbackHostViewModel.currentTarget) { hasVideo ->
+            val ownsSession = playbackHostViewModel.videoSessionEntryId == entry.id
+            val resumePlayback = entry.savedStateHandle.get<Boolean>(VIDEO_RESUME_PLAYBACK_KEY)
+            if (ownsSession && hasVideo) {
+                entry.savedStateHandle.remove<Boolean>(VIDEO_RESUME_PLAYBACK_KEY)
+                if (resumePlayback == true) videoViewModel.resume()
+            } else {
+                if (!ownsSession) {
+                    playbackHostViewModel.hide()
+                    playbackHostViewModel.videoSessionEntryId = entry.id
+                }
+                if (videoViewModel.restoreRootIfNeeded(routeTarget, !ownsSession, resumePlayback, page)) {
+                    entry.savedStateHandle.remove<Boolean>(VIDEO_RESUME_PLAYBACK_KEY)
                 }
             }
-            entry.lifecycle.addObserver(observer)
-            onDispose {
-                entry.lifecycle.removeObserver(observer)
-            }
         }
 
-        // Direct opens start at the click. Decode the route only when restoring a lost session.
-        LaunchedEffect(entry, currentTarget) {
-            if (currentTarget !is StreamPlaybackTarget.Video && navController.currentBackStackEntry === entry) {
-                videoViewModel.restoreRootIfNeeded(entry.toVideoTarget())
-            }
+        val ownsSession = playbackHostViewModel.videoSessionEntryId == entry.id
+        val surfaceVisible = rememberPlaybackSurfaceVisible(exitFade.value)
+        val ownedSurfaceVisible = remember(entry, surfaceVisible) {
+            derivedStateOf { playbackHostViewModel.videoSessionEntryId == entry.id && surfaceVisible.value }
         }
-
         VideoScreen(
-            playbackSurfaceVisible = rememberPlaybackSurfaceVisible(exitFade.value),
+            playbackSurfaceVisible = ownedSurfaceVisible,
+            ownsPlaybackSession = ownsSession,
+            pageActive = currentEntry.value === entry,
+            page = page,
+            routeTarget = routeTarget,
             expandWatchLaterOnOpen = entry.savedStateHandle[VIDEO_EXPAND_WATCH_LATER_KEY] ?: false,
             onBack = onBack,
             onGoHome = onGoHome,
             onOpenSpace = { route ->
-                entry.savedStateHandle[VIDEO_RESUME_PLAYBACK_KEY] = videoViewModel.pause()
-                onOpenSpace(route)
+                if (navController.currentBackStackEntry === entry) {
+                    entry.savedStateHandle[VIDEO_RESUME_PLAYBACK_KEY] = videoViewModel.pause(page)
+                    onOpenSpace(route)
+                }
             },
             onSearchTag = { tag ->
                 if (entry.lifecycle.currentState == Lifecycle.State.RESUMED) {
-                    entry.savedStateHandle[VIDEO_RESUME_PLAYBACK_KEY] = videoViewModel.pause()
+                    entry.savedStateHandle[VIDEO_RESUME_PLAYBACK_KEY] = videoViewModel.pause(page)
                     onSearchTag(tag)
                 }
             },
@@ -134,6 +147,24 @@ fun NavGraphBuilder.videoScreen(
             onStartDownload = onStartDownload,
             viewModel = videoViewModel,
         )
+    }
+}
+
+@Composable
+internal fun ObserveActiveVideoEntry(
+    entry: NavBackStackEntry,
+    navController: NavController,
+    currentTarget: StateFlow<StreamPlaybackTarget?>,
+    onActive: (hasVideo: Boolean) -> Unit,
+) {
+    val handleActive by rememberUpdatedState(onActive)
+    LaunchedEffect(entry, navController, currentTarget) {
+        // A predictive back preview can compose this entry while the space page is still on top.
+        entry.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            currentTarget.map { it is StreamPlaybackTarget.Video }.distinctUntilChanged().collect { hasVideo ->
+                if (navController.currentBackStackEntry === entry) handleActive(hasVideo)
+            }
+        }
     }
 }
 

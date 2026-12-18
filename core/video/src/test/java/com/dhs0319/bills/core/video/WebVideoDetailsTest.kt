@@ -52,7 +52,75 @@ class WebVideoDetailsTest {
         assertNull(optional { basic.withRelation(JSONObject()) })
     }
 
-    @Test fun redirectsJointSubmissionsAndIncompleteDataUseAppFallback() {
+    @Test fun completeCooperationStaysOnWebAndPreservesOwnerAndPart() {
+        val data = view().put("rights", JSONObject("""{"is_cooperation":1}"""))
+            .put("staff", JSONArray("""[
+                {"mid":8,"name":"Guest","title":"参演","face":"http://example.org/guest","follower":100},
+                {"mid":7,"name":"Author","title":"投稿"},
+                {"mid":8,"name":"Guest","title":"配音"}
+            ]"""))
+        val result = requireNotNull(mapWebDetail(VideoRequestIds(aid = 42, cid = 20), data))
+        val team = result.detail.staffs
+        assertTrue(result.detail.needsWebExtras)
+        assertEquals(20L, result.ids.cid)
+        assertEquals(listOf(7L, 8L), team.map { it.mid })
+        assertEquals(listOf("UP主", "参演"), team.map { it.role })
+        assertEquals("UP", team.first().name)
+        assertEquals("https://example.org/guest", team.last().face)
+        val relation = JSONObject("""{"attention":true,"like":false,"dislike":false,"coin":0,"favorite":false}""")
+        val authenticated = result.withRelation(relation)
+        assertFalse(team.first().isFollowing)
+        assertTrue(authenticated.detail.staffs.first().isFollowing)
+        assertFalse(authenticated.detail.staffs.last().isFollowing)
+    }
+
+    @Test fun staffWithoutCooperationFlagOrUploaderStillShowsTeam() {
+        val data = view().put("staff", JSONArray("""[{"mid":8,"name":"Guest"}]"""))
+        val team = requireNotNull(mapWebDetail(VideoRequestIds(aid = 42), data)).detail.staffs
+        assertEquals(listOf(7L, 8L), team.map { it.mid })
+        assertEquals("成员", team.last().role)
+    }
+
+    @Test fun incompleteTeamFallsBackWithoutHidingCollaborators() {
+        val ids = VideoRequestIds(aid = 42)
+        val data = view().put("rights", JSONObject("""{"is_cooperation":1}"""))
+        assertNull(mapWebDetail(ids, data))
+        assertNull(mapWebDetail(ids, data.put("staff", JSONArray())))
+        assertNull(mapWebDetail(ids, data.put("staff", JSONArray("""[{"mid":7,"name":"UP"}]"""))))
+        assertNull(mapWebDetail(ids, data.put("staff", JSONArray("""[{"mid":8,"name":"G"},{"mid":9}]"""))))
+        assertNull(mapWebDetail(ids, data.put("staff", JSONArray("""[{"mid":0,"name":"G"}]"""))))
+        assertTrue(requireNotNull(mapWebDetail(ids, view().put("staff", JSONArray()))).detail.staffs.isEmpty())
+    }
+
+    @Test fun successfulEmptyTeamRelationsShowFollowForEachCollaborator() {
+        val mids = listOf(8L, 9L)
+        val expected = mapOf(8L to false, 9L to false)
+        val response = JSONObject("""{"code":0,"data":null}""")
+        assertEquals(expected, optional { parseTeamFollowing(mids, response) })
+        response.remove("data")
+        assertEquals(expected, parseTeamFollowing(mids, response))
+        assertEquals(expected, parseTeamFollowing(mids, response.put("data", JSONObject())))
+        assertEquals(expected, parseTeamFollowing(mids, response.put("data", JSONArray())))
+        val failed = JSONObject("""{"code":-101,"data":null}""")
+        assertNull(optional { parseTeamFollowing(mids, failed) })
+    }
+
+    @Test fun batchRelationsHandleSparseResultsAndMalformedEntries() {
+        val data = JSONObject("""{
+            "1":{"attribute":1},"2":{"attribute":2},"3":{"attribute":6},
+            "4":{"attribute":128},"5":{"attribute":0},"6":null
+        }""")
+        val mids = (1L..7L).toList()
+        val response = JSONObject().put("code", 0).put("data", data)
+        val following = parseTeamFollowing(mids, response)
+        assertEquals(listOf(true, true, true, false, false, false, false), mids.map { following[it] })
+        data.put("2", JSONObject())
+        assertNull(optional { parseTeamFollowing(mids, response) })
+        assertNull(optional { parseTeamFollowing(mids, response.put("data", "invalid")) })
+        assertNull(optional { parseTeamFollowing(mids, response.put("data", JSONArray("[{}]"))) })
+    }
+
+    @Test fun redirectsAndIncompleteDataUseAppFallback() {
         val ids = VideoRequestIds(aid = 42)
         assertNull(mapWebDetail(ids, view().put("redirect_url", "bangumi")))
         assertNull(mapWebDetail(ids, view().put("staff", JSONArray().put(JSONObject()))))
@@ -78,6 +146,11 @@ class WebVideoDetailsTest {
         assertEquals("1:02:03", episode.durationText)
         assertEquals("BVtest", (episode.target as VideoTarget.Ugc).bvid)
         assertEquals(7L, episode.target.src.ownerMidHint)
+        data.put("rights", JSONObject("""{"is_cooperation":1}"""))
+            .put("staff", JSONArray("""[{"mid":8,"name":"Guest","title":"参演"}]"""))
+        val joint = requireNotNull(mapWebDetail(ids, data))
+        assertEquals(2, joint.detail.staffs.size)
+        assertEquals(1, joint.detail.season?.episodeCount)
         season.put("ep_count", 2)
         assertNull(mapWebDetail(ids, data))
     }
@@ -118,6 +191,25 @@ class WebVideoDetailsTest {
         assertNull(cache.getOrLoad(42) { null })
         assertNull(optional { cache.getOrLoad(42) { error("offline") } })
         assertEquals("retry", cache.getOrLoad(42) { "retry" })
+    }
+
+    @Test fun onlyMatchingVideoActionsInvalidateRetainedDetails() {
+        val versions = VideoDetailVersions()
+        val a = versions.current(42, 1, 0)
+        val b = versions.current(43, 1, 0)
+        versions.invalidate(43)
+        assertTrue(a === versions.current(42, 1, 0))
+        assertTrue(b !== versions.current(43, 1, 0))
+        val afterFollow = versions.current(42, 1, 1)
+        assertTrue(a !== afterFollow)
+        assertTrue(afterFollow !== versions.current(42, 2, 1))
+    }
+
+    @Test fun evictedVersionCannotValidateStalePageData() {
+        val versions = VideoDetailVersions()
+        val stale = versions.current(42, 1, 0)
+        repeat(32) { versions.current(it.toLong(), 1, 0) }
+        assertTrue(stale !== versions.current(42, 1, 0))
     }
 
     @Test fun episodeProgressExcludesHeadersButSheetPositionsIncludeThem() {

@@ -340,27 +340,6 @@ class VideoDetailRepository @Inject constructor(
         )
     }
 
-    private fun mapTeam(staffs: List<VideoStaff>, owner: VideoOwner?): List<VideoStaff> {
-        if (staffs.isEmpty()) return emptyList()
-        val members = staffs.distinctBy { if (it.mid > 0L) it.mid else it.name to it.role }
-        if (owner == null) return members
-        val (ownerEntries, collaborators) = members.partition {
-            if (it.mid > 0L && owner.mid > 0L) it.mid == owner.mid else it.name == owner.name
-        }
-        if (collaborators.isEmpty()) return emptyList()
-
-        val ownerEntry = ownerEntries.firstOrNull()
-        val uploader = VideoStaff(
-            role = "UP主",
-            name = owner.name,
-            mid = owner.mid.takeIf { it > 0L } ?: ownerEntry?.mid ?: 0L,
-            face = owner.face ?: ownerEntry?.face,
-            isFollowing = owner.isFollowing,
-            isFollowedBy = owner.isFollowedBy
-        )
-        return listOf(uploader) + collaborators
-    }
-
     private fun mapOwner(reply: ViewReply): VideoOwner? {
         val owner = reply.owner
         val name = owner.title.ifBlank { return null }
@@ -758,4 +737,25 @@ class VideoDetailRepository @Inject constructor(
             "reply_down_style" to "0"
         )
     }
+}
+
+internal fun mapTeam(staffs: List<VideoStaff>, owner: VideoOwner?): List<VideoStaff> {
+    if (staffs.isEmpty()) return emptyList()
+    val members = staffs.distinctBy { if (it.mid > 0L) it.mid else it.name to it.role }
+    if (owner == null) return members
+    val (ownerEntries, collaborators) = members.partition {
+        if (it.mid > 0L && owner.mid > 0L) it.mid == owner.mid else it.name == owner.name
+    }
+    if (collaborators.isEmpty()) return emptyList()
+
+    val ownerEntry = ownerEntries.firstOrNull()
+    val uploader = VideoStaff(
+        role = "UP主",
+        name = owner.name,
+        mid = owner.mid.takeIf { it > 0L } ?: ownerEntry?.mid ?: 0L,
+        face = owner.face ?: ownerEntry?.face,
+        isFollowing = owner.isFollowing,
+        isFollowedBy = owner.isFollowedBy
+    )
+    return listOf(uploader) + collaborators
 }

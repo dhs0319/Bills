@@ -15,7 +15,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -50,8 +49,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -89,7 +86,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -129,8 +125,6 @@ import com.composables.icons.materialsymbols.outlinedfilled.Thumb_up as SymbolOu
 import com.dhs0319.bills.core.common.compactCount
 import com.dhs0319.bills.core.designsystem.component.AvatarImage
 import com.dhs0319.bills.core.designsystem.component.AnimatedLiveBadge
-import com.dhs0319.bills.core.designsystem.component.BiliAsyncImage
-import com.dhs0319.bills.core.designsystem.component.BiliImageVariant
 import com.dhs0319.bills.core.designsystem.component.HorizontalVideoCard
 import com.dhs0319.bills.core.designsystem.component.HorizontalVideoCardSkeleton
 import com.dhs0319.bills.core.designsystem.component.PagerSlidingTabRow
@@ -147,7 +141,6 @@ import com.dhs0319.bills.core.designsystem.component.horizontalVideoCardSkeleton
 import com.dhs0319.bills.core.designsystem.component.showAppToast
 import com.dhs0319.bills.core.designsystem.icon.AppIcons
 import com.dhs0319.bills.core.model.CommentSubjectTool
-import com.dhs0319.bills.core.model.QualityOption
 import com.dhs0319.bills.core.model.ResolvedVideoIds
 import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.SpaceVideo
@@ -189,11 +182,12 @@ internal fun VideoDetailPage(
     detailLoading: Boolean,
     detailError: String?,
     detailConnectionFailed: Boolean,
+    pageActive: Boolean,
     actionState: VideoActionUiState,
     commentSource: VideoSrc?,
     onOpenVideo: (VideoTarget) -> Unit,
     onAddToWatchLater: (Long) -> Unit,
-    watchLaterQueue: StateFlow<WatchLaterQueueState?>,
+    watchLaterQueue: StateFlow<WatchLaterQueueState?>?,
     expandWatchLaterOnOpen: Boolean,
     onSelectWatchLater: (Int) -> Unit,
     onLoadMoreWatchLater: (Boolean) -> Unit,
@@ -206,6 +200,7 @@ internal fun VideoDetailPage(
     onToggleLike: () -> Unit,
     onToggleDislike: () -> Unit,
     onToggleFollow: (Long) -> Unit,
+    onRetryTeam: () -> Unit,
     isSelf: (Long) -> Boolean,
     isLoggedIn: () -> Boolean,
     onSubmitCoins: (Int, () -> Unit) -> Unit,
@@ -224,12 +219,12 @@ internal fun VideoDetailPage(
     LaunchedEffect(aidKey) {
         if (sheet != DetailSheet.WatchLater) sheet = null
     }
-    val queueState = watchLaterQueue.collectAsStateWithLifecycle()
-    val queueLabel by remember(queueState) { derivedStateOf { queueState.value?.listLabel } }
+    val queueState = watchLaterQueue?.collectAsStateWithLifecycle()
+    val queueLabel by remember(queueState) { derivedStateOf { queueState?.value?.listLabel } }
     val hasQueue = queueLabel != null
     var pendingWatchLater by rememberSaveable { mutableStateOf(expandWatchLaterOnOpen) }
-    if (pendingWatchLater && hasQueue && paneOverlay == null) {
-        val current = queueState.value?.current?.target as? VideoTarget.Ugc
+    if (pageActive && pendingWatchLater && hasQueue && paneOverlay == null) {
+        val current = queueState?.value?.current?.target as? VideoTarget.Ugc
         if (current != null && current.aid == aidKey) {
             LaunchedEffect(Unit) {
                 pendingWatchLater = false
@@ -261,7 +256,7 @@ internal fun VideoDetailPage(
     val commentsPage = detailTabs.lastIndex
     val pagerState = rememberPagerState(pageCount = { detailTabs.size })
     var pagerAid by rememberSaveable { mutableLongStateOf(ids.aid) }
-    if (pagerAid != ids.aid) {
+    if (ids.aid > 0 && pagerAid != ids.aid) {
         SideEffect {
             pagerAid = ids.aid
             // Keep the playlist open when choosing another video in landscape.
@@ -284,8 +279,12 @@ internal fun VideoDetailPage(
     var unfollowMid by remember(aidKey) { mutableStateOf<Long?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
 
-    if (extras != null) {
-        LaunchedEffect(extras) { extras.load(detail?.owner) }
+    if (pageActive && extras != null) {
+        LaunchedEffect(extras) { extras.load(detail?.takeIf { it.staffs.isEmpty() }?.owner) }
+        val owner = detail?.owner
+        if (teamSheetVisible && owner != null) {
+            LaunchedEffect(extras) { extras.loadTeamOwner(owner) }
+        }
         if (infoExpanded) LaunchedEffect(extras) { extras.loadTags() }
     }
     val replyCount = detail?.stat?.reply
@@ -329,6 +328,7 @@ internal fun VideoDetailPage(
             onOpenSpace = onOpenSpace,
             onSearchTag = onSearchTag,
             onOpenTeam = { teamSheetVisible = true },
+            onRetryTeam = onRetryTeam,
             onOpenTeamMember = onOpenTeamMember,
             onDownloadClick = onDownloadClick,
             onToggleLike = onToggleLike,
@@ -443,7 +443,7 @@ internal fun VideoDetailPage(
                             subject = remember(aid, commentSource) {
                                 if (aid > 0 && commentSource != null) CommentSubjectTool.video(aid, commentSource) else null
                             },
-                            isActive = pagerState.currentPage == page,
+                            isActive = pageActive && pagerState.currentPage == page,
                             onOpenSpace = onOpenSpace,
                             onSeekTo = onSeekTo,
                             modifier = Modifier.fillMaxSize(),
@@ -478,7 +478,7 @@ internal fun VideoDetailPage(
             null -> if (hasQueue && paneOverlay == null && pagerState.currentPage == 0) {
                 WatchLaterQueueButton(queueLabel.orEmpty(), expanded = false) { sheet = DetailSheet.WatchLater }
             }
-            DetailSheet.WatchLater -> WatchLaterQueuePanel(
+            DetailSheet.WatchLater -> if (queueState != null) WatchLaterQueuePanel(
                 queueState = queueState,
                 onDismiss = { sheet = null },
                 onLoadMore = onLoadMoreWatchLater,
@@ -580,8 +580,9 @@ internal fun VideoDetailPage(
     if (teamSheetVisible && team.isNotEmpty()) {
         VideoTeamSheet(
             members = team,
-            followingByMid = actionState.followingByMid,
-            followBusyMids = actionState.followBusyMids,
+            owner = extras?.owner,
+            actions = actionState,
+            onRetryTeam = onRetryTeam,
             isSelf = isSelf,
             onOpenMember = onOpenTeamMember,
             onFollowClick = onFollowClick,
@@ -613,7 +614,7 @@ internal fun VideoDetailPage(
     }
 }
 
-internal class VideoExtras(private val web: WebVideoDetails, private val aid: Long) {
+internal class VideoExtras(private val web: WebVideoDetails, val aid: Long) {
     var owner by mutableStateOf<VideoOwner?>(null)
         private set
     var related by mutableStateOf<List<VideoRelate>?>(null)
@@ -624,6 +625,10 @@ internal class VideoExtras(private val web: WebVideoDetails, private val aid: Lo
     suspend fun load(author: VideoOwner?) = coroutineScope {
         if (related == null) launch { related = web.related(aid) }
         if (owner == null && author != null) owner = web.ownerInfo(author)
+    }
+
+    suspend fun loadTeamOwner(author: VideoOwner) {
+        if (owner == null) owner = author.copy(isFollowedBy = web.ownerFollowsViewer(author.mid))
     }
 
     suspend fun loadTags() {
@@ -815,6 +820,7 @@ private fun VideoSummarySection(
     onOpenSpace: (SpaceRoute) -> Unit,
     onSearchTag: (String) -> Unit,
     onOpenTeam: () -> Unit,
+    onRetryTeam: () -> Unit,
     onOpenTeamMember: (VideoStaff) -> Unit,
     onFollowClick: (Long) -> Unit,
     isSelf: (Long) -> Boolean,
@@ -859,10 +865,10 @@ private fun VideoSummarySection(
                         key(ids.aid) {
                             VideoTeamPreview(
                                 members = detail.staffs,
-                                followingByMid = actionState.followingByMid,
-                                followBusyMids = actionState.followBusyMids,
+                                actions = actionState,
                                 isSelf = isSelf,
                                 onOpenTeam = onOpenTeam,
+                                onRetryTeam = onRetryTeam,
                                 onOpenMember = onOpenTeamMember,
                                 onFollowClick = onFollowClick
                             )
@@ -1558,13 +1564,12 @@ private fun CoinAmountOption(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         modifier = modifier
             .height(84.dp)
             .clickable(
                 enabled = enabled,
-                interactionSource = interactionSource,
+                interactionSource = null,
                 indication = null,
                 onClick = onClick
             ),
@@ -1647,13 +1652,12 @@ private fun FavoriteFolderSheet(
                     key = { it.id }
                 ) { folder ->
                     val selected = folder.id in selectedFolderIds
-                    val interactionSource = remember { MutableInteractionSource() }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(
                                 enabled = !saving,
-                                interactionSource = interactionSource,
+                                interactionSource = null,
                                 indication = null
                             ) { onSelectFolder(folder.id, !selected) }
                             .padding(horizontal = 24.dp, vertical = 14.dp),
@@ -1811,11 +1815,10 @@ private fun ShareChannelItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
     Column(
         modifier = modifier
             .clickable(
-                interactionSource = interactionSource,
+                interactionSource = null,
                 indication = null,
                 onClick = onClick
             )
@@ -2422,63 +2425,6 @@ private fun RelateRow(
         modifier = modifier,
         cardWidth = cardWidth
     )
-}
-
-@Composable
-internal fun QualityOptionItem(
-    option: QualityOption,
-    isSelected: Boolean,
-    onClick: (() -> Unit)? = null
-) {
-    val rowMod = if (onClick != null) {
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-    } else {
-        Modifier.fillMaxWidth()
-    }
-    Row(
-        modifier = rowMod.padding(12.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = option.description,
-                    style = MaterialTheme.typography.bodyLarge
-                )
-                if (option.needVip) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = MaterialTheme.shapes.extraSmall
-                    ) {
-                        Text(
-                            text = "大会员",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-            option.limit?.message?.let { msg ->
-                Text(
-                    text = msg,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
-        }
-        if (isSelected) {
-            Icon(
-                imageVector = MaterialSymbols.OutlinedFilled.Check,
-                contentDescription = "已选择",
-                tint = MaterialTheme.colorScheme.primary
-            )
-        }
-    }
 }
 
 private fun seasonEntryText(

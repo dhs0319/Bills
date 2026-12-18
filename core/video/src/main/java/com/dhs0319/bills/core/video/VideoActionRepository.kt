@@ -3,6 +3,7 @@ package com.dhs0319.bills.core.video
 import com.bapis.bilibili.relation.interfaces.Act
 import com.bapis.bilibili.relation.interfaces.FollowingReq
 import com.bapis.bilibili.relation.interfaces.ModifyRelationReply
+import com.dhs0319.bills.core.auth.AccountRelationChanges
 import com.dhs0319.bills.core.auth.AuthStore
 import com.dhs0319.bills.core.common.BiliConstants
 import com.dhs0319.bills.core.model.VideoTargetTool
@@ -26,8 +27,14 @@ class VideoActionRepository @Inject constructor(
     private val restClient: BiliRestClient,
     private val restParamBuilder: BiliRestParamBuilder,
     private val authStore: AuthStore,
-    private val grpcClient: BiliGrpcClient
+    private val grpcClient: BiliGrpcClient,
+    private val relationChanges: AccountRelationChanges
 ) {
+    private val versions = VideoDetailVersions()
+
+    fun playbackDetailVersion(aid: Long): PlaybackDetailVersion =
+        versions.current(aid, currentMid(), relationChanges.revision)
+
     fun isLoggedIn(): Boolean = authStore.accessToken.isNotBlank()
 
     fun currentMid(): Long = authStore.mid
@@ -48,6 +55,7 @@ class VideoActionRepository @Inject constructor(
             requestBytes = req.toByteArray(),
             parser = ModifyRelationReply.parser()
         )
+        relationChanges.markChanged()
     }
 
     suspend fun setLiked(aid: Long, liked: Boolean): String? {
@@ -60,6 +68,7 @@ class VideoActionRepository @Inject constructor(
             ),
             profile = BiliRestProfile.APP
         )
+        versions.invalidate(aid)
         return json.optJSONObject("data")
             ?.optString("toast")
             ?.takeIf(String::isNotBlank)
@@ -75,6 +84,7 @@ class VideoActionRepository @Inject constructor(
             ),
             profile = BiliRestProfile.APP
         )
+        versions.invalidate(aid)
         return json.optJSONObject("data")
             ?.optString("toast")
             ?.takeIf(String::isNotBlank)
@@ -92,6 +102,7 @@ class VideoActionRepository @Inject constructor(
             ),
             profile = BiliRestProfile.APP
         )
+        versions.invalidate(aid)
     }
 
     suspend fun fetchFavoriteFolders(aid: Long): List<VideoFavoriteFolder> {
@@ -145,6 +156,7 @@ class VideoActionRepository @Inject constructor(
             },
             profile = BiliRestProfile.APP
         )
+        versions.invalidate(aid)
     }
 
     private fun requireAidAndToken(aid: Long) {
@@ -169,5 +181,26 @@ class VideoActionRepository @Inject constructor(
         const val VIDEO_RESOURCE_TYPE = "2"
         const val MODIFY_RELATION_ENDPOINT = "bilibili.relation.interface.v1.RelationInterface/ModifyRelation"
         const val FOLLOW_SOURCE = 31
+    }
+}
+
+// Identity changes on mutation or eviction. No video data is held outside its navigation entry.
+class PlaybackDetailVersion(val viewer: Long, internal val relation: Long)
+
+internal class VideoDetailVersions {
+    private val versions = object : LinkedHashMap<Long, PlaybackDetailVersion>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, PlaybackDetailVersion>) = size > 32
+    }
+
+    @Synchronized
+    fun current(aid: Long, viewer: Long, relation: Long): PlaybackDetailVersion {
+        val version = versions[aid]
+        if (version != null && version.viewer == viewer && version.relation == relation) return version
+        return PlaybackDetailVersion(viewer, relation).also { versions[aid] = it }
+    }
+
+    @Synchronized
+    fun invalidate(aid: Long) {
+        versions.remove(aid)
     }
 }
