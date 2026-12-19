@@ -190,7 +190,7 @@ class RemotePlaybackReporter @Inject constructor(
     }
 
     private suspend fun canReport(active: PlaybackReportSession): Boolean {
-        return active.reportEnabled && playerSettings.state.first().playback.reportPlayback
+        return active.reportEnabled && playerSettings.reportPlayback.first()
     }
 
     private companion object {

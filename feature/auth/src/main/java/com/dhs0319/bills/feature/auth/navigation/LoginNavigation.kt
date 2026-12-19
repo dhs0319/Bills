@@ -1,7 +1,7 @@
 package com.dhs0319.bills.feature.auth.navigation
 
 import androidx.navigation.NavGraphBuilder
-import androidx.navigation.compose.composable
+import com.dhs0319.bills.core.navigation.billsPage
 import com.dhs0319.bills.feature.auth.account.AccountScreen
 import com.dhs0319.bills.feature.auth.login.LoginScreen
 import com.dhs0319.bills.feature.auth.sms.SmsLoginScreen
@@ -15,7 +15,7 @@ fun NavGraphBuilder.loginScreen(
     onBack: () -> Unit,
     onSwitchToSms: () -> Unit = {}
 ) {
-    composable(route = LOGIN_ROUTE) {
+    billsPage(route = LOGIN_ROUTE) {
         LoginScreen(
             onLoginSuccess = onLoginSuccess,
             onBack = onBack,
@@ -29,7 +29,7 @@ fun NavGraphBuilder.smsLoginScreen(
     onBack: () -> Unit,
     onSwitchToQr: () -> Unit = {}
 ) {
-    composable(route = SMS_LOGIN_ROUTE) {
+    billsPage(route = SMS_LOGIN_ROUTE) {
         SmsLoginScreen(
             onLoginSuccess = onLoginSuccess,
             onBack = onBack,
@@ -43,7 +43,7 @@ fun NavGraphBuilder.accountScreen(
     onAddAccount: () -> Unit,
     onSwitched: () -> Unit = {}
 ) {
-    composable(route = ACCOUNT_ROUTE) {
+    billsPage(route = ACCOUNT_ROUTE) {
         AccountScreen(onBack = onBack, onAddAccount = onAddAccount, onSwitched = onSwitched)
     }
 }

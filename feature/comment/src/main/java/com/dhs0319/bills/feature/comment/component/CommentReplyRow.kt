@@ -20,7 +20,6 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -236,10 +235,6 @@ internal fun CommentReplyRow(
                 }
             }
         }
-        HorizontalDivider(
-            modifier = Modifier.padding(start = 44.dp),
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-        )
     }
 }
 

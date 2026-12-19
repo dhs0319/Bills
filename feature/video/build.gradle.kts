@@ -23,6 +23,10 @@ android {
     buildFeatures {
         compose = true
     }
+
+    testOptions {
+        targetSdk = 36
+    }
 }
 
 dependencies {
@@ -49,4 +53,12 @@ dependencies {
     implementation(libs.androidx.lifecycle.process)
 
     implementation(libs.coil.compose)
+    testImplementation(libs.junit)
+
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
+    androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.espresso.core)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
 }

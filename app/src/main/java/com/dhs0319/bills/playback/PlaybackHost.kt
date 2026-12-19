@@ -2,20 +2,17 @@ package com.dhs0319.bills.playback
 
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.EnterTransition.Companion.None as EnterNone
 import androidx.compose.animation.ExitTransition.Companion.None as ExitNone
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -32,9 +29,9 @@ import com.dhs0319.bills.feature.live.LiveViewModel
 @OptIn(UnstableApi::class)
 @Composable
 fun PlaybackHost(
-    mode: PlaybackHostMode,
+    liveEnter: EnterTransition,
     playbackHostViewModel: PlaybackHostViewModel,
-    onDetailPage: Boolean,
+    onDetailPage: State<Boolean>,
     audioModifier: Modifier,
     onOpenListen: (ListenPlaybackTarget) -> Unit,
     onExpand: () -> Unit,
@@ -44,6 +41,7 @@ fun PlaybackHost(
     liveViewModel: LiveViewModel,
     modifier: Modifier = Modifier
 ) {
+    val mode = playbackHostViewModel.hostMode
     val procOwner = remember { ProcessLifecycleOwner.get() }
     val sessionState by playbackHostViewModel.sessionState.collectAsStateWithLifecycle()
     val target = sessionState.target
@@ -66,19 +64,8 @@ fun PlaybackHost(
             lifecycle.removeObserver(obs)
         }
     }
-    var prevMode by remember { mutableStateOf(mode) }
-    LaunchedEffect(mode) { prevMode = mode }
-    val skipEnter = mode == PlaybackHostMode.Expanded && prevMode == PlaybackHostMode.Mini
-    val enterSpec = if (skipEnter) EnterNone else slideInHorizontally(
-        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
-    ) { fullWidth -> fullWidth }
-
     Box(modifier = Modifier.fillMaxSize()) {
-        AnimatedVisibility(
-            visible = target is StreamPlaybackTarget.Live && mode == PlaybackHostMode.Expanded,
-            enter = enterSpec,
-            exit = ExitNone
-        ) {
+        LivePlaybackVisibility(mode, target is StreamPlaybackTarget.Live, liveEnter) {
             LiveScreen(
                 onBack = onDismissExpanded,
                 viewModel = liveViewModel,
@@ -86,7 +73,7 @@ fun PlaybackHost(
             )
         }
 
-        when (sessionState.miniPlayerKind(mode, prefs, onDetailPage)) {
+        when (sessionState.miniPlayerKind(mode, prefs, onDetailPage.value)) {
             MiniPlayerKind.Listen -> ListenAudioHost(
                 viewModel = hiltViewModel(),
                 onOpenDetails = onOpenListen,
@@ -130,4 +117,21 @@ fun PlaybackHost(
             null -> Unit
         }
     }
+}
+
+@Composable
+internal fun LivePlaybackVisibility(
+    mode: PlaybackHostMode,
+    isLive: Boolean,
+    enter: EnterTransition,
+    content: @Composable () -> Unit
+) {
+    // An expanded host can precede the live session. Start entering only once both are ready.
+    val liveMode = if (mode == PlaybackHostMode.Expanded && !isLive) PlaybackHostMode.Hidden else mode
+    val transition = updateTransition(liveMode, label = "Live playback")
+    transition.AnimatedVisibility(
+        visible = { it == PlaybackHostMode.Expanded },
+        enter = if (transition.currentState == PlaybackHostMode.Mini) EnterNone else enter,
+        exit = ExitNone
+    ) { content() }
 }

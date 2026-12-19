@@ -1,26 +1,30 @@
 package com.dhs0319.bills.core.space
 
-import android.text.format.DateFormat
+import com.bapis.bilibili.relation.interfaces.Act
+import com.bapis.bilibili.relation.interfaces.FollowingReq
+import com.bapis.bilibili.relation.interfaces.ModifyRelationReply
+import com.dhs0319.bills.core.auth.AccountRelationChanges
+import com.dhs0319.bills.core.auth.AuthStore
 import com.dhs0319.bills.core.common.BiliConstants
 import com.dhs0319.bills.core.common.media.httpsImageUrl
-import com.dhs0319.bills.core.auth.AuthStore
+import com.dhs0319.bills.core.model.RelationUser
 import com.dhs0319.bills.core.model.SpaceArchivePage
+import com.dhs0319.bills.core.model.SpaceCategory
+import com.dhs0319.bills.core.model.SpaceCollectionVideoPage
 import com.dhs0319.bills.core.model.SpaceHome
+import com.dhs0319.bills.core.model.SpaceListPage
+import com.dhs0319.bills.core.model.SpaceOpusPage
 import com.dhs0319.bills.core.model.SpaceOrderOption
 import com.dhs0319.bills.core.model.SpaceProfile
 import com.dhs0319.bills.core.model.SpaceRoute
+import com.dhs0319.bills.core.model.SpaceVerification
 import com.dhs0319.bills.core.model.SpaceVideo
-import com.dhs0319.bills.core.model.RelationUser
-import com.dhs0319.bills.core.model.VideoTarget
-import com.dhs0319.bills.core.model.VideoTargetTool
+import com.dhs0319.bills.core.model.VideoQueuePage
 import com.dhs0319.bills.infra.crypto.BiliSessionId
 import com.dhs0319.bills.infra.grpc.BiliGrpcClient
 import com.dhs0319.bills.infra.network.BiliRestClient
 import com.dhs0319.bills.infra.network.BiliRestParamBuilder
 import com.dhs0319.bills.infra.network.BiliRestProfile
-import com.bapis.bilibili.relation.interfaces.Act
-import com.bapis.bilibili.relation.interfaces.FollowingReq
-import com.bapis.bilibili.relation.interfaces.ModifyRelationReply
 import java.util.TimeZone
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -29,12 +33,28 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal fun parseSpaceVerification(card: JSONObject?): SpaceVerification? {
+    val verify = card?.optJSONObject("official_verify")
+    val official = card?.optJSONObject("Official") ?: card?.optJSONObject("official")
+    val type = verify?.takeUnless { it.isNull("type") }?.optInt("type", -1)
+        ?: official?.optInt("type", -1) ?: return null
+    if (type !in 0..1) return null
+
+    fun JSONObject?.label(key: String) = (this?.opt(key) as? String)?.trim()
+        ?.takeUnless { it.isEmpty() || it == "null" }
+
+    val description = verify.label("desc") ?: official.label("title")
+        ?: verify.label("title") ?: official.label("desc") ?: return null
+    return SpaceVerification(description, organization = type == 1)
+}
+
 @Singleton
 class SpaceRepository @Inject constructor(
     private val restClient: BiliRestClient,
     private val restParamBuilder: BiliRestParamBuilder,
     private val authStore: AuthStore,
-    private val grpcClient: BiliGrpcClient
+    private val grpcClient: BiliGrpcClient,
+    private val relationChanges: AccountRelationChanges
 ) {
 
     // 空间页专用的关系操作与空间数据请求放在同一职责模块，避免为薄封装增加独立模块。
@@ -52,6 +72,7 @@ class SpaceRepository @Inject constructor(
             requestBytes = req.toByteArray(),
             parser = ModifyRelationReply.parser()
         )
+        relationChanges.markChanged()
     }
 
     suspend fun modifyRelation(fid: Long, isFollow: Boolean) {
@@ -62,31 +83,118 @@ class SpaceRepository @Inject constructor(
         modifyRelationAct(fid, if (isBlack) Act.ACT_ADD_BLACK else Act.ACT_DEL_BLACK)
     }
 
-    suspend fun fetchHome(route: SpaceRoute): SpaceHome {
+    suspend fun fetchHome(route: SpaceRoute): SpaceHome = withContext(Dispatchers.Default) {
         val json = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_APP}$SPACE_HOME_ENDPOINT",
             params = buildHomeParams(route),
+            cancelWithCaller = true,
             profile = BiliRestProfile.APP
         )
-        return withContext(Dispatchers.Default) {
-            parseHome(route, json)
-        }
+        parseHome(route, json)
     }
 
     suspend fun fetchArchive(
         mid: Long,
         order: String,
         cursorAid: Long? = null,
-        fromViewAid: Long? = null
-    ): SpaceArchivePage {
-        val json = restClient.getSigned(
-            url = "${BiliConstants.BASE_URL_APP}$SPACE_ARCHIVE_CURSOR_ENDPOINT",
-            params = buildArchiveParams(mid, order, cursorAid, fromViewAid),
-            profile = BiliRestProfile.APP
-        )
-        return withContext(Dispatchers.Default) {
-            parseArchivePage(json)
+        fromViewAid: Long? = null,
+        includeCursor: Boolean = false,
+        previous: Boolean = false
+    ): SpaceArchivePage = withContext(Dispatchers.Default) {
+        val params = buildArchiveParams(mid, order, fromViewAid, cursorAid, includeCursor, previous)
+        parseArchivePage(archiveData(params))
+    }
+
+    suspend fun fetchResumeAid(mid: Long, order: String, fromViewAid: Long?): Long? =
+        withContext(Dispatchers.Default) {
+            val params = buildArchiveParams(mid, order, fromViewAid, pageSize = 1)
+            parseResumeAid(archiveData(params))
         }
+
+    private suspend fun archiveData(params: Map<String, String>, endpoint: String = SPACE_ARCHIVE_CURSOR_ENDPOINT) =
+        restClient.getSigned(
+            url = "${BiliConstants.BASE_URL_APP}$endpoint",
+            params = params,
+            cancelWithCaller = true,
+            profile = BiliRestProfile.APP
+        ).optJSONObject("data") ?: throw IllegalStateException("个人空间投稿列表缺少 data")
+
+    private suspend fun submissionData(path: String, params: Map<String, String>) =
+        restClient.getSigned(
+            url = "${BiliConstants.BASE_URL_API}/x/$path", params = params, cancelWithCaller = true
+        ).getJSONObject("data")
+
+    suspend fun fetchCollections(mid: Long, page: Int): SpaceListPage<SpaceCategory.Collection> =
+        withContext(Dispatchers.Default) {
+            val data = submissionData("polymer/web-space/seasons_series_list", mapOf(
+                "mid" to mid.toString(), "page_num" to page.toString(), "page_size" to PAGE_SIZE.toString()
+            ))
+            parseCollections(data.getJSONObject("items_lists"))
+        }
+
+    suspend fun fetchCollectionVideos(
+        mid: Long, collection: SpaceCategory.Collection, cursor: Long?, ascending: Boolean
+    ): SpaceCollectionVideoPage = withContext(Dispatchers.Default) {
+        val endpoint = when (collection.kind) {
+            SpaceCategory.Collection.Kind.SEASON -> SPACE_SEASON_ENDPOINT
+            SpaceCategory.Collection.Kind.SERIES -> SPACE_SERIES_ENDPOINT
+        }
+        val params = buildCommonParams(fromViewAid = null) +
+            collectionVideoParams(mid, collection, cursor, PAGE_SIZE, ascending)
+        parseCollectionVideos(archiveData(params, endpoint), cursor)
+    }
+
+    // Capture only the source identifiers. A playing queue can outlive the space screen.
+    fun playlistOrderLoader(
+        mid: Long, collection: Boolean
+    ): suspend (Boolean, VideoQueuePage) -> VideoQueuePage = { oldestFirst, loaded ->
+        if (collection) withContext(Dispatchers.Default) { sortCollectionByTime(loaded, oldestFirst) }
+        else fetchTimedPlaylist(mid, oldestFirst)
+    }
+
+    private suspend fun fetchTimedPlaylist(
+        mid: Long, oldestFirst: Boolean, after: Long? = null
+    ): VideoQueuePage = withContext(Dispatchers.Default) {
+        val params = restParamBuilder.app(BiliRestProfile.APP, System.currentTimeMillis() / 1000L, authStore.accessToken)
+        val data = submissionData("v2/medialist/resource/list", params + playlistParams(mid, oldestFirst, after, PAGE_SIZE))
+        parseMediaPage(data, after) { cursor -> fetchTimedPlaylist(mid, oldestFirst, cursor) }
+    }
+
+    fun archiveQueuePage(
+        videos: List<SpaceVideo>, hasMore: Boolean, mid: Long, order: String, fromViewAid: Long?,
+        hasPrevious: Boolean = false
+    ): VideoQueuePage {
+        if (videos.isEmpty()) return VideoQueuePage(videos)
+        // Both cursor directions return videos in the original display order.
+        fun loader(cursor: Long, previous: Boolean): suspend () -> VideoQueuePage = {
+            val page = fetchArchive(mid, order, cursor, fromViewAid, previous = previous)
+            archiveQueuePage(
+                page.videos, !previous && page.hasMore, mid, order, fromViewAid,
+                hasPrevious = previous && page.hasPrevious
+            )
+        }
+        return VideoQueuePage(
+            videos,
+            loadPrevious = if (hasPrevious) loader(videos.first().aid, true) else null,
+            loadNext = if (hasMore) loader(videos.last().aid, false) else null
+        )
+    }
+
+    fun collectionQueuePage(
+        videos: List<SpaceVideo>, mid: Long, collection: SpaceCategory.Collection, cursor: Long?, ascending: Boolean
+    ): VideoQueuePage {
+        if (cursor == null || videos.isEmpty()) return VideoQueuePage(videos)
+        return VideoQueuePage(videos) {
+            val page = fetchCollectionVideos(mid, collection, cursor, ascending)
+            collectionQueuePage(page.items, mid, collection, page.next, ascending)
+        }
+    }
+
+    suspend fun fetchOpuses(mid: Long, offset: String): SpaceOpusPage = withContext(Dispatchers.Default) {
+        val data = submissionData("polymer/web-dynamic/v1/opus/feed/space", mapOf(
+            "host_mid" to mid.toString(), "offset" to offset
+        ))
+        parseOpuses(data, offset)
     }
 
     private fun buildHomeParams(route: SpaceRoute): Map<String, String> {
@@ -106,15 +214,18 @@ class SpaceRepository @Inject constructor(
     private fun buildArchiveParams(
         mid: Long,
         order: String,
-        cursorAid: Long?,
-        fromViewAid: Long?
+        fromViewAid: Long?,
+        cursorAid: Long? = null,
+        includeCursor: Boolean = false,
+        previous: Boolean = false,
+        pageSize: Int = PAGE_SIZE
     ): Map<String, String> {
         return buildCommonParams(fromViewAid) + buildMap {
             put("vmid", mid.toString())
-            put("ps", PAGE_SIZE.toString())
+            put("ps", pageSize.toString())
             put("order", order.ifBlank { DEFAULT_ORDER })
-            put("sort", SORT_DESC)
-            put("include_cursor", FALSE)
+            put("sort", if (previous) "asc" else "desc")
+            put("include_cursor", includeCursor.toString())
             cursorAid?.takeIf { it > 0L }?.let { put("aid", it.toString()) }
         }
     }
@@ -146,29 +257,33 @@ class SpaceRepository @Inject constructor(
         val archive = data.optJSONObject("archive")
         val orders = parseOrders(archive?.optJSONArray("order"))
         val defaultOrder = orders.firstOrNull()?.value ?: DEFAULT_ORDER
-        val videos = parseVideos(archive?.optJSONArray("item"))
+        val videos = parseSpaceVideos(archive?.optJSONArray("item"))
         val total = archive?.optInt("count") ?: videos.size
+        val images = data.optJSONObject("images")
+        fun bannerUrl(key: String) = (images?.opt(key) as? String)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() && it != "null" }
+            ?.httpsImageUrl()
         return SpaceHome(
             profile = parseProfile(route, data),
-            bannerUrl = data.optJSONObject("images")
-                ?.optString("imgUrl")
-                .orEmpty()
-                .httpsImageUrl()
-                .ifBlank { null },
+            bannerUrl = bannerUrl("imgUrl"),
+            nightBannerUrl = bannerUrl("night_imgurl"),
             videos = videos,
             orders = orders,
             defaultOrder = defaultOrder,
-            hasMore = total > videos.size
+            hasMore = total > videos.size,
+            collections = parseHomeCollections(data),
+            resumeAid = parseResumeAid(archive)
         )
     }
 
-    private fun parseArchivePage(json: JSONObject): SpaceArchivePage {
-        val data = json.optJSONObject("data")
-            ?: throw IllegalStateException("个人空间投稿列表缺少 data")
+    private fun parseArchivePage(data: JSONObject): SpaceArchivePage {
         return SpaceArchivePage(
-            videos = parseVideos(data.optJSONArray("item")),
+            videos = parseSpaceVideos(data.optJSONArray("item")),
             orders = parseOrders(data.optJSONArray("order")),
-            hasMore = data.optBoolean("has_next")
+            hasMore = data.optBoolean("has_next"),
+            hasPrevious = data.optBoolean("has_prev"),
+            resumeAid = parseResumeAid(data)
         )
     }
 
@@ -203,11 +318,12 @@ class SpaceRepository @Inject constructor(
             likeCount = likeCount,
             videoCount = archive?.optInt("count") ?: 0,
             articleCount = article?.optInt("count") ?: 0,
-            seasonCount = season?.optInt("count") ?: 0,
-            seriesCount = series?.optInt("count") ?: 0,
+            seasonCount = season?.optInt("count", season.optJSONArray("item")?.length() ?: 0) ?: 0,
+            seriesCount = series?.optInt("count", series.optJSONArray("item")?.length() ?: 0) ?: 0,
             tags = parseTagTitles(card?.optJSONArray("space_tag")),
             relation = data.optInt("relation", -999),
-            guestRelation = data.optInt("guest_relation", -999)
+            guestRelation = data.optInt("guest_relation", -999),
+            verification = parseSpaceVerification(card)
         )
     }
 
@@ -228,61 +344,6 @@ class SpaceRepository @Inject constructor(
         return orders.ifEmpty { DEFAULT_ORDERS }
     }
 
-    private fun parseVideos(arr: JSONArray?): List<SpaceVideo> {
-        if (arr == null || arr.length() == 0) return emptyList()
-        return buildList {
-            for (i in 0 until arr.length()) {
-                val item = arr.optJSONObject(i) ?: continue
-                val uri = item.optString("uri")
-                val aid = item.optLongCompat("param")
-                    .takeIf { it > 0L }
-                    ?: VideoTargetTool.aid(uri)
-                    ?: continue
-                val cid = item.optLong("first_cid")
-                    .takeIf { it > 0L }
-                    ?: VideoTargetTool.cid(uri)
-                    ?: continue
-                val title = item.optString("title").ifBlank { continue }
-                val cover = item.optString("cover").httpsImageUrl().ifBlank { continue }
-                val author = item.optString("author").ifBlank { null }
-                val target = VideoTarget.Ugc(
-                    aid = aid,
-                    cid = cid,
-                    bvid = item.optString("bvid").ifBlank { null }
-                        ?: VideoTargetTool.bvid(uri),
-                    src = VideoTargetTool.space().copy(
-                        titleHint = title,
-                        ownerNameHint = author,
-                        coverHint = cover
-                    )
-                )
-                add(
-                    SpaceVideo(
-                        aid = aid,
-                        cid = cid,
-                        target = target,
-                        title = title,
-                        cover = cover,
-                        author = author,
-                        categoryName = item.optString("tname").ifBlank { null },
-                        durationSec = item.optLong("duration").coerceAtLeast(0L),
-                        viewText = item.optString("view_content").ifBlank {
-                            item.optLong("play").toString()
-                        },
-                        danmakuText = item.optLong("danmaku")
-                            .takeIf { it > 0L }
-                            ?.toString(),
-                        publishTimeText = item.optString("publish_time_text").ifBlank {
-                            item.optLong("ctime")
-                                .takeIf { it > 0L }
-                                ?.let(::formatPubDate)
-                        }
-                    )
-                )
-            }
-        }
-    }
-
     private fun parseTagTitles(arr: JSONArray?): List<String> {
         if (arr == null || arr.length() == 0) return emptyList()
         return buildList {
@@ -292,10 +353,6 @@ class SpaceRepository @Inject constructor(
                 add(title)
             }
         }.distinct()
-    }
-
-    private fun formatPubDate(ts: Long): String {
-        return DateFormat.format("yyyy-MM-dd", ts * 1000).toString()
     }
 
     private fun localTime(): Int {
@@ -361,14 +418,14 @@ class SpaceRepository @Inject constructor(
     }
     private companion object {
         const val SPACE_HOME_ENDPOINT = "/x/v2/space"
-        const val SPACE_ARCHIVE_CURSOR_ENDPOINT = "/x/v2/space/archive/cursor"
+        const val SPACE_ARCHIVE_CURSOR_ENDPOINT = "$SPACE_HOME_ENDPOINT/archive/cursor"
+        const val SPACE_SEASON_ENDPOINT = "$SPACE_HOME_ENDPOINT/season/videos"
+        const val SPACE_SERIES_ENDPOINT = "$SPACE_HOME_ENDPOINT/series"
         const val FOLLOWINGS_ENDPOINT = "/x/relation/followings"
         const val FANS_ENDPOINT = "/x/relation/fans"
         const val MODIFY_RELATION_ENDPOINT = "bilibili.relation.interface.v1.RelationInterface/ModifyRelation"
         const val PAGE_SIZE = 20
         const val DEFAULT_ORDER = "pubdate"
-        const val SORT_DESC = "desc"
-        const val FALSE = "false"
         const val ZERO = "0"
         const val FNVAL = "272"
         const val FNVER = "0"

@@ -4,10 +4,10 @@ import android.net.Uri
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
-import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.dhs0319.bills.core.model.FavoriteContentTarget
 import com.dhs0319.bills.core.model.FavoriteFolder
+import com.dhs0319.bills.core.navigation.billsPage
 import com.dhs0319.bills.feature.favorite.FavoriteScreen
 import com.dhs0319.bills.feature.favorite.folderdetail.FavoriteFolderDetailScreen
 
@@ -41,7 +41,7 @@ fun NavGraphBuilder.favoriteScreen(
     onOpenFolder: (FavoriteFolder) -> Unit,
     onLogin: () -> Unit
 ) {
-    composable(FAVORITE_ROUTE) {
+    billsPage(FAVORITE_ROUTE) {
         FavoriteScreen(
             onBack = onBack,
             onOpenContent = onOpenContent,
@@ -49,7 +49,7 @@ fun NavGraphBuilder.favoriteScreen(
             onLogin = onLogin
         )
     }
-    composable(
+    billsPage(
         route = FAVORITE_FOLDER_DETAIL_ROUTE,
         arguments = listOf(
             navArgument(FAVORITE_FOLDER_FID_ARG) { type = NavType.LongType },

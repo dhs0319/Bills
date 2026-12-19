@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhs0319.bills.core.designsystem.component.CommentRowSkeleton
+import com.dhs0319.bills.core.designsystem.component.InlineOptionSelector
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
 import com.dhs0319.bills.core.designsystem.component.showAppToast
 import com.dhs0319.bills.core.model.PublishedRecord
@@ -61,7 +62,6 @@ import com.dhs0319.bills.feature.comment.component.CommentLoadMoreEffect
 import com.dhs0319.bills.feature.comment.component.CommentPaneTransition
 import com.dhs0319.bills.feature.comment.component.CommentReplyRow
 import com.dhs0319.bills.feature.comment.component.CommentReplyAction
-import com.dhs0319.bills.feature.comment.component.CommentSortSelector
 import com.dhs0319.bills.feature.comment.component.commentSortText
 import com.dhs0319.bills.feature.comment.editor.CommentEditorFab
 import com.dhs0319.bills.feature.comment.editor.CommentEditorSheet
@@ -222,7 +222,9 @@ fun CommentPanel(
                     contentType = "header"
                 ) {
                     CommentHeader(
-                        state = uiState,
+                        count = uiState.count,
+                        sort = uiState.sort,
+                        canSwitchSort = uiState.canSwitchSort,
                         showCount = showCommentCount,
                         onSelectSort = viewModel::selectSort
                     )
@@ -436,32 +438,39 @@ private fun BoxScope.CommentEditorLayer(
 
 @Composable
 private fun CommentHeader(
-    state: CommentUiState,
+    count: Long,
+    sort: CommentSort,
+    canSwitchSort: Boolean,
     showCount: Boolean,
     onSelectSort: (CommentSort) -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .padding(top = 2.dp, bottom = 10.dp),
+            .heightIn(min = 40.dp)
+            .padding(bottom = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = if (showCount) headerCount(state.count) else sortTitle(state.sort),
-            style = MaterialTheme.typography.titleSmall,
+            text = if (showCount) headerCount(count) else sortTitle(sort),
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontSize = MaterialTheme.typography.titleMedium.fontSize * (15f / 16f)
+            ),
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface
         )
-        if (state.canSwitchSort) {
-            CommentSortSelector(
-                sort = state.sort,
-                onSelectSort = onSelectSort
+        if (canSwitchSort) {
+            InlineOptionSelector(
+                options = CommentSort.entries,
+                selectedOption = sort,
+                optionValue = { it },
+                optionLabel = ::commentSortText,
+                onOptionSelected = onSelectSort
             )
         } else {
             Text(
-                text = commentSortText(state.sort),
+                text = commentSortText(sort),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

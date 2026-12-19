@@ -69,7 +69,7 @@ class WatchLaterRepository @Inject constructor(
         tab: WatchLaterTab,
         asc: Boolean,
         cursor: WatchLaterCursor = WatchLaterCursor()
-    ): WatchLaterPage {
+    ): WatchLaterPage = withContext(Dispatchers.Default) {
         val accessToken = authStore.accessToken
         check(accessToken.isNotBlank()) { "请先登录" }
         val ts = System.currentTimeMillis() / 1000
@@ -81,23 +81,22 @@ class WatchLaterRepository @Inject constructor(
                 "split_key" to cursor.splitKey,
                 "start_key" to cursor.startKey
             ),
-            profile = BiliRestProfile.APP
+            profile = BiliRestProfile.APP,
+            cancelWithCaller = true
         )
-        return withContext(Dispatchers.Default) {
-            val data = json.getJSONObject("data")
-            val nextKey = data.optString("next_key")
-            val nextSplitKey = data.optString("split_key")
-            WatchLaterPage(
-                items = buildList {
-                    val list = data.optJSONArray("list") ?: return@buildList
-                    for (i in 0 until list.length()) {
-                        mapItem(list.optJSONObject(i))?.let(::add)
-                    }
-                },
-                cursor = WatchLaterCursor(startKey = nextKey, splitKey = nextSplitKey),
-                hasMore = data.optBoolean("has_more")
-            )
-        }
+        val data = json.getJSONObject("data")
+        val nextKey = data.optString("next_key")
+        val nextSplitKey = data.optString("split_key")
+        WatchLaterPage(
+            items = buildList {
+                val list = data.optJSONArray("list") ?: return@buildList
+                for (i in 0 until list.length()) {
+                    mapItem(list.optJSONObject(i))?.let(::add)
+                }
+            },
+            cursor = WatchLaterCursor(startKey = nextKey, splitKey = nextSplitKey),
+            hasMore = data.optBoolean("has_more")
+        )
     }
 
     private fun mapItem(item: JSONObject?): WatchLaterItem? {

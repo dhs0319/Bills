@@ -18,7 +18,9 @@ data class VideoDetail(
     val isLiked: Boolean = false,
     val isDisliked: Boolean = false,
     val isFavorited: Boolean = false,
-    val userCoinCount: Int = 0
+    val userCoinCount: Int = 0,
+    val needsWebExtras: Boolean = false,
+    val coverFromHint: Boolean = false
 )
 
 @Immutable
@@ -67,11 +69,27 @@ data class VideoSeason(
     val sections: List<VideoSeasonSection>,
     val id: Long = 0L
 ) {
-    private val index = VideoSeasonIndex(sections)
+    private val ugcAids = HashSet<Long>()
+    private val rowsByCid = HashMap<Long, Int>()
+    val episodeCount: Int
+
+    init {
+        var count = 0
+        sections.forEachIndexed { section, group ->
+            for (episode in group.eps) {
+                val target = episode.target
+                if (target is VideoTarget.Ugc && target.aid > 0L) ugcAids.add(target.aid)
+                // The sheet has a title and one header per section.
+                count++
+                if (episode.cid > 0L) rowsByCid.putIfAbsent(episode.cid, count + section + 1)
+            }
+        }
+        episodeCount = count
+    }
 
     fun containsEntry(target: VideoTarget): Boolean {
         if (target is VideoTarget.Ugc && target.aid > 0L) {
-            if (target.aid in index.ugcAids) return true
+            if (target.aid in ugcAids) return true
             if (target.bvid.isNullOrBlank()) return false
         }
         return sections.any { section ->
@@ -80,39 +98,25 @@ data class VideoSeason(
     }
 
     fun sheetItemIndex(ids: ResolvedVideoIds): Int? {
-        if (ids.epId <= 0L) return index.byCid[ids.cid]
-        val episodeIndex = index.byEpisodeId[ids.epId]
-        val cidIndex = index.withoutEpisodeIdByCid[ids.cid]
-        return when {
-            episodeIndex == null -> cidIndex
-            cidIndex == null -> episodeIndex
-            else -> minOf(episodeIndex, cidIndex)
+        if (ids.epId <= 0L) return rowsByCid[ids.cid]
+        // Only episode-based playback needs the mixed EP/CID selection rule.
+        var first = 2
+        for (section in sections) {
+            val match = section.eps.indexOfFirst { it.isCurrent(ids) }
+            if (match >= 0) return first + match
+            first += section.eps.size + 1
         }
+        return null
     }
-}
 
-private class VideoSeasonIndex(sections: List<VideoSeasonSection>) {
-    val ugcAids = mutableSetOf<Long>()
-    val byCid = mutableMapOf<Long, Int>()
-    val byEpisodeId = mutableMapOf<Long, Int>()
-    val withoutEpisodeIdByCid = mutableMapOf<Long, Int>()
-
-    init {
-        var itemIndex = 1 // The sheet starts with a title, then a header for each section.
-        sections.forEach { section ->
-            itemIndex++
-            section.eps.forEach { episode ->
-                val target = episode.target
-                if (target is VideoTarget.Ugc && target.aid > 0L) ugcAids.add(target.aid)
-                val episodeId = episode.episodeId
-                if (episodeId > 0L) byEpisodeId.putIfAbsent(episodeId, itemIndex)
-                if (episode.cid > 0L) {
-                    byCid.putIfAbsent(episode.cid, itemIndex)
-                    if (episodeId <= 0L) withoutEpisodeIdByCid.putIfAbsent(episode.cid, itemIndex)
-                }
-                itemIndex++
-            }
+    fun episodeNumber(cid: Long): Int? {
+        val row = rowsByCid[cid] ?: return null
+        var end = 1
+        sections.forEachIndexed { i, section ->
+            end += section.eps.size + 1
+            if (row < end) return row - i - 1
         }
+        return null
     }
 }
 
@@ -135,7 +139,7 @@ data class VideoSeasonEpisode(
     val danmakuText: String? = null,
     val pubTs: Long? = null
 ) {
-    internal val episodeId: Long
+    private val episodeId: Long
         get() = when (val target = target) {
             is VideoTarget.Pgc -> target.epId
             is VideoTarget.Pugv -> target.epId
@@ -152,7 +156,8 @@ data class VideoSeasonEpisode(
 data class VideoPagePart(
     val cid: Long,
     val part: String,
-    val durationSec: Long
+    val durationSec: Long,
+    val cover: String? = null
 )
 
 @Immutable

@@ -1,6 +1,8 @@
 package com.dhs0319.bills.playback
 
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dhs0319.bills.core.settings.AppSettings
@@ -13,7 +15,6 @@ import com.dhs0319.bills.core.model.StreamPlaybackTarget
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -29,9 +30,10 @@ class PlaybackHostViewModel @Inject constructor(
 
     val player = playbackSession.player
     val currentTarget = playbackSession.currentTarget
+    internal var videoSessionEntryId by mutableStateOf<String?>(null)
     val sessionState = playbackSession.sessionState
     val playbackProgress = videoPlaybackController.playbackProgress
-    val playbackPrefs = playerSettings.state.map { it.playback }
+    val playbackPrefs = playerSettings.playbackPrefs
         .stateIn(viewModelScope, SharingStarted.Eagerly, PlayerPlaybackPrefs())
 
     private val _hostMode = mutableStateOf(PlaybackHostMode.Hidden)

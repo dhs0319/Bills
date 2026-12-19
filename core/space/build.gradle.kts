@@ -30,4 +30,6 @@ dependencies {
     implementation(project(":infra:protobuf"))
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
+    testImplementation(libs.junit)
+    testImplementation(libs.org.json)
 }

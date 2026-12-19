@@ -29,7 +29,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -122,8 +121,15 @@ private data class PlayerOptionPanelState(
 internal fun PlayerNavigationButtons(
     onBackClick: () -> Unit,
     onGoHome: () -> Unit,
-    showHome: Boolean = true
+    showHome: Boolean = true,
+    interactive: Boolean = true
 ) {
+    if (!interactive) {
+        val icon = Modifier.size(40.dp).padding(8.dp)
+        Icon(MirroredSymbols.ArrowBack, contentDescription = null, modifier = icon, tint = Color.White)
+        if (showHome) Icon(MaterialSymbols.OutlinedFilled.Home, contentDescription = null, modifier = icon, tint = Color.White)
+        return
+    }
     IconButton(onClick = onBackClick, modifier = Modifier.size(40.dp)) {
         Icon(MirroredSymbols.ArrowBack, contentDescription = "返回", tint = Color.White)
     }
@@ -139,9 +145,12 @@ internal fun PlayerNavigationButtons(
 @Composable
 internal fun VideoPlayerPane(
     modifier: Modifier,
+    playbackSurfaceVisible: @Composable () -> Boolean,
+    canInteract: Boolean,
     viewModel: VideoViewModel,
     state: VideoPlaybackState,
     settingsState: PlayerSettingsState,
+    returnCoverVisible: Boolean,
     isFull: Boolean,
     onToggleFull: () -> Unit,
     onBackClick: () -> Unit,
@@ -151,13 +160,15 @@ internal fun VideoPlayerPane(
 ) {
     val useSidebar = shouldShowPlaybackSidebar(isFull)
     val danmakuOn = settingsState.danmaku.enabled
-    val player by viewModel.player.collectAsStateWithLifecycle()
-    val subtitleState by viewModel.subtitles.state.collectAsStateWithLifecycle()
-    var activeDialog by remember(isFull) { mutableStateOf<PlayerDialog?>(null) }
-    var showPlaybackSheet by remember(isFull) { mutableStateOf(false) }
-    var showCtrl by remember { mutableStateOf(false) }
+    val waiting = state.waitingForPlay
+    val player = if (waiting) null else viewModel.player.collectAsStateWithLifecycle().value
+    val subtitleState = if (waiting) null else viewModel.subtitles.state.collectAsStateWithLifecycle().value
+    var activeDialog by remember(isFull, waiting) { mutableStateOf<PlayerDialog?>(null) }
+    var showPlaybackSheet by remember(isFull, waiting) { mutableStateOf(false) }
+    var showCtrl by remember(waiting) { mutableStateOf(false) }
     var videoResizeMode by rememberSaveable { mutableStateOf(PlayerVideoResizeMode.Fit) }
-    val settingsVisible = useSidebar && showPlaybackSheet && !state.waitingForPlay
+    val settingsVisible = useSidebar && showPlaybackSheet
+    val showOverlay = canInteract && !waiting && !settingsVisible
     val dismissDialog = { activeDialog = null }
     val activeOptionPanel = when (activeDialog) {
         PlayerDialog.Quality -> state.playbackSource?.let { source ->
@@ -226,19 +237,12 @@ internal fun VideoPlayerPane(
         PlayerVideoResizeMode.Zoom -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
         PlayerVideoResizeMode.Fill -> AspectRatioFrameLayout.RESIZE_MODE_FILL
     }
-    LaunchedEffect(state.waitingForPlay) {
-        if (state.waitingForPlay) {
-            showCtrl = false
-            activeDialog = null
-            showPlaybackSheet = false
-        }
-    }
 
     Box(
         modifier = modifier
-            .background(Color.Black)
+            .background(if (returnCoverVisible && waiting) Color.Transparent else Color.Black)
     ) {
-        if (!state.waitingForPlay) {
+        if (!waiting && playbackSurfaceVisible()) {
             VideoPlaybackSurface(
                 viewModel = viewModel,
                 player = player,
@@ -248,28 +252,25 @@ internal fun VideoPlayerPane(
             )
         }
 
-        if (!settingsVisible) {
+        if (!settingsVisible && (!returnCoverVisible || waiting)) {
             VideoCoverOverlay(
-                url = state.detail?.cover,
+                url = state.playerCover,
                 title = state.detail?.title,
                 detailLoading = state.detailLoading,
-                waitingForPlay = state.waitingForPlay,
+                waitingForPlay = waiting,
+                showCoverImage = !returnCoverVisible,
                 showBeforeFirstFrame = !state.hasRenderedFirstFrame &&
                     (state.isPreparing || state.playbackSource != null),
-                showBuffering = !state.waitingForPlay && state.playerError.isNullOrBlank() &&
+                showBuffering = !waiting && state.playerError.isNullOrBlank() &&
                     (state.isPreparing || state.playbackState == PlaybackState.Buffering),
                 isFull = isFull,
-                onPlay = {
-                    showCtrl = false
-                    activeDialog = null
-                    showPlaybackSheet = false
-                    viewModel.resume()
-                }
+                interactive = canInteract,
+                onPlay = viewModel::resume
             )
         }
 
-        if (!settingsVisible && !state.waitingForPlay && state.hasRenderedFirstFrame &&
-            subtitleState.primary != null && subtitleState.aid == state.ids.aid &&
+        if (!settingsVisible && state.hasRenderedFirstFrame &&
+            subtitleState?.primary != null && subtitleState.aid == state.ids.aid &&
             subtitleState.cid == state.ids.cid) {
             VideoSubtitleLayer(
                 player = player,
@@ -279,14 +280,14 @@ internal fun VideoPlayerPane(
             )
         }
 
-        if (!state.waitingForPlay && !settingsVisible) {
+        if (showOverlay) {
             VideoPlayerOverlay(
                 viewModel = viewModel,
                 state = state,
                 player = player,
                 settingsState = settingsState,
                 isFull = isFull,
-                subtitlesEnabled = subtitleState.selectedTrackId != null,
+                subtitlesEnabled = subtitleState?.selectedTrackId != null,
                 showCtrl = showCtrl,
                 activeDialog = activeDialog,
                 showPlaybackSheet = showPlaybackSheet,
@@ -304,8 +305,8 @@ internal fun VideoPlayerPane(
             )
         }
 
-        val showPlaybackControls = showCtrl && !state.waitingForPlay && !settingsVisible
-        if (state.waitingForPlay || showPlaybackControls) {
+        val showPlaybackControls = showOverlay && showCtrl
+        if (waiting || showPlaybackControls) {
             val topGradient = remember {
                 Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.54f), Color.Transparent))
             }
@@ -337,7 +338,7 @@ internal fun VideoPlayerPane(
                             .padding(start = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        PlayerNavigationButtons(onBackClick, onGoHome, showHome = !showTitle)
+                        PlayerNavigationButtons(onBackClick, onGoHome, showHome = !showTitle, interactive = canInteract)
                         if (showTitle) {
                             state.detail?.title?.takeIf(String::isNotBlank)?.let {
                                 Text(
@@ -441,7 +442,7 @@ internal fun VideoPlayerPane(
             }
         }
 
-        if (!state.waitingForPlay && (showPlaybackSheet || activeDialog != null)) {
+        if (canInteract && (showPlaybackSheet || activeDialog != null)) {
             val panelModifier = if (useSidebar) {
                 Modifier
                     .align(Alignment.CenterEnd)
@@ -463,7 +464,7 @@ internal fun VideoPlayerPane(
                     modifier = panelModifier
                 )
 
-                activeDialog == PlayerDialog.Subtitle -> VideoSubtitlePanel(
+                activeDialog == PlayerDialog.Subtitle && subtitleState != null -> VideoSubtitlePanel(
                     state = subtitleState,
                     onDismiss = dismissDialog,
                     onSelectTrack = {
@@ -491,8 +492,7 @@ internal fun VideoPlayerPane(
             }
         }
 
-        if (!settingsVisible && !state.waitingForPlay &&
-            state.playbackState == PlaybackState.Ended && state.playerError.isNullOrBlank()) {
+        if (showOverlay && state.playbackState == PlaybackState.Ended && state.playerError.isNullOrBlank()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -531,73 +531,80 @@ internal fun VideoPlayerPane(
     }
 }
 
-private enum class CoverLoadState {
-    Pending,
-    Loading,
-    Finished
+// A list hint can be a different crop. Use it only as a fallback once detail loading ends.
+internal val VideoPlaybackState.playerCover: String?
+    get() = detail?.takeUnless { detailLoading && it.coverFromHint }?.cover
+
+@Composable
+internal fun VideoReturnCover(url: String?, title: String?, modifier: Modifier = Modifier) {
+    val request = rememberBiliImageRequest(url, BiliImageVariant.PlayerCover, crossfade = false)
+    Box(modifier.fillMaxSize().background(Color.Black)) {
+        if (request != null) {
+            AsyncImage(
+                model = request,
+                contentDescription = title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit,
+            )
+        }
+    }
 }
 
 @Composable
-private fun BoxScope.VideoCoverOverlay(
+internal fun BoxScope.VideoCoverOverlay(
     url: String?,
     title: String?,
     detailLoading: Boolean,
     waitingForPlay: Boolean,
+    showCoverImage: Boolean,
     showBeforeFirstFrame: Boolean,
     showBuffering: Boolean,
     isFull: Boolean,
+    interactive: Boolean,
     onPlay: () -> Unit
 ) {
     val coverUrl = url?.takeIf(String::isNotBlank)
-    val waitingForCoverUrl = coverUrl == null && detailLoading
-    val showCover = waitingForPlay || (showBeforeFirstFrame && (coverUrl != null || waitingForCoverUrl))
+    val showCover = waitingForPlay || (showBeforeFirstFrame && (coverUrl != null || detailLoading))
     val showCoverLoading = if (showCover) {
-        val coverRequest = rememberBiliImageRequest(coverUrl, BiliImageVariant.PlayerCover)
-        var coverLoadState by remember(coverRequest?.data) { mutableStateOf(CoverLoadState.Pending) }
+        val request = if (showCoverImage) {
+            rememberBiliImageRequest(coverUrl, BiliImageVariant.PlayerCover, crossfade = false)
+        } else null
+        var imageLoading by remember(request) { mutableStateOf(request != null) }
+        val loading = imageLoading || (showCoverImage && coverUrl == null && detailLoading)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .background(if (showCoverImage) Color.Black else Color.Transparent)
                 .then(
-                    if (waitingForPlay) {
-                        Modifier.clickable(onClickLabel = "播放视频", onClick = onPlay)
+                    if (waitingForPlay && interactive) {
+                        Modifier.clickable(role = Role.Button, onClickLabel = "播放视频", onClick = onPlay)
                     } else {
                         Modifier
                     }
                 )
         ) {
-            if (coverRequest != null) {
-                key(coverRequest.data) {
-                    AsyncImage(
-                        model = coverRequest,
-                        contentDescription = title,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Fit,
-                        onLoading = { coverLoadState = CoverLoadState.Loading },
-                        onSuccess = { coverLoadState = CoverLoadState.Finished },
-                        onError = { coverLoadState = CoverLoadState.Finished }
-                    )
-                }
+            if (request != null) {
+                AsyncImage(
+                    model = request,
+                    contentDescription = title,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit,
+                    onSuccess = { imageLoading = false },
+                    onError = { imageLoading = false }
+                )
             }
-            if (waitingForPlay && !waitingForCoverUrl &&
-                (coverRequest == null || coverLoadState == CoverLoadState.Finished)
-            ) {
-                Box(
+            if (waitingForPlay && !loading) {
+                Image(
+                    painter = painterResource(DesignSystemR.drawable.ic_play_video),
+                    contentDescription = null,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(end = 12.dp, bottom = 12.dp)
                         .size(if (isFull) 80.dp else 64.dp)
-                        .clickable(role = Role.Button, onClickLabel = "播放视频", onClick = onPlay)
-                ) {
-                    Image(
-                        painter = painterResource(DesignSystemR.drawable.ic_play_video),
-                        contentDescription = "播放视频",
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                )
             }
         }
-        waitingForCoverUrl || coverLoadState == CoverLoadState.Loading
+        loading
     } else {
         false
     }

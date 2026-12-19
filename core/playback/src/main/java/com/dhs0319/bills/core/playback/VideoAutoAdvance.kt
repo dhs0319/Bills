@@ -26,8 +26,8 @@ internal fun nextVideoTarget(
 
     // A queue owns the next slot even at its end or while waiting for another page.
     if (queue != null) {
-        if (!target.isSameEntry(queue.current.target)) return null
-        return queue.items.getOrNull(queue.index + 1)?.target as? VideoTarget.Ugc
+        if (queue.sorting || !target.isSameEntry(queue.current.target)) return null
+        return queue.items.getOrNull(queue.nextIndex)?.target as? VideoTarget.Ugc
     }
     if (!autoPlayNextPart) return null
     val detail = state.detail ?: return null

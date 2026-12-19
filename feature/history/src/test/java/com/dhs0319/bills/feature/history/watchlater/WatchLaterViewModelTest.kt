@@ -59,6 +59,34 @@ class WatchLaterViewModelTest {
     }
 
     @Test
+    fun overlappingPagesKeepSnapshotsAndStopAtACursorCycle() = runTest {
+        val other = WatchLaterCursor("other")
+        var requests = 0
+        val vm = WatchLaterViewModel(mid, { _, _, cursor ->
+            requests++
+            when (cursor) {
+                next -> WatchLaterPage(listOf(item(1), item(2), item(2)), other, true)
+                other -> WatchLaterPage(listOf(item(3)), next, true)
+                else -> WatchLaterPage(listOf(item(1)), next, true)
+            }
+        }, {})
+        runCurrent()
+        val first = vm.uiState.value.items
+        repeat(3) {
+            vm.loadMore(UNFINISHED)
+            runCurrent()
+        }
+        assertEquals(3, requests)
+        assertEquals(listOf(item(1)), first)
+        assertEquals(listOf(item(1), item(2), item(3)), vm.uiState.value.items)
+        assertFalse(vm.uiState.value.hasMore)
+        vm.refresh()
+        runCurrent()
+        assertEquals(first, vm.uiState.value.items)
+        assertTrue(vm.uiState.value.hasMore)
+    }
+
+    @Test
     fun failedRefreshKeepsTheLastSuccessfulCursor() = runTest {
         val requests = mutableListOf<WatchLaterCursor>()
         val vm = WatchLaterViewModel(mid, { _, _, cursor ->

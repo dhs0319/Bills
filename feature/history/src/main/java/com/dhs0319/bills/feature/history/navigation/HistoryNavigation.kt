@@ -3,13 +3,13 @@ package com.dhs0319.bills.feature.history.navigation
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
-import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.dhs0319.bills.core.model.HistoryTab
 import com.dhs0319.bills.core.model.HistoryTarget
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.model.WatchLaterPage
 import com.dhs0319.bills.core.model.WatchLaterTab
+import com.dhs0319.bills.core.navigation.billsPage
 import com.dhs0319.bills.feature.history.HistoryScreen
 import com.dhs0319.bills.feature.history.search.HistorySearchScreen
 import com.dhs0319.bills.feature.history.watchlater.WatchLaterScreen
@@ -39,7 +39,7 @@ fun NavGraphBuilder.historyScreen(
     onOpenHistoryTarget: (HistoryTarget?) -> Unit,
     onLogin: () -> Unit
 ) {
-    composable(HISTORY_ROUTE) {
+    billsPage(HISTORY_ROUTE) {
         HistoryScreen(
             onBack = onBack,
             onSearch = onSearch,
@@ -53,7 +53,7 @@ fun NavGraphBuilder.historySearchScreen(
     onBack: () -> Unit,
     onOpenHistoryTarget: (HistoryTarget?) -> Unit
 ) {
-    composable(
+    billsPage(
         route = "$HISTORY_SEARCH_ROUTE/{$HISTORY_SEARCH_TAB_ARG}",
         arguments = listOf(
             navArgument(HISTORY_SEARCH_TAB_ARG) {
@@ -74,7 +74,7 @@ fun NavGraphBuilder.watchLaterScreen(
     onPlayAll: (WatchLaterTab, Boolean, WatchLaterPage) -> Unit,
     onLogin: () -> Unit
 ) {
-    composable(WATCH_LATER_ROUTE) {
+    billsPage(WATCH_LATER_ROUTE) {
         WatchLaterScreen(
             onBack = onBack,
             onOpenVideo = onOpenVideo,

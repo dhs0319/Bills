@@ -19,8 +19,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Constraints
@@ -45,6 +50,8 @@ internal fun VideoDetailLayout(
     isExpandedWidth: Boolean,
     playerOnly: Boolean,
     audioOnly: Boolean,
+    exiting: Boolean,
+    animated: Boolean,
     player: @Composable (Modifier) -> Unit,
     detail: @Composable (summaryModifier: Modifier, tabsModifier: Modifier) -> Unit
 ) {
@@ -68,29 +75,51 @@ internal fun VideoDetailLayout(
     }
     val playerSize = if (playerOnly || widePortrait || audioOnly) Modifier.fillMaxSize() else Modifier.aspectRatio(PLAYER_ASPECT)
 
+    // Replay the last placed layers on pop. The outgoing pager and lists leave hit testing
+    // immediately, while the video SurfaceView keeps its own visibility and binding lifecycle.
+    val cacheContent = animated && !playerOnly
+    val tabsLayer = if (cacheContent) rememberGraphicsLayer() else null
+    val summaryLayer = if (cacheContent && isLandscape) rememberGraphicsLayer() else null
+    val audioLayer = if (cacheContent && audioOnly) rememberGraphicsLayer() else null
+    val exitDrawing = if (!exiting) Modifier else Modifier.drawWithContent {
+        drawContent()
+        audioLayer?.let { drawLayer(it) }
+        summaryLayer?.let { drawLayer(it) }
+        tabsLayer?.let { drawLayer(it) }
+    }
+
     Layout(
         modifier = Modifier.fillMaxSize()
             .background(if (playerOnly) Color.Black else MaterialTheme.colorScheme.background)
-            .then(windowPadding),
+            .then(windowPadding)
+            .then(exitDrawing),
         content = {
             // Keep the AndroidView attached when only the player's bounds change.
-            Box(playerFrame, contentAlignment = Alignment.Center) {
-                player(playerSize)
+            if (!exiting || !audioOnly) {
+                Box(playerFrame, contentAlignment = Alignment.Center) {
+                    player(playerSize)
+                }
             }
-            if (!playerOnly) {
+            if (!playerOnly && !exiting) {
                 detail(Modifier.layoutId(DetailSlot.Summary), Modifier.layoutId(DetailSlot.Tabs))
             }
         }
     ) { measurables, constraints ->
-        val playerMeasurable = measurables.first()
         val width = constraints.maxWidth
         val height = constraints.maxHeight
+        if (exiting && audioOnly) return@Layout layout(width, height) {}
+        val playerMeasurable = measurables.first()
         if (playerOnly) {
             val frame = playerMeasurable.measure(constraints)
             return@Layout layout(width, height) { frame.placeRelative(0, 0) }
         }
 
-        val tabsMeasurable = measurables.first { it.layoutId == DetailSlot.Tabs }
+        fun Placeable.PlacementScope.placePane(pane: Placeable?, x: Int, y: Int, layer: GraphicsLayer?) {
+            if (layer == null) pane?.placeRelative(x, y)
+            else pane?.placeRelativeWithLayer(x, y, layer)
+        }
+
+        val tabsMeasurable = if (exiting) null else measurables.first { it.layoutId == DetailSlot.Tabs }
         when {
             isLandscape -> {
                 val gap = 8.dp.roundToPx().coerceAtMost(width)
@@ -109,13 +138,13 @@ internal fun VideoDetailLayout(
                         maxHeight = playerHeight
                     )
                 )
-                val summary = measurables.first { it.layoutId == DetailSlot.Summary }
+                val summary = if (exiting) null else measurables.first { it.layoutId == DetailSlot.Summary }
                     .measure(Constraints.fixed(frame.width, height - frame.height))
-                val tabs = tabsMeasurable.measure(Constraints.fixed(width - frame.width - gap, height))
+                val tabs = tabsMeasurable?.measure(Constraints.fixed(width - frame.width - gap, height))
                 layout(width, height) {
-                    frame.placeRelative(0, 0)
-                    summary.placeRelative(0, frame.height)
-                    tabs.placeRelative(frame.width + gap, 0)
+                    placePane(frame, 0, 0, audioLayer)
+                    placePane(summary, 0, frame.height, summaryLayer)
+                    placePane(tabs, frame.width + gap, 0, tabsLayer)
                 }
             }
 
@@ -123,10 +152,10 @@ internal fun VideoDetailLayout(
                 val gap = 16.dp.roundToPx().coerceAtMost(width)
                 val playerWidth = ((width - gap) * 0.54f).roundToInt()
                 val frame = playerMeasurable.measure(Constraints.fixed(playerWidth, height))
-                val tabs = tabsMeasurable.measure(Constraints.fixed(width - playerWidth - gap, height))
+                val tabs = tabsMeasurable?.measure(Constraints.fixed(width - playerWidth - gap, height))
                 layout(width, height) {
-                    frame.placeRelative(0, 0)
-                    tabs.placeRelative(playerWidth + gap, 0)
+                    placePane(frame, 0, 0, audioLayer)
+                    placePane(tabs, playerWidth + gap, 0, tabsLayer)
                 }
             }
 
@@ -136,10 +165,10 @@ internal fun VideoDetailLayout(
                     minOf(width * 0.90f, height * 0.50f).roundToInt()
                 } else height
                 val frame = playerMeasurable.measure(constraints.copy(minHeight = 0, maxHeight = maxPlayerHeight))
-                val tabs = tabsMeasurable.measure(Constraints.fixed(width, height - frame.height))
+                val tabs = tabsMeasurable?.measure(Constraints.fixed(width, height - frame.height))
                 layout(width, height) {
-                    frame.placeRelative(0, 0)
-                    tabs.placeRelative(0, frame.height)
+                    placePane(frame, 0, 0, audioLayer)
+                    placePane(tabs, 0, frame.height, tabsLayer)
                 }
             }
         }

@@ -5,6 +5,7 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
+import com.dhs0319.bills.core.navigation.billsPage
 import com.dhs0319.bills.feature.download.DownloadScreen
 import com.dhs0319.bills.feature.download.DownloadViewModel
 import com.dhs0319.bills.feature.download.player.DownloadPlayerScreen
@@ -27,7 +28,7 @@ fun NavGraphBuilder.downloadScreen(
     viewModel: DownloadViewModel,
     closePlaybackHost: () -> Unit = {}
 ) {
-    composable(DOWNLOAD_ROUTE) {
+    billsPage(DOWNLOAD_ROUTE) {
         DownloadScreen(
             onBack = onBack,
             onOpenPlayer = { taskId -> navController.navigateToDownloadPlayer(taskId) },

@@ -11,12 +11,13 @@ import androidx.compose.ui.res.painterResource
 import coil3.ComponentRegistry
 import coil3.compose.AsyncImage
 import coil3.map.Mapper
-import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import coil3.request.crossfade
 import coil3.size.pxOrElse
 import com.dhs0319.bills.core.common.media.BILI_IMAGE_DEFAULT_Q
 import com.dhs0319.bills.core.common.media.avatarThumbnailUrl
 import com.dhs0319.bills.core.common.media.coverThumbnailUrl
+import com.dhs0319.bills.core.common.media.gridThumbnailUrl
 import com.dhs0319.bills.core.common.media.originImageUrl
 import com.dhs0319.bills.core.common.media.playerCoverUrl
 import com.dhs0319.bills.core.common.media.thumbnailUrl
@@ -30,6 +31,7 @@ enum class BiliImageVariant(
     CardCover,
     PlayerCover,
     PreviewThumb,
+    GridThumb,
     Banner,
     Original(original = true)
 }
@@ -37,7 +39,7 @@ enum class BiliImageVariant(
 private data class PlayerCoverImage(val url: String)
 
 // Re-resolve the cover when the window width changes during rotation or resizing.
-private data class CardCoverImage(val url: String, val windowWidthDp: Int)
+private data class CardCoverImage(val url: String, val windowWidthDp: Int, val square: Boolean)
 
 fun ComponentRegistry.Builder.addPlayerCoverMapper() {
     add(Mapper<PlayerCoverImage, String> { cover, options ->
@@ -47,35 +49,33 @@ fun ComponentRegistry.Builder.addPlayerCoverMapper() {
 
 fun ComponentRegistry.Builder.addCardCoverMapper() {
     add(Mapper<CardCoverImage, String> { cover, options ->
-        coverThumbnailUrl(
-            src = cover.url,
-            displayWidthPx = options.size.width.pxOrElse { 0 },
-            displayHeightPx = options.size.height.pxOrElse { 0 }
-        )
+        val width = options.size.width.pxOrElse { 0 }
+        if (cover.square) gridThumbnailUrl(cover.url, width)
+        else coverThumbnailUrl(cover.url, width, options.size.height.pxOrElse { 0 })
     })
 }
 
 @Composable
 fun rememberBiliImageRequest(
     url: String?,
-    variant: BiliImageVariant = BiliImageVariant.CardCover
+    variant: BiliImageVariant = BiliImageVariant.CardCover,
+    crossfade: Boolean? = null
 ): ImageRequest? {
     if (url.isNullOrBlank()) return null
     val context = LocalContext.current
-    val windowWidthDp = if (variant == BiliImageVariant.CardCover) LocalConfiguration.current.screenWidthDp else 0
-    return remember(context, url, variant, windowWidthDp) {
+    val sized = variant == BiliImageVariant.CardCover || variant == BiliImageVariant.GridThumb
+    val windowWidthDp = if (sized) LocalConfiguration.current.screenWidthDp else 0
+    return remember(context, url, variant, windowWidthDp, crossfade) {
         val data = when {
             variant.original -> originImageUrl(url)
             variant == BiliImageVariant.Avatar -> avatarThumbnailUrl(url)
-            variant == BiliImageVariant.CardCover -> CardCoverImage(url, windowWidthDp)
+            sized -> CardCoverImage(url, windowWidthDp, square = variant == BiliImageVariant.GridThumb)
             variant == BiliImageVariant.PlayerCover -> PlayerCoverImage(url)
             else -> thumbnailUrl(url, variant.q)
         }
-        ImageRequest.Builder(context)
-            .data(data)
-            .memoryCachePolicy(CachePolicy.ENABLED)
-            .diskCachePolicy(CachePolicy.ENABLED)
-            .build()
+        ImageRequest.Builder(context).data(data).apply {
+            if (crossfade != null) crossfade(crossfade)
+        }.build()
     }
 }
 

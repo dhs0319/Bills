@@ -3,6 +3,7 @@ package com.dhs0319.bills.core.settings
 import android.content.Context
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -269,8 +270,11 @@ class AppSettings @Inject constructor(
     private val danmakuShowScrollRlKey = booleanPreferencesKey("danmaku_show_scroll_rl")
 
     val enableHdrAnd8k: Flow<Boolean> = context.appSettingsDataStore.data.map { it[enableHdrAnd8kKey] ?: false }
-    val defaultVideoQuality: Flow<Int> = context.appSettingsDataStore.data.map { it[defaultVideoQualityKey] ?: 64 }
-    val defaultAudioQuality: Flow<Int> = context.appSettingsDataStore.data.map { it[defaultAudioQualityKey] ?: 0 }
+    private val Preferences.videoQuality get() = this[defaultVideoQualityKey] ?: 64
+    private val Preferences.audioQuality get() = this[defaultAudioQualityKey] ?: 0
+    val defaultVideoQuality: Flow<Int> = context.appSettingsDataStore.data.map { it.videoQuality }
+    val defaultAudioQuality: Flow<Int> = context.appSettingsDataStore.data.map { it.audioQuality }
+    val defaultStreamQualities = context.appSettingsDataStore.data.map { it.videoQuality to it.audioQuality }
     val forceHost: Flow<Int> = context.appSettingsDataStore.data.map { it[forceHostKey] ?: 0 }
     val needTrial: Flow<Boolean> = context.appSettingsDataStore.data.map { it[needTrialKey] ?: false }
     val preferredCodec: Flow<Int> = context.appSettingsDataStore.data.map { it[preferredCodecKey] ?: 2 }
@@ -284,9 +288,36 @@ class AppSettings @Inject constructor(
             enableWebPlayback = prefs[enableWebPlaybackKey] ?: false
         )
     }
-    val backgroundAudioPlayback: Flow<Boolean> = context.appSettingsDataStore.data
-        .map { it[bgAudioPlayKey] ?: defaultPlaybackPrefs.backgroundAudioPlayback }
-        .distinctUntilChanged()
+    private val Preferences.autoPlay get() = this[autoPlayKey] ?: defaultPlaybackPrefs.autoPlay
+    private val Preferences.autoPlayNextPart get() = this[autoPlayNextPartKey] ?: defaultPlaybackPrefs.autoPlayNextPart
+    private val Preferences.backgroundAudio get() = this[bgAudioPlayKey] ?: defaultPlaybackPrefs.backgroundAudioPlayback
+    private val Preferences.reportPlayback get() = this[reportPlaybackKey] ?: defaultPlaybackPrefs.reportPlayback
+    private val Preferences.cdnMode
+        get() = this[videoCdnModeKey]?.let(VideoCdnMode::valueOf) ?: defaultPlaybackPrefs.videoCdnMode
+
+    private fun Preferences.playbackPrefs() = PlayerPlaybackPrefs(
+        autoPlay = autoPlay,
+        autoPlayNextPart = autoPlayNextPart,
+        backgroundPlayback = this[bgPlayKey] ?: defaultPlaybackPrefs.backgroundPlayback,
+        backgroundAudioPlayback = backgroundAudio,
+        inAppMiniPlayer = this[inAppMiniPlayerKey] ?: defaultPlaybackPrefs.inAppMiniPlayer,
+        reportPlayback = reportPlayback,
+        preferSoftwareDecode = this[preferSoftDecKey] ?: defaultPlaybackPrefs.preferSoftwareDecode,
+        decoderFallback = this[decFallbackKey] ?: defaultPlaybackPrefs.decoderFallback,
+        autoRotateFullscreen = this[autoRotateFullscreenKey] ?: defaultPlaybackPrefs.autoRotateFullscreen,
+        gestureSpeed = (this[gestureSpeedKey] ?: defaultPlaybackPrefs.gestureSpeed).coerceIn(0.25f, 3f),
+        videoCdnMode = cdnMode
+    )
+
+    private fun <T> playbackSetting(read: (Preferences) -> T): Flow<T> =
+        context.appSettingsDataStore.data.map { read(it) }.distinctUntilChanged()
+
+    val autoPlay = playbackSetting { it.autoPlay }
+    val autoPlayNextPart = playbackSetting { it.autoPlayNextPart }
+    val backgroundAudioPlayback = playbackSetting { it.backgroundAudio }
+    val reportPlayback = playbackSetting { it.reportPlayback }
+    val videoCdnMode = playbackSetting { it.cdnMode }
+    val playbackPrefs = playbackSetting { it.playbackPrefs() }
 
     // 播放偏好和外观 推荐等设置一样都属于持久偏好，不在这里做会话态缓存
     val state: Flow<PlayerSettingsState> = context.appSettingsDataStore.data.map { prefs ->
@@ -295,25 +326,7 @@ class AppSettings @Inject constructor(
                 profile = prefs[playerBufferProfileKey]
                     .toPlayerBufferProfile(defaultBufferSettings.profile)
             ),
-            playback = PlayerPlaybackPrefs(
-                autoPlay = prefs[autoPlayKey] ?: defaultPlaybackPrefs.autoPlay,
-                autoPlayNextPart = prefs[autoPlayNextPartKey] ?: defaultPlaybackPrefs.autoPlayNextPart,
-                backgroundPlayback = prefs[bgPlayKey] ?: defaultPlaybackPrefs.backgroundPlayback,
-                backgroundAudioPlayback = prefs[bgAudioPlayKey] ?: defaultPlaybackPrefs.backgroundAudioPlayback,
-                inAppMiniPlayer = prefs[inAppMiniPlayerKey] ?: defaultPlaybackPrefs.inAppMiniPlayer,
-                reportPlayback = prefs[reportPlaybackKey] ?: defaultPlaybackPrefs.reportPlayback,
-                preferSoftwareDecode = prefs[preferSoftDecKey]
-                    ?: defaultPlaybackPrefs.preferSoftwareDecode,
-                decoderFallback = prefs[decFallbackKey] ?: defaultPlaybackPrefs.decoderFallback,
-                autoRotateFullscreen = prefs[autoRotateFullscreenKey]
-                    ?: defaultPlaybackPrefs.autoRotateFullscreen,
-                gestureSpeed = (
-                    prefs[gestureSpeedKey] ?: defaultPlaybackPrefs.gestureSpeed
-                ).coerceIn(0.25f, 3f),
-                videoCdnMode = prefs[videoCdnModeKey]
-                    ?.let(VideoCdnMode::valueOf)
-                    ?: defaultPlaybackPrefs.videoCdnMode
-            ),
+            playback = prefs.playbackPrefs(),
             interaction = PlayerInteractionPrefs(
                 longPressSpeedEnabled = prefs[longPressSpeedEnabledKey]
                     ?: defaultInteractionPrefs.longPressSpeedEnabled,

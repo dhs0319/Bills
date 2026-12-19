@@ -5,6 +5,25 @@ import org.junit.Test
 
 class BiliImageUrlTest {
     @Test
+    fun squareThumbnailsRoundUpReplaceOldCropAndKeepQuery() {
+        val url = "http://i0.hdslb.com/bfs/new_dyn/photo.jpg@800w_70q.webp?token=abc"
+        val expected = "https://i0.hdslb.com/bfs/new_dyn/photo.jpg@360w_360h_1e_1c_15q.webp?token=abc"
+        assertEquals(expected, gridThumbnailUrl(url, 241))
+        assertEquals(expected, gridThumbnailUrl(url, 360))
+        assertEquals("https://i0.hdslb.com/bfs/new_dyn/photo.jpg?token=abc", originImageUrl(url))
+    }
+
+    @Test
+    fun gridKeepsExistingPreviewForGifsOtherHostsAndUnsupportedSizes() {
+        val url = "https://i0.hdslb.com/bfs/new_dyn/photo.jpg"
+        assertEquals(thumbnailUrl(url), gridThumbnailUrl(url, 0))
+        assertEquals(thumbnailUrl(url), gridThumbnailUrl(url, 961))
+        for (image in listOf("$url.gif", "https://example.org/photo.png")) {
+            assertEquals(thumbnailUrl(image), gridThumbnailUrl(image, 320))
+        }
+    }
+
+    @Test
     fun coverThumbnailUrlUsesTheSmallestSizeThatFitsBothDimensions() {
         val url = "https://i0.hdslb.com/bfs/archive/video.jpg"
 

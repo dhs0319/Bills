@@ -22,12 +22,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
+import com.dhs0319.bills.core.designsystem.component.InlineOptionSelector
 import com.dhs0319.bills.core.model.CommentSort
 import com.dhs0319.bills.feature.comment.component.CommentListFooter
 import com.dhs0319.bills.feature.comment.component.CommentLoadMoreEffect
 import com.dhs0319.bills.feature.comment.component.CommentReplyAction
 import com.dhs0319.bills.feature.comment.component.CommentReplyRow
-import com.dhs0319.bills.feature.comment.component.CommentSortSelector
 import com.dhs0319.bills.feature.comment.component.commentSortText
 import kotlinx.coroutines.flow.first
 
@@ -223,7 +223,7 @@ private fun ThreadInfoBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp),
+            .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -237,7 +237,13 @@ private fun ThreadInfoBar(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         if (canSwitchSort) {
-            CommentSortSelector(sort = sort, onSelectSort = onSelectSort, verticalPadding = 8.dp)
+            InlineOptionSelector(
+                options = CommentSort.entries,
+                selectedOption = sort,
+                optionValue = { it },
+                optionLabel = ::commentSortText,
+                onOptionSelected = onSelectSort
+            )
         } else {
             Text(
                 text = commentSortText(sort),

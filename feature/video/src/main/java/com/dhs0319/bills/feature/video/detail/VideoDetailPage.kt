@@ -15,7 +15,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -50,8 +49,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -89,7 +86,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -129,8 +125,6 @@ import com.composables.icons.materialsymbols.outlinedfilled.Thumb_up as SymbolOu
 import com.dhs0319.bills.core.common.compactCount
 import com.dhs0319.bills.core.designsystem.component.AvatarImage
 import com.dhs0319.bills.core.designsystem.component.AnimatedLiveBadge
-import com.dhs0319.bills.core.designsystem.component.BiliAsyncImage
-import com.dhs0319.bills.core.designsystem.component.BiliImageVariant
 import com.dhs0319.bills.core.designsystem.component.HorizontalVideoCard
 import com.dhs0319.bills.core.designsystem.component.HorizontalVideoCardSkeleton
 import com.dhs0319.bills.core.designsystem.component.PagerSlidingTabRow
@@ -138,17 +132,20 @@ import com.dhs0319.bills.core.designsystem.component.SlidingTabLayout
 import com.dhs0319.bills.core.designsystem.component.SkeletonBlock
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
 import com.dhs0319.bills.core.designsystem.component.VideoDetailInfoSkeleton
+import com.dhs0319.bills.core.designsystem.component.videoDetailLineHeight
 import com.dhs0319.bills.core.designsystem.component.VideoCardStatistics
+import com.dhs0319.bills.core.designsystem.component.VideoOrderButton
 import com.dhs0319.bills.core.designsystem.component.VideoRecommendationCard
 import com.dhs0319.bills.core.designsystem.component.copyTextOnLongPress
 import com.dhs0319.bills.core.designsystem.component.horizontalVideoCardSkeletonHeight
 import com.dhs0319.bills.core.designsystem.component.showAppToast
 import com.dhs0319.bills.core.designsystem.icon.AppIcons
-import com.dhs0319.bills.core.model.CommentSubject
-import com.dhs0319.bills.core.model.QualityOption
+import com.dhs0319.bills.core.model.CommentSubjectTool
 import com.dhs0319.bills.core.model.ResolvedVideoIds
 import com.dhs0319.bills.core.model.SpaceRoute
-import com.dhs0319.bills.core.model.SpaceRouteTool
+import com.dhs0319.bills.core.model.SpaceVideo
+import com.dhs0319.bills.core.model.VideoQueueItem
+import com.dhs0319.bills.core.model.VideoSrc
 import com.dhs0319.bills.core.model.VideoDetail
 import com.dhs0319.bills.core.model.VideoOwner
 import com.dhs0319.bills.core.model.VideoPagePart
@@ -156,14 +153,15 @@ import com.dhs0319.bills.core.model.VideoRelate
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.model.VideoSeason
 import com.dhs0319.bills.core.model.VideoSeasonEpisode
-import com.dhs0319.bills.core.model.VideoStaff
 import com.dhs0319.bills.core.model.VideoStat
 import com.dhs0319.bills.core.playback.WatchLaterQueueState
 import com.dhs0319.bills.feature.comment.CommentPanel
-import com.dhs0319.bills.feature.video.formatDuration
+import com.dhs0319.bills.core.video.formatVideoSeconds
 import com.dhs0319.bills.core.video.VideoFavoriteFolder
+import com.dhs0319.bills.core.video.WebVideoDetails
 import com.dhs0319.bills.feature.video.action.VideoActionUiState
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
@@ -177,28 +175,32 @@ internal fun VideoDetailPage(
     isLandscape: Boolean,
     isExpandedWidth: Boolean,
     detail: VideoDetail?,
+    extras: VideoExtras?,
     detailPlaceholder: VideoDetail?,
     ids: ResolvedVideoIds,
     detailLoading: Boolean,
     detailError: String?,
     detailConnectionFailed: Boolean,
+    pageActive: Boolean,
     actionState: VideoActionUiState,
-    commentSubject: CommentSubject?,
+    commentSource: VideoSrc?,
     onOpenVideo: (VideoTarget) -> Unit,
     onAddToWatchLater: (Long) -> Unit,
-    watchLaterQueue: StateFlow<WatchLaterQueueState?>,
+    watchLaterQueue: StateFlow<WatchLaterQueueState?>?,
     expandWatchLaterOnOpen: Boolean,
     onSelectWatchLater: (Int) -> Unit,
-    onLoadMoreWatchLater: () -> Unit,
-    loadSeasonPublishTimes: suspend (Long, Long) -> Map<Long, Long>,
-    loadPageCovers: suspend (Long) -> Map<Long, String>,
+    onLoadMoreWatchLater: (Boolean) -> Unit,
+    onToggleQueueOrder: () -> Unit,
+    loadSeasonPublishTimes: (suspend (Long, Long) -> Map<Long, Long>)?,
+    loadPageCovers: (suspend (Long) -> Map<Long, String>)?,
     onOpenSpace: (SpaceRoute) -> Unit,
     onSearchTag: (String) -> Unit,
     onDownloadClick: () -> Unit,
     onToggleLike: () -> Unit,
     onToggleDislike: () -> Unit,
     onToggleFollow: (Long) -> Unit,
-    isSelf: (Long) -> Boolean,
+    onRetryTeam: () -> Unit,
+    viewer: Long,
     isLoggedIn: () -> Boolean,
     onSubmitCoins: (Int, () -> Unit) -> Unit,
     onLoadFavoriteFolders: ((List<VideoFavoriteFolder>) -> Unit) -> Unit,
@@ -212,13 +214,17 @@ internal fun VideoDetailPage(
     val aidKey = aid.takeIf { it > 0L }
     val curCid = ids.cid.takeIf { it > 0L }
     var infoExpanded by key(aidKey) { rememberSaveable { mutableStateOf(false) } }
-    var sheet by remember(aidKey) { mutableStateOf<DetailSheet?>(null) }
-    val queueState = watchLaterQueue.collectAsStateWithLifecycle()
-    val hasQueue by remember(queueState) { derivedStateOf { queueState.value != null } }
+    var sheet by remember { mutableStateOf<DetailSheet?>(null) }
+    LaunchedEffect(aidKey) {
+        if (sheet != DetailSheet.WatchLater) sheet = null
+    }
+    val queueState = watchLaterQueue?.collectAsStateWithLifecycle()
+    val queueLabel by remember(queueState) { derivedStateOf { queueState?.value?.listLabel } }
+    val hasQueue = queueLabel != null
     var pendingWatchLater by rememberSaveable { mutableStateOf(expandWatchLaterOnOpen) }
-    if (pendingWatchLater && hasQueue && paneOverlay == null) {
-        val first = queueState.value?.items?.firstOrNull()?.target as? VideoTarget.Ugc
-        if (first != null && first.aid == aidKey) {
+    if (pageActive && pendingWatchLater && hasQueue && paneOverlay == null) {
+        val current = queueState?.value?.current?.target as? VideoTarget.Ugc
+        if (current != null && current.aid == aidKey) {
             LaunchedEffect(Unit) {
                 pendingWatchLater = false
                 sheet = DetailSheet.WatchLater
@@ -234,9 +240,7 @@ internal fun VideoDetailPage(
     val detailListState = if (isLandscape) landscapeRelatedListState else portraitDetailListState
     val commentListState = key(aidKey) { rememberLazyListState() }
     val commentThreadListState = key(aidKey) { rememberLazyListState() }
-    val season = remember(detail?.season) {
-        detail?.season?.takeIf { it.sections.any { section -> section.eps.isNotEmpty() } }
-    }
+    val season = detail?.season?.takeIf { it.episodeCount > 0 }
     val hasPlaylist = season != null || (detail?.pages?.size ?: 0) > 1
     val showPlaylist = isLandscape && hasPlaylist
     val detailTabs = remember(isLandscape, showPlaylist) {
@@ -249,7 +253,7 @@ internal fun VideoDetailPage(
     val commentsPage = detailTabs.lastIndex
     val pagerState = rememberPagerState(pageCount = { detailTabs.size })
     var pagerAid by rememberSaveable { mutableLongStateOf(ids.aid) }
-    if (pagerAid != ids.aid) {
+    if (ids.aid > 0 && pagerAid != ids.aid) {
         SideEffect {
             pagerAid = ids.aid
             // Keep the playlist open when choosing another video in landscape.
@@ -267,40 +271,16 @@ internal fun VideoDetailPage(
     var favoriteFolders by remember(aidKey) { mutableStateOf(emptyList<VideoFavoriteFolder>()) }
     var originalFavoriteFolderIds by remember(aidKey) { mutableStateOf(emptySet<Long>()) }
     var selectedFavoriteFolderIds by remember(aidKey) { mutableStateOf(emptySet<Long>()) }
-    var shareSheetVisible by remember(aidKey) { mutableStateOf(false) }
-    var teamSheetVisible by remember(aidKey) { mutableStateOf(false) }
+    var shareUrl by remember(aidKey) { mutableStateOf<String?>(null) }
     var unfollowMid by remember(aidKey) { mutableStateOf<Long?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
-    val clipboardManager = remember(context) {
-        context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    }
-    val shareUrl = remember(detail, ids) { detail?.let { buildVideoShareUrl(ids) } }
 
-    val displayedDetail = remember(detail, detailPlaceholder) {
-        if (detail == null || detailPlaceholder == null) return@remember detail
-
-        val owner = detail.owner
-        val previousOwner = detailPlaceholder.owner
-        val displayedOwner = if (
-            owner != null && previousOwner != null && owner.mid > 0L && owner.mid == previousOwner.mid
-        ) {
-            owner.copy(
-                fansText = owner.fansText ?: previousOwner.fansText,
-                arcCountText = owner.arcCountText ?: previousOwner.arcCountText,
-                face = owner.face ?: previousOwner.face
-            )
-        } else {
-            owner
-        }
-        detail.copy(
-            owner = displayedOwner,
-            stat = detail.stat ?: detailPlaceholder.stat,
-            pubTs = detail.pubTs ?: detailPlaceholder.pubTs,
-            desc = detail.desc.ifBlank { detailPlaceholder.desc },
-            tags = detail.tags.ifEmpty { detailPlaceholder.tags }
-        )
+    if (pageActive && extras != null) {
+        val authorMid = detail?.takeIf { it.staffs.isEmpty() }?.owner?.mid
+        LaunchedEffect(extras, authorMid) { extras.load(authorMid, viewer) }
+        if (infoExpanded) LaunchedEffect(extras) { extras.loadTags() }
     }
-    val replyCount = displayedDetail?.stat?.reply
+    val replyCount = detail?.stat?.reply
     val detailTabBadges = remember(detailTabs, replyCount) {
         val badge = replyCount?.takeIf(String::isNotBlank)?.let { compactCount(it) }
         List(detailTabs.size) { page -> if (page == commentsPage) badge else null }
@@ -318,16 +298,14 @@ internal fun VideoDetailPage(
             }
         }
     }
-    val onOpenTeamMember: (VideoStaff) -> Unit = { member ->
-        teamSheetVisible = false
-        onOpenSpace(SpaceRoute(mid = member.mid, name = member.name, fromViewAid = aidKey))
-    }
 
     val summary: @Composable (Modifier) -> Unit = { modifier ->
         VideoSummarySection(
             modifier = modifier,
             isLandscape = isLandscape,
-            detail = displayedDetail,
+            detail = detail,
+            extras = extras,
+            previousOwner = detailPlaceholder?.owner,
             ids = ids,
             loading = detailLoading,
             error = detailError,
@@ -338,13 +316,13 @@ internal fun VideoDetailPage(
             onOpenComments = { scope.launch { pagerState.animateScrollToPage(commentsPage) } },
             onOpenSpace = onOpenSpace,
             onSearchTag = onSearchTag,
-            onOpenTeam = { teamSheetVisible = true },
-            onOpenTeamMember = onOpenTeamMember,
+            pageActive = pageActive,
+            onRetryTeam = onRetryTeam,
             onDownloadClick = onDownloadClick,
             onToggleLike = onToggleLike,
             onToggleDislike = onToggleDislike,
             onFollowClick = onFollowClick,
-            isSelf = isSelf,
+            viewer = viewer,
             onOpenCoinPicker = {
                 if (!isLoggedIn()) {
                     context.showAppToast("请先登录")
@@ -371,11 +349,8 @@ internal fun VideoDetailPage(
                 }
             },
             onOpenShare = {
-                if (shareUrl == null) {
-                    context.showAppToast("视频链接无效")
-                } else {
-                    shareSheetVisible = true
-                }
+                shareUrl = detail?.let { buildVideoShareUrl(ids) }
+                if (shareUrl == null) context.showAppToast("视频链接无效")
             }
         )
     }
@@ -422,8 +397,9 @@ internal fun VideoDetailPage(
             ) { page ->
                 when (page) {
                     0 -> RelatedVideoList(
-                        detail = detail,
-                        loading = detailLoading,
+                        relates = extras?.related ?: detail?.relates.orEmpty(),
+                        hasTeam = !detail?.staffs.isNullOrEmpty(),
+                        loading = if (extras != null) extras.related == null else detailLoading,
                         error = detailError,
                         connectionFailed = detailConnectionFailed,
                         state = detailListState,
@@ -437,7 +413,7 @@ internal fun VideoDetailPage(
                             if (!detailConnectionFailed) {
                                 item(key = "summary", contentType = "summary") { summary(itemModifier) }
                             }
-                            if (detail != null && !detailLoading && detailError.isNullOrBlank()) {
+                            if (detail != null && (!detailLoading || extras != null) && detailError.isNullOrBlank()) {
                                 playlistEntries(
                                     detail = detail,
                                     curCid = curCid,
@@ -452,8 +428,10 @@ internal fun VideoDetailPage(
 
                     commentsPage -> {
                         CommentPanel(
-                            subject = commentSubject,
-                            isActive = pagerState.currentPage == page,
+                            subject = remember(aid, commentSource) {
+                                if (aid > 0 && commentSource != null) CommentSubjectTool.video(aid, commentSource) else null
+                            },
+                            isActive = pageActive && pagerState.currentPage == page,
                             onOpenSpace = onOpenSpace,
                             onSeekTo = onSeekTo,
                             modifier = Modifier.fillMaxSize(),
@@ -486,12 +464,13 @@ internal fun VideoDetailPage(
 
         when (val activeSheet = sheet) {
             null -> if (hasQueue && paneOverlay == null && pagerState.currentPage == 0) {
-                WatchLaterQueueButton(expanded = false) { sheet = DetailSheet.WatchLater }
+                WatchLaterQueueButton(queueLabel.orEmpty(), expanded = false) { sheet = DetailSheet.WatchLater }
             }
-            DetailSheet.WatchLater -> WatchLaterQueuePanel(
+            DetailSheet.WatchLater -> if (queueState != null) WatchLaterQueuePanel(
                 queueState = queueState,
                 onDismiss = { sheet = null },
                 onLoadMore = onLoadMoreWatchLater,
+                onToggleOrder = onToggleQueueOrder,
                 onSelect = onSelectWatchLater
             )
             is DetailSheet.Season -> DetailSelectionPanel(
@@ -564,38 +543,24 @@ internal fun VideoDetailPage(
         )
     }
 
-    if (shareSheetVisible && detail != null && shareUrl != null) {
+    if (detail != null) shareUrl?.let { url ->
+        val title = remember(detail.title) { formatShareTitle(detail.title) }
         ShareSheet(
-            title = formatShareTitle(detail.title),
-            url = shareUrl,
-            onDismiss = { shareSheetVisible = false },
+            title = title,
+            url = url,
+            onDismiss = { shareUrl = null },
             onShare = { channel ->
                 if (channel == ShareChannel.COPY_LINK) {
-                    clipboardManager.setPrimaryClip(ClipData.newPlainText("video_link", shareUrl))
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("video_link", url))
                     context.showAppToast("链接已复制")
-                    shareSheetVisible = false
+                    shareUrl = null
+                } else if (launchShareTarget(context, channel, title, url)) {
+                    shareUrl = null
                 } else {
-                    val launched = launchShareTarget(context, channel, formatShareTitle(detail.title), shareUrl)
-                    if (!launched) {
-                        context.showAppToast("未安装对应应用")
-                    } else {
-                        shareSheetVisible = false
-                    }
+                    context.showAppToast("未安装对应应用")
                 }
             }
-        )
-    }
-
-    val team = displayedDetail?.staffs.orEmpty()
-    if (teamSheetVisible && team.isNotEmpty()) {
-        VideoTeamSheet(
-            members = team,
-            followingByMid = actionState.followingByMid,
-            followBusyMids = actionState.followBusyMids,
-            isSelf = isSelf,
-            onOpenMember = onOpenTeamMember,
-            onFollowClick = onFollowClick,
-            onDismiss = { teamSheetVisible = false }
         )
     }
 
@@ -623,9 +588,37 @@ internal fun VideoDetailPage(
     }
 }
 
+internal class VideoExtras(private val web: WebVideoDetails, val aid: Long) {
+    var counts by mutableStateOf<WebVideoDetails.OwnerCounts?>(null)
+        private set
+    var followedBy by mutableStateOf<Boolean?>(null)
+        private set
+    var related by mutableStateOf<List<VideoRelate>?>(null)
+        private set
+    var tags by mutableStateOf<List<String>?>(null)
+        private set
+
+    suspend fun load(authorMid: Long?, viewer: Long) = coroutineScope {
+        if (related == null) launch { related = web.related(aid) }
+        if (authorMid != null) {
+            if (counts == null) launch { counts = web.ownerCounts(authorMid) }
+            if (viewer > 0 && viewer != authorMid) loadFollowedBy(authorMid)
+        }
+    }
+
+    suspend fun loadFollowedBy(mid: Long) {
+        if (followedBy == null) followedBy = web.ownerFollowsViewer(mid)
+    }
+
+    suspend fun loadTags() {
+        if (tags == null) tags = web.tags(aid)
+    }
+}
+
 @Composable
 private fun RelatedVideoList(
-    detail: VideoDetail?,
+    relates: List<VideoRelate>,
+    hasTeam: Boolean,
     loading: Boolean,
     error: String?,
     connectionFailed: Boolean,
@@ -639,8 +632,7 @@ private fun RelatedVideoList(
 ) {
     val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
     val showTwoColumns = isTablet && !isLandscape
-    val relates = detail?.relates.orEmpty()
-    val topPadding = if (detail?.staffs.isNullOrEmpty()) horizontalPad else 0.dp
+    val topPadding = if (hasTeam) 0.dp else horizontalPad
     val relateItemMod = Modifier.padding(horizontal = cardHorizontalPad)
     val rowSpacing = 6.dp
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -758,8 +750,8 @@ private fun PlaylistPage(
     detail: VideoDetail?,
     season: VideoSeason?,
     ids: ResolvedVideoIds,
-    loadSeasonPublishTimes: suspend (Long, Long) -> Map<Long, Long>,
-    loadPageCovers: suspend (Long) -> Map<Long, String>,
+    loadSeasonPublishTimes: (suspend (Long, Long) -> Map<Long, Long>)?,
+    loadPageCovers: (suspend (Long) -> Map<Long, String>)?,
     onAddToWatchLater: (Long) -> Unit,
     onOpenEpisode: (VideoTarget) -> Unit,
     onSwitchPage: (Long) -> Unit,
@@ -794,6 +786,8 @@ private fun PlaylistPage(
 @Composable
 private fun VideoSummarySection(
     detail: VideoDetail?,
+    extras: VideoExtras?,
+    previousOwner: VideoOwner?,
     loading: Boolean,
     error: String?,
     connectionFailed: Boolean,
@@ -804,10 +798,10 @@ private fun VideoSummarySection(
     onToggleInfo: () -> Unit,
     onOpenSpace: (SpaceRoute) -> Unit,
     onSearchTag: (String) -> Unit,
-    onOpenTeam: () -> Unit,
-    onOpenTeamMember: (VideoStaff) -> Unit,
+    pageActive: Boolean,
+    onRetryTeam: () -> Unit,
     onFollowClick: (Long) -> Unit,
-    isSelf: (Long) -> Boolean,
+    viewer: Long,
     onDownloadClick: () -> Unit,
     actionState: VideoActionUiState,
     onToggleLike: () -> Unit,
@@ -845,30 +839,41 @@ private fun VideoSummarySection(
                 verticalArrangement = if (isLandscape) Arrangement.SpaceBetween else Arrangement.spacedBy(12.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val openProfile: (Long, String) -> Unit = { mid, name ->
+                        onOpenSpace(SpaceRoute(
+                            mid = mid,
+                            name = name.takeIf(String::isNotBlank),
+                            fromViewAid = ids.aid.takeIf { it > 0L }
+                        ))
+                    }
                     if (detail.staffs.isNotEmpty()) {
                         key(ids.aid) {
                             VideoTeamPreview(
                                 members = detail.staffs,
                                 followingByMid = actionState.followingByMid,
                                 followBusyMids = actionState.followBusyMids,
-                                isSelf = isSelf,
-                                onOpenTeam = onOpenTeam,
-                                onOpenMember = onOpenTeamMember,
+                                viewer = viewer,
+                                owner = detail.owner,
+                                extras = extras,
+                                pageActive = pageActive,
+                                onRetryTeam = onRetryTeam.takeIf { actionState.failedTeamMids.isNotEmpty() },
+                                onOpenMember = openProfile,
                                 onFollowClick = onFollowClick
                             )
                         }
                     } else {
                         detail.owner?.let { owner ->
-                            val spaceRoute = detail.toSpaceRouteOrNull(ids.aid.takeIf { it > 0L })
                             OwnerRow(
                                 owner = owner,
-                                showStatsSkeleton = loading,
-                                onClick = spaceRoute?.let { route ->
-                                    { onOpenSpace(route) }
+                                extras = extras,
+                                previousOwner = previousOwner,
+                                loading = loading,
+                                onClick = if (owner.mid <= 0 && owner.name.isBlank()) null else {
+                                    { openProfile(owner.mid, owner.name) }
                                 },
                                 following = actionState.followingByMid[owner.mid] ?: owner.isFollowing,
                                 followBusy = owner.mid in actionState.followBusyMids,
-                                onFollowClick = if (loading || isSelf(owner.mid)) null else {
+                                onFollowClick = if (loading || (viewer > 0L && owner.mid == viewer)) null else {
                                     { onFollowClick(owner.mid) }
                                 }
                             )
@@ -876,6 +881,7 @@ private fun VideoSummarySection(
                     }
                     VideoInfoBlock(
                         detail = detail,
+                        extras = extras,
                         ids = ids,
                         infoExpanded = infoExpanded,
                         onToggleInfo = onToggleInfo,
@@ -893,13 +899,18 @@ private fun VideoSummarySection(
 @Composable
 private fun OwnerRow(
     owner: VideoOwner,
+    extras: VideoExtras?,
+    previousOwner: VideoOwner?,
+    loading: Boolean,
     modifier: Modifier = Modifier,
-    showStatsSkeleton: Boolean = false,
     onClick: (() -> Unit)? = null,
     following: Boolean = false,
     followBusy: Boolean = false,
     onFollowClick: (() -> Unit)? = null
 ) {
+    val counts = extras?.counts
+    val stats = previousOwner?.takeIf { it.mid > 0 && it.mid == owner.mid } ?: owner
+    val showStatsSkeleton = counts == null && (loading || extras != null)
     val rowModifier = if (onClick != null) {
         modifier
             .fillMaxWidth()
@@ -914,7 +925,7 @@ private fun OwnerRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         AvatarImage(
-            url = owner.face,
+            url = owner.face ?: stats.face,
             contentDescription = owner.name,
             modifier = Modifier.size(40.dp)
         )
@@ -929,17 +940,19 @@ private fun OwnerRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            // Keep the centered name in place while the statistics load.
             Row(
+                modifier = Modifier.height(videoDetailLineHeight(MaterialTheme.typography.bodySmall)),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OwnerStatText(
-                    value = owner.fansText,
+                    value = counts?.fans ?: stats.fansText,
                     showSkeleton = showStatsSkeleton,
                     skeletonWidth = 52.dp
                 )
                 OwnerStatText(
-                    value = owner.arcCountText,
+                    value = counts?.videos ?: stats.arcCountText,
                     showSkeleton = showStatsSkeleton,
                     skeletonWidth = 44.dp
                 )
@@ -948,7 +961,7 @@ private fun OwnerRow(
         if (onFollowClick != null) {
             FollowButton(
                 following = following,
-                followedBy = owner.isFollowedBy,
+                followedBy = extras?.followedBy ?: stats.isFollowedBy,
                 busy = followBusy,
                 onClick = onFollowClick
             )
@@ -988,7 +1001,7 @@ internal fun FollowButton(
         } else {
             PaddingValues(0.dp)
         },
-        modifier = if (compactName == null) Modifier.height(32.dp) else Modifier.size(32.dp)
+        modifier = if (compactName == null) Modifier.height(32.dp) else TeamFollowButtonModifier
     ) {
         if (compactName == null) {
             Text(text = text, style = MaterialTheme.typography.labelMedium)
@@ -996,7 +1009,7 @@ internal fun FollowButton(
             Icon(
                 imageVector = if (following) MaterialSymbols.OutlinedFilled.Check else MaterialSymbols.Outlined.Add,
                 contentDescription = "$text $compactName",
-                modifier = Modifier.size(18.dp)
+                modifier = TeamFollowIconModifier
             )
         }
     }
@@ -1013,26 +1026,22 @@ private fun OwnerStatText(
         Text(
             text = text,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     } else if (showSkeleton) {
-        OwnerStatSkeleton(width = skeletonWidth)
+        SkeletonBlock(
+            modifier = Modifier.width(skeletonWidth).height(14.dp),
+            shape = MaterialTheme.shapes.extraSmall
+        )
     }
-}
-
-@Composable
-private fun OwnerStatSkeleton(width: Dp) {
-    SkeletonBlock(
-        modifier = Modifier
-            .width(width)
-            .height(14.dp),
-        shape = MaterialTheme.shapes.extraSmall
-    )
 }
 
 @Composable
 private fun VideoInfoBlock(
     detail: VideoDetail,
+    extras: VideoExtras?,
     ids: ResolvedVideoIds,
     infoExpanded: Boolean,
     onToggleInfo: () -> Unit,
@@ -1096,6 +1105,7 @@ private fun VideoInfoBlock(
         AnimatedVisibility(visible = infoExpanded) {
             VideoInfoPanel(
                 detail = detail,
+                tags = extras?.tags ?: detail.tags,
                 ids = ids,
                 onSearchTag = onSearchTag,
                 modifier = Modifier.padding(top = 12.dp)
@@ -1116,9 +1126,9 @@ private fun VideoMetaRow(
     val pubTs = detail.pubTs
     if (stat == null && pubTs == null && !showSkeleton) return
     FlowRow(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().heightIn(min = videoDetailLineHeight(MaterialTheme.typography.labelMedium)),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
     ) {
         MetaItem(
             icon = MaterialSymbols.Outlined.Play_circle,
@@ -1141,7 +1151,7 @@ private fun VideoMetaRow(
         )
         if (pubTs != null) {
             Text(
-                text = formatPubTime(pubTs),
+                text = remember(pubTs) { formatPubTime(pubTs) },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1205,6 +1215,7 @@ private fun MetaSkeleton(width: Dp) {
 @Composable
 private fun VideoInfoPanel(
     detail: VideoDetail,
+    tags: List<String>,
     ids: ResolvedVideoIds,
     onSearchTag: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -1233,14 +1244,14 @@ private fun VideoInfoPanel(
             }
         }
 
-        if (detail.tags.isNotEmpty()) {
+        if (tags.isNotEmpty()) {
             InfoSection(label = "标签") {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    detail.tags.forEach { tag ->
+                    tags.forEach { tag ->
                         SoftChip(text = tag, onClick = { onSearchTag(tag) })
                     }
                 }
@@ -1315,7 +1326,7 @@ private fun ActionCapsule(
         ActionItem(
             icon = if (state.liked) MaterialSymbols.OutlinedFilled.SymbolOutlinedFilledThumbup else MaterialSymbols.Outlined.SymbolOutlinedThumbup,
             label = "点赞",
-            value = stat?.like?.let { compactCount(adjustedCount(it, state.likeCountDelta)) } ?: "-",
+            value = actionCount(stat?.like, state.likeCountDelta),
             selected = state.liked,
             enabled = state.initialized && !state.likeBusy,
             onClick = onToggleLike,
@@ -1332,7 +1343,7 @@ private fun ActionCapsule(
         ActionItem(
             icon = AppIcons.Coin,
             label = "投币",
-            value = stat?.coin?.let { compactCount(adjustedCount(it, state.coinCountDelta)) } ?: "-",
+            value = actionCount(stat?.coin, state.coinCountDelta),
             selected = coinSelected,
             enabled = state.initialized && !state.coinBusy,
             iconContainerColor = coinContainerColor,
@@ -1343,7 +1354,7 @@ private fun ActionCapsule(
         ActionItem(
             icon = if (state.favorited) MaterialSymbols.OutlinedFilled.SymbolOutlinedFilledStar else MaterialSymbols.Outlined.SymbolOutlinedStar,
             label = "收藏",
-            value = stat?.fav?.let { compactCount(adjustedCount(it, state.favoriteCountDelta)) } ?: "-",
+            value = actionCount(stat?.fav, state.favoriteCountDelta),
             selected = state.favorited,
             enabled = state.initialized && !state.favoriteLoading && !state.favoriteSaving,
             onClick = onOpenFavoritePicker,
@@ -1352,7 +1363,7 @@ private fun ActionCapsule(
         ActionItem(
             icon = MaterialSymbols.Outlined.Open_in_new,
             label = "分享",
-            value = stat?.share?.let(::compactCount) ?: "-",
+            value = actionCount(stat?.share),
             onClick = onOpenShare,
             modifier = Modifier.weight(1f)
         )
@@ -1536,13 +1547,12 @@ private fun CoinAmountOption(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         modifier = modifier
             .height(84.dp)
             .clickable(
                 enabled = enabled,
-                interactionSource = interactionSource,
+                interactionSource = null,
                 indication = null,
                 onClick = onClick
             ),
@@ -1625,13 +1635,12 @@ private fun FavoriteFolderSheet(
                     key = { it.id }
                 ) { folder ->
                     val selected = folder.id in selectedFolderIds
-                    val interactionSource = remember { MutableInteractionSource() }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(
                                 enabled = !saving,
-                                interactionSource = interactionSource,
+                                interactionSource = null,
                                 indication = null
                             ) { onSelectFolder(folder.id, !selected) }
                             .padding(horizontal = 24.dp, vertical = 14.dp),
@@ -1789,11 +1798,10 @@ private fun ShareChannelItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
     Column(
         modifier = modifier
             .clickable(
-                interactionSource = interactionSource,
+                interactionSource = null,
                 indication = null,
                 onClick = onClick
             )
@@ -1849,39 +1857,33 @@ private fun launchShareTarget(
 ): Boolean {
     val packageName = channel.packageName ?: return false
 
-    fun buildIntent(action: String, componentClassName: String? = null): Intent {
-        return Intent(action).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, title)
-            putExtra(Intent.EXTRA_TEXT, "$title\n$url")
-            if (componentClassName != null) {
-                component = ComponentName(packageName, componentClassName)
-            } else {
-                setPackage(packageName)
-            }
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, title)
+        putExtra(Intent.EXTRA_TEXT, "$title\n$url")
+        if (channel.componentClassName != null) {
+            component = ComponentName(packageName, channel.componentClassName)
+        } else {
+            setPackage(packageName)
         }
     }
-
-    val intents = listOf(buildIntent(Intent.ACTION_SEND, channel.componentClassName))
-
-    for (intent in intents) {
-        try {
-            context.startActivity(intent)
-            return true
-        } catch (_: ActivityNotFoundException) {
-            // No compatible share target is installed.
-        } catch (_: SecurityException) {
-            // The target does not expose its share entry point.
-        }
+    return try {
+        context.startActivity(intent)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
     }
-    return false
 }
 
-private fun adjustedCount(value: String, delta: Int): String {
-    if (delta == 0) return value
-    return value.toLongOrNull()
-        ?.let { (it + delta).coerceAtLeast(0L).toString() }
-        ?: value
+@Composable
+private fun actionCount(value: String?, delta: Int = 0): String = remember(value, delta) {
+    when {
+        value == null -> "-"
+        delta == 0 -> compactCount(value)
+        else -> value.toLongOrNull()?.let { compactCount((it + delta).coerceAtLeast(0L)) } ?: value
+    }
 }
 
 @Composable
@@ -1955,13 +1957,16 @@ private fun DetailEntryRow(
     }
 }
 
+private val WatchLaterQueueState.listLabel get() = if (spaceOwner == null) "稍后再看列表" else "播放列表"
+
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun BoxScope.WatchLaterQueueButton(
+    listLabel: String,
     expanded: Boolean,
     onClick: () -> Unit
 ) {
-    val label = if (expanded) "收起稍后再看列表" else "展开稍后再看列表"
+    val label = if (expanded) "收起$listLabel" else "展开$listLabel"
     Box(Modifier.align(Alignment.CenterEnd)) {
         TooltipBox(
             positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
@@ -1990,25 +1995,39 @@ private fun BoxScope.WatchLaterQueueButton(
 }
 
 @Composable
-private fun WatchLaterQueuePanel(
+internal fun WatchLaterQueuePanel(
     queueState: State<WatchLaterQueueState?>,
     onDismiss: () -> Unit,
-    onLoadMore: () -> Unit,
+    onToggleOrder: () -> Unit,
+    onLoadMore: (Boolean) -> Unit,
     onSelect: (Int) -> Unit
 ) {
     val queue = queueState.value ?: return
-    val suffix = if (queue.hasMore) "+" else ""
+    val count = when {
+        !queue.hasMore && !queue.hasPrevious -> queue.items.size.toString()
+        (queue.total ?: 0) > queue.items.size -> queue.total.toString()
+        else -> "${queue.items.size}+"
+    }
     DetailSelectionPanel(
-        title = "稍后再看 · ${queue.index + 1}/${queue.items.size}$suffix",
+        title = queue.title,
+        titleSuffix = "（${count}个视频）",
+        titleAction = { VideoOrderButton(ascending = !queue.oldestFirst, onClick = onToggleOrder) },
         onDismiss = onDismiss,
         showTitle = true,
-        overlay = { dismiss -> WatchLaterQueueButton(expanded = true, onClick = dismiss) },
+        overlay = { dismiss -> WatchLaterQueueButton(queue.listLabel, expanded = true, onClick = dismiss) },
         containerColor = MaterialTheme.colorScheme.background
     ) { close ->
         WatchLaterSheetContent(
             queue = queue,
             onLoadMore = onLoadMore,
-            onSelect = { index -> close { onSelect(index) } }
+            onSelect = { index, selected ->
+                close {
+                    // Prepending a page during the sheet animation may shift every index.
+                    val items = queueState.value?.items ?: return@close
+                    val position = if (items.getOrNull(index) === selected) index else items.indexOfFirst { it === selected }
+                    if (position >= 0) onSelect(position)
+                }
+            }
         )
     }
 }
@@ -2016,41 +2035,32 @@ private fun WatchLaterQueuePanel(
 @Composable
 private fun WatchLaterSheetContent(
     queue: WatchLaterQueueState,
-    onLoadMore: () -> Unit,
-    onSelect: (Int) -> Unit
+    onLoadMore: (Boolean) -> Unit,
+    onSelect: (Int, VideoQueueItem) -> Unit
 ) {
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = queue.index)
-    DetailSelectionList(state = listState, selectedIndex = queue.index) { cardWidth ->
-        itemsIndexed(queue.items, key = { _, video -> video.key }) { index, video ->
-            SelectionVideoCard(
-                title = video.title,
-                coverUrl = video.cover,
-                durationText = remember(video.durationSec) { video.durationSec?.let { formatDuration(it * 1000L) } },
-                cardWidth = cardWidth,
-                selected = index == queue.index,
-                onClick = { onSelect(index) }
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    video.ownerName?.let { name ->
-                        Text(
-                            text = name,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    VideoCardStatistics(video.viewText, video.danmakuText, onAddToWatchLater = null)
+    val selectedIndex = queue.index + if (queue.previousFailed) 1 else 0
+    val listState = key(queue.oldestFirst) { rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex) }
+    DetailSelectionList(state = listState, selectedIndex = selectedIndex) { cardWidth ->
+        if (queue.previousFailed) {
+            item(key = "previous_retry", contentType = "retry") {
+                TextButton(onClick = { onLoadMore(true) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("加载失败，点击重试")
                 }
             }
         }
+        itemsIndexed(queue.items, key = { _, video -> video.queueAid }) { index, video ->
+            if (index == 0 && !queue.sorting && queue.hasPrevious && !queue.loadingPrevious && !queue.previousFailed) {
+                LaunchedEffect(video.queueAid) { onLoadMore(true) }
+            }
+            QueueVideoCard(video, cardWidth, selected = index == queue.index) { onSelect(index, video) }
+        }
         if (queue.hasMore) {
-            item(key = "watch_later_more") {
+            item(key = "watch_later_more", contentType = "more") {
                 Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                     if (queue.loadFailed) {
-                        TextButton(onClick = onLoadMore) { Text("加载失败，点击重试") }
+                        TextButton(onClick = { onLoadMore(false) }) { Text("加载失败，点击重试") }
                     } else {
-                        if (!queue.loading) LaunchedEffect(queue.items.size) { onLoadMore() }
+                        if (!queue.loading && !queue.sorting) LaunchedEffect(queue.items.size) { onLoadMore(false) }
                         CircularProgressIndicator(modifier = Modifier.size(24.dp))
                     }
                 }
@@ -2060,18 +2070,49 @@ private fun WatchLaterSheetContent(
 }
 
 @Composable
+private fun QueueVideoCard(video: VideoQueueItem, cardWidth: Dp, selected: Boolean, onClick: () -> Unit) {
+    SelectionVideoCard(
+        title = video.title,
+        coverUrl = video.cover,
+        durationText = remember(video.durationSec) { video.durationSec?.takeIf { it > 0 }?.let(::formatVideoSeconds) },
+        cardWidth = cardWidth,
+        selected = selected,
+        onClick = onClick
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            val subtitle = if (video is SpaceVideo) video.publishTimeText else video.ownerName
+            subtitle?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            VideoCardStatistics(
+                if (video is SpaceVideo) remember(video.viewText) { compactCount(video.viewText) } else video.viewText,
+                if (video is SpaceVideo) remember(video.danmakuText) { video.danmakuText?.let(::compactCount) }
+                else video.danmakuText,
+                onAddToWatchLater = null
+            )
+        }
+    }
+}
+
+@Composable
 private fun SeasonSheetContent(
     season: VideoSeason,
     ids: ResolvedVideoIds,
     currentPubTs: Long?,
-    loadPublishTimes: suspend (Long, Long) -> Map<Long, Long>,
+    loadPublishTimes: (suspend (Long, Long) -> Map<Long, Long>)?,
     onAddToWatchLater: (Long) -> Unit,
     onOpenEpisode: (VideoTarget) -> Unit
 ) {
-    val selectedIndex = season.sheetItemIndex(ids)
+    val selectedIndex = remember(season, ids) { season.sheetItemIndex(ids) }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex ?: 0)
     var publishTimes by remember(season.id) { mutableStateOf(emptyMap<Long, Long>()) }
-    LaunchedEffect(ids.aid, season.id) {
+    if (loadPublishTimes != null) LaunchedEffect(ids.aid, season.id) {
         if (ids.aid > 0L && season.id > 0L && publishTimes.isEmpty()) {
             publishTimes = loadPublishTimes(ids.aid, season.id)
         }
@@ -2154,7 +2195,7 @@ private fun PageSheetContent(
     curCid: Long?,
     aid: Long,
     pubTs: Long?,
-    loadCovers: suspend (Long) -> Map<Long, String>,
+    loadCovers: (suspend (Long) -> Map<Long, String>)?,
     onSwitchPage: (Long) -> Unit
 ) {
     val selectedIndex = remember(pages, curCid) {
@@ -2164,9 +2205,7 @@ private fun PageSheetContent(
     // Parts belong to one video; the API provides its publication time, not a date per part.
     val publishTimeText = remember(pubTs) { pubTs?.takeIf { it > 0L }?.let(::formatPubTime) }
     var covers by remember(aid) { mutableStateOf(emptyMap<Long, String>()) }
-    LaunchedEffect(aid) {
-        covers = loadCovers(aid)
-    }
+    if (loadCovers != null) LaunchedEffect(aid) { covers = loadCovers(aid) }
 
     DetailSelectionList(
         state = listState,
@@ -2192,14 +2231,14 @@ private fun PageSheetContent(
         ) { index, page ->
             val title = remember(index, page.part) { buildPageTitle(index, page.part) }
             val durationText = remember(page.durationSec) {
-                page.durationSec.takeIf { it > 0L }?.let { formatDuration(it * 1000) }
+                page.durationSec.takeIf { it > 0L }?.let(::formatVideoSeconds)
             }
             PageSheetRow(
                 title = title,
                 durationText = durationText,
                 cardWidth = cardWidth,
                 publishTimeText = publishTimeText,
-                coverUrl = covers[page.cid],
+                coverUrl = page.cover ?: covers[page.cid],
                 selected = page.cid == curCid,
                 onClick = {
                     if (page.cid != curCid) {
@@ -2371,81 +2410,13 @@ private fun RelateRow(
     )
 }
 
-@Composable
-internal fun QualityOptionItem(
-    option: QualityOption,
-    isSelected: Boolean,
-    onClick: (() -> Unit)? = null
-) {
-    val rowMod = if (onClick != null) {
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-    } else {
-        Modifier.fillMaxWidth()
-    }
-    Row(
-        modifier = rowMod.padding(12.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = option.description,
-                    style = MaterialTheme.typography.bodyLarge
-                )
-                if (option.needVip) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = MaterialTheme.shapes.extraSmall
-                    ) {
-                        Text(
-                            text = "大会员",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-            option.limit?.message?.let { msg ->
-                Text(
-                    text = msg,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
-        }
-        if (isSelected) {
-            Icon(
-                imageVector = MaterialSymbols.OutlinedFilled.Check,
-                contentDescription = "已选择",
-                tint = MaterialTheme.colorScheme.primary
-            )
-        }
-    }
-}
-
 private fun seasonEntryText(
     season: VideoSeason,
     curCid: Long?
 ): Pair<String, String> {
-    var total = 0
-    var curIdx = -1
-    season.sections.forEach { section ->
-        if (curIdx < 0 && curCid != null) {
-            val index = section.eps.indexOfFirst { it.cid == curCid }
-            if (index >= 0) curIdx = total + index
-        }
-        total += section.eps.size
-    }
-    return "合集 · ${season.title}" to if (curIdx >= 0) {
-        "${curIdx + 1}/$total"
-    } else {
-        "共 $total 个"
-    }
+    val total = season.episodeCount
+    val number = curCid?.let(season::episodeNumber)
+    return "合集 · ${season.title}" to if (number != null) "$number/$total" else "共 $total 个"
 }
 
 private fun buildPageTitle(index: Int, part: String): String {
@@ -2455,18 +2426,6 @@ private fun buildPageTitle(index: Int, part: String): String {
 private fun formatPubTime(ts: Long): String {
     return DateFormat.format("yyyy-MM-dd HH:mm", ts * 1000).toString()
 }
-
-private fun VideoDetail.toSpaceRouteOrNull(fromViewAid: Long?): SpaceRoute? {
-    val owner = owner ?: return null
-    if (owner.mid <= 0L && owner.name.isBlank()) return null
-    return SpaceRoute(
-        mid = owner.mid,
-        name = owner.name.takeIf(String::isNotBlank),
-        from = SpaceRouteTool.FROM_DEFAULT,
-        fromViewAid = fromViewAid
-    )
-}
-
 
 private suspend fun LazyListState.animateContinuouslyToTop() {
     if (!canScrollBackward) return

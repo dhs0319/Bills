@@ -4,8 +4,8 @@ import android.net.Uri
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
-import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
+import com.dhs0319.bills.core.navigation.billsPage
 import com.dhs0319.bills.feature.listen.detail.ListenDetailScreen
 
 const val LISTEN_DETAIL_ROUTE = "listen_detail"
@@ -27,7 +27,7 @@ fun NavController.navigateToListenDetail(
 fun NavGraphBuilder.listenDetailScreen(
     onBack: () -> Unit
 ) {
-    composable(
+    billsPage(
         route = "$LISTEN_DETAIL_ROUTE/{oid}/{itemType}/{subId}/{title}/{author}/{cover}",
         arguments = listOf(
             navArgument("oid") { type = NavType.LongType },

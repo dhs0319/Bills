@@ -52,6 +52,7 @@ fun VideoTarget.previewDetail(season: VideoSeason? = null): VideoDetail? {
     return VideoDetail(
         title = title ?: "视频详情",
         cover = cover,
+        coverFromHint = cover != null,
         owner = ownerName?.let { name ->
             VideoOwner(
                 mid = src.ownerMidHint ?: 0L,

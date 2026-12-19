@@ -95,17 +95,17 @@ data class WatchLaterItem(
     val key: String,
     val aid: Long,
     val cardType: Int,
-    val title: String,
-    val cover: String?,
-    val ownerName: String?,
-    val viewText: String?,
-    val danmakuText: String?,
-    val durationSec: Long?,
+    override val title: String,
+    override val cover: String?,
+    override val ownerName: String?,
+    override val viewText: String?,
+    override val danmakuText: String?,
+    override val durationSec: Long?,
     val progressSec: Long?,
     val addedAtSec: Long,
     val badge: String?,
-    val target: VideoTarget?
-) {
+    override val target: VideoTarget?
+) : VideoQueueItem {
     val isOpenable: Boolean
         get() = target != null
 

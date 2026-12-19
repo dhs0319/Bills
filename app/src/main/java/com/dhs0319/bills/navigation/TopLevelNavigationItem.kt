@@ -1,7 +1,6 @@
 package com.dhs0319.bills.navigation
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +18,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.dhs0319.bills.core.designsystem.theme.LocalAnimations
 
 @Composable
 internal fun TopLevelNavigationItem(
@@ -30,7 +30,7 @@ internal fun TopLevelNavigationItem(
 ) {
     val indicatorAlpha = animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
-        animationSpec = tween(durationMillis = 220),
+        animationSpec = LocalAnimations.current.mediumSpec,
         label = "top level menu selection"
     )
     val indicatorColor = MaterialTheme.colorScheme.secondaryContainer

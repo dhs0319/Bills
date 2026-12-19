@@ -54,7 +54,7 @@ import com.dhs0319.bills.core.model.LiveRoute
 import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.feature.comment.component.CommentRichText
-import com.dhs0319.bills.feature.dynamic.component.DynamicStatsRow
+import com.dhs0319.bills.core.designsystem.component.DynamicStatsRow
 
 @Composable
 fun DynamicFeed(
@@ -382,7 +382,7 @@ private fun DynamicBodyContent(item: DynamicItem, onOpenContent: () -> Unit) {
             }
             DynamicMediaCard(
                 title = body.title,
-                subTitle = body.subTitle,
+                subTitle = body.coverTexts.firstOrNull(),
                 cover = body.cover,
                 badge = body.badge
             )

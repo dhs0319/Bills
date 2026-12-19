@@ -1,9 +1,10 @@
 package com.dhs0319.bills.feature.settings.navigation
 
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
-import androidx.navigation.compose.composable
+import com.dhs0319.bills.core.navigation.billsPage
 import com.dhs0319.bills.feature.settings.SettingsScreen
 import com.dhs0319.bills.feature.settings.about.AboutScreen
 import com.dhs0319.bills.feature.settings.appearance.AppearanceSettingsScreen
@@ -32,7 +33,7 @@ const val HOME_INTEREST_ROUTE = "home/interest"
 fun NavGraphBuilder.settingsScreen(
     navController: NavHostController
 ) {
-    composable(SETTINGS_ROUTE) {
+    billsPage(SETTINGS_ROUTE) {
         SettingsScreen(
             onBack = { navController.popBackStack() },
             onNavigateToAppearance = { navController.navigate(APPEARANCE_ROUTE) },
@@ -47,53 +48,54 @@ fun NavGraphBuilder.settingsScreen(
         )
     }
 
-    composable(APPEARANCE_ROUTE) {
+    billsPage(APPEARANCE_ROUTE) {
         AppearanceSettingsScreen(onBack = { navController.popBackStack() })
     }
 
-    composable(PERFORMANCE_ROUTE) {
+    billsPage(PERFORMANCE_ROUTE) {
         PerformanceSettingsScreen(onBack = { navController.popBackStack() })
     }
 
-    composable(OTHER_SETTINGS_ROUTE) {
+    billsPage(OTHER_SETTINGS_ROUTE) {
         OtherSettingsScreen(onBack = { navController.popBackStack() })
     }
 
-    composable(AUDIO_VIDEO_ROUTE) {
+    billsPage(AUDIO_VIDEO_ROUTE) {
         AudioVideoSettingsScreen(onBack = { navController.popBackStack() })
     }
 
-    composable(DANMAKU_SETTINGS_ROUTE) {
+    billsPage(DANMAKU_SETTINGS_ROUTE) {
         DanmakuSettingsScreen(onBack = { navController.popBackStack() })
     }
 
-    composable(INTERACTION_ROUTE) {
+    billsPage(INTERACTION_ROUTE) {
         InteractionSettingsScreen(onBack = { navController.popBackStack() })
     }
 
-    composable(PRIVACY_ROUTE) {
+    billsPage(PRIVACY_ROUTE) {
         PrivacySettingsScreen(onBack = { navController.popBackStack() })
     }
 
-    composable(FEED_SETTINGS_ROUTE) {
+    billsPage(FEED_SETTINGS_ROUTE) {
         FeedSettingsScreen(
             onBack = { navController.popBackStack() },
             onNavigateToInterest = { navController.navigate(HOME_INTEREST_ROUTE) }
         )
     }
 
-    composable(ERROR_LOG_ROUTE) {
+    billsPage(ERROR_LOG_ROUTE) {
         ErrorLogScreen(onBack = { navController.popBackStack() })
     }
 
-    composable(ABOUT_ROUTE) {
+    billsPage(ABOUT_ROUTE) {
         val context = LocalContext.current
-        val pm = context.packageManager
-        val info = pm.getPackageInfo(context.packageName, 0)
+        val versionName = remember(context) {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "unknown"
+        }
         AboutScreen(
             onBack = { navController.popBackStack() },
             onNavigateToErrorLog = { navController.navigate(ERROR_LOG_ROUTE) },
-            versionName = info.versionName ?: "unknown"
+            versionName = versionName
         )
     }
 }

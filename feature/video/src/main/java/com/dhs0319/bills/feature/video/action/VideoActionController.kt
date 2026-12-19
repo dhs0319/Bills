@@ -4,7 +4,9 @@ import androidx.compose.runtime.Immutable
 import com.dhs0319.bills.core.model.VideoDetail
 import com.dhs0319.bills.core.video.VideoActionRepository
 import com.dhs0319.bills.core.video.VideoFavoriteFolder
+import com.dhs0319.bills.core.video.WebVideoDetails
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -20,6 +22,7 @@ internal data class VideoActionUiState(
     val favorited: Boolean = false,
     val userCoinCount: Int = 0,
     val followingByMid: Map<Long, Boolean> = emptyMap(),
+    val failedTeamMids: List<Long> = emptyList(),
     val likeCountDelta: Int = 0,
     val coinCountDelta: Int = 0,
     val favoriteCountDelta: Int = 0,
@@ -39,9 +42,11 @@ internal data class VideoActionUiState(
  */
 internal class VideoActionController(
     private val repository: VideoActionRepository,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val web: WebVideoDetails
 ) {
     private val mutableState = MutableStateFlow(VideoActionUiState())
+    private var teamJob: Job? = null
     val state: StateFlow<VideoActionUiState> = mutableState
 
     fun sync(aid: Long, detail: VideoDetail?, detailLoading: Boolean) {
@@ -49,8 +54,11 @@ internal class VideoActionController(
         val current = mutableState.value
         if (current.aid == aid && (current.initialized || !detailLoaded)) return
 
+        teamJob?.cancel()
+        val viewer = repository.currentMid()
+        val pending = if (detailLoaded) detail.webTeamMids(viewer) else emptyList()
         val followingByMid = buildMap {
-            detail?.staffs?.forEach { member ->
+            if (pending.isEmpty()) detail?.staffs?.forEach { member ->
                 if (member.mid > 0L) put(member.mid, member.isFollowing)
             }
             detail?.owner?.let { owner ->
@@ -69,6 +77,18 @@ internal class VideoActionController(
                 userCoinCount = detail?.userCoinCount ?: 0,
                 followingByMid = followingByMid
             )
+        }
+        if (pending.isNotEmpty()) loadTeamFollowing(aid, viewer, pending)
+    }
+
+    private fun loadTeamFollowing(aid: Long, viewer: Long, mids: List<Long>) {
+        teamJob = scope.launch {
+            val result = web.teamFollowing(viewer, mids)
+            if (repository.currentMid() != viewer) return@launch
+            updateForAid(aid) { state ->
+                if (result == null) state.copy(failedTeamMids = mids)
+                else state.copy(followingByMid = result + state.followingByMid)
+            }
         }
     }
 
@@ -138,10 +158,17 @@ internal class VideoActionController(
         }
     }
 
+    fun retryTeamFollowing() {
+        val current = mutableState.value
+        if (current.failedTeamMids.isEmpty()) return
+        mutableState.update { it.copy(failedTeamMids = emptyList()) }
+        loadTeamFollowing(current.aid, repository.currentMid(), current.failedTeamMids)
+    }
+
     fun toggleFollow(mid: Long) {
         val current = mutableState.value
-        val following = current.followingByMid[mid] ?: return
         if (!current.initialized || mid in current.followBusyMids) return
+        val following = current.followingByMid[mid] ?: return
         val nextFollowing = !following
         mutableState.update { it.copy(followBusyMids = it.followBusyMids + mid, message = null) }
         scope.launch {
@@ -283,6 +310,12 @@ internal class VideoActionController(
             if (state.aid == aid) transform(state) else state
         }
     }
+}
+
+internal fun VideoDetail?.webTeamMids(viewer: Long): List<Long> {
+    if (this == null || !needsWebExtras || viewer <= 0 || staffs.isEmpty()) return emptyList()
+    // archive/relation already supplies the uploader's follow state.
+    return staffs.mapNotNull { member -> member.mid.takeIf { it > 0 && it != owner?.mid && it != viewer } }
 }
 
 private fun Throwable.actionMessage(fallback: String): String {

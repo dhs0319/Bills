@@ -29,4 +29,7 @@ dependencies {
     implementation(project(":infra:network-grpc"))
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
+
+    testImplementation(libs.junit)
+    testImplementation("org.json:json:20240303")
 }

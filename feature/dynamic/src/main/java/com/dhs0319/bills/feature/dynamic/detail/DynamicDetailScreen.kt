@@ -51,7 +51,7 @@ import com.dhs0319.bills.core.model.DynamicImage
 import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.feature.comment.CommentPanel
 import com.dhs0319.bills.feature.comment.component.CommentRichText
-import com.dhs0319.bills.feature.dynamic.component.DynamicStatsRow
+import com.dhs0319.bills.core.designsystem.component.DynamicStatsRow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext

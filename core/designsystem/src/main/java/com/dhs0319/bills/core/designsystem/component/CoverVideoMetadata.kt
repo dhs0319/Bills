@@ -27,6 +27,7 @@ import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Menu_book
 import com.composables.icons.materialsymbols.outlined.Play_circle
 import com.composables.icons.materialsymbols.outlined.Subtitles
+import com.composables.icons.materialsymbols.outlined.Thumb_up
 import com.composables.icons.materialsymbols.outlined.Visibility
 
 private val coverMetadataBrush = Brush.verticalGradient(
@@ -109,6 +110,13 @@ fun CoverVideoMetadata(
             }
         }
         badgeText?.let { CoverTextBadge(text = it) }
+    }
+}
+
+@Composable
+fun CoverLikeCount(text: String, modifier: Modifier = Modifier) {
+    CoverMetadataBar(modifier) {
+        CoverMetric(icon = MaterialSymbols.Outlined.Thumb_up, label = "点赞", value = text)
     }
 }
 

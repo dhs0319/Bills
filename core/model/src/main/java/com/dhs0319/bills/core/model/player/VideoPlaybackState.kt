@@ -30,13 +30,16 @@ data class VideoPlaybackState(
     val videoHeight: Int = 0,
     val videoDecoderName: String? = null,
     val audioDecoderName: String? = null,
-    val hasRenderedFirstFrame: Boolean = false,
+    val renderedFrameCount: Long = 0L,
     val seekEventId: Long = 0L,
     val playerError: String? = null,
     val detailPlaceholder: VideoDetail? = null,
     val detailConnectionFailed: Boolean = false,
-    val isAudioOnly: Boolean = false
+    val isAudioOnly: Boolean = false,
+    val target: VideoTarget? = null
 ) {
+    val hasRenderedFirstFrame: Boolean get() = renderedFrameCount > 0L
+
     val playRequested: Boolean
         get() = playWhenReady && playbackState != PlaybackState.Ended && playerError == null
 }

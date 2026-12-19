@@ -45,6 +45,27 @@ fun coverThumbnailUrl(
     }
 }
 
+// Multi-image posts always use square cells. Bucket sizes to share cache entries across layouts.
+fun gridThumbnailUrl(src: String, sidePx: Int): String? {
+    val side = when (sidePx) {
+        in 1..240 -> 240
+        in 241..360 -> 360
+        in 361..480 -> 480
+        in 481..640 -> 640
+        in 641..960 -> 960
+        else -> return thumbnailUrl(src)
+    }
+    val url = src.httpsImageUrl()
+    if (!url.substringAfter("://", "").substringBefore('/').endsWith(".hdslb.com", ignoreCase = true)) {
+        return thumbnailUrl(src)
+    }
+    return url.replaceImageBody { body ->
+        val original = body.substringBefore('@')
+        if (original.endsWith(".gif", ignoreCase = true)) return thumbnailUrl(src)
+        "$original@${side}w_${side}h_1e_1c_${BILI_IMAGE_DEFAULT_Q}q.webp"
+    }
+}
+
 fun playerCoverUrl(src: String?, displayWidthPx: Int = PLAYER_COVER_MAX_WIDTH_PX): String? {
     if (src.isNullOrBlank()) return src
     val width = when (displayWidthPx) {

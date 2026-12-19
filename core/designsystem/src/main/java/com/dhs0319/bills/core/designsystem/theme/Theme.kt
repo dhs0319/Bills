@@ -3,7 +3,6 @@ package com.dhs0319.bills.core.designsystem.theme
 import android.os.Build
 import androidx.compose.animation.animateColor
 import androidx.compose.animation.core.Transition
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
@@ -84,6 +83,7 @@ fun BiliTheme(
 @Composable
 private fun animateColorScheme(target: ColorScheme): ColorScheme {
     val animations = LocalAnimations.current
+    if (!animations.enabled) return target
     val transition = updateTransition(targetState = target, label = "Theme color scheme")
 
     return target.copy(
@@ -144,7 +144,7 @@ private fun Transition<ColorScheme>.animateSchemeColor(
     label: String,
     targetValueByState: (ColorScheme) -> Color
 ): Color = animateColor(
-    transitionSpec = { tween(durationMillis = animations.medium, easing = animations.standard) },
+    transitionSpec = { animations.colorSpec },
     label = label,
     targetValueByState = { targetValueByState(it) }
 ).value

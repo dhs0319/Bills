@@ -46,7 +46,7 @@ class PlaybackReporter @Inject constructor(
         val quality = state.currentStream?.quality ?: DEFAULT_QN
         val startSec = msToSec(startPositionMs)
         val nowElapsed = SystemClock.elapsedRealtime()
-        val reportEnabled = playerSettings.state.first().playback.reportPlayback
+        val reportEnabled = playerSettings.reportPlayback.first()
         mu.withLock {
             val active = ctx
             if (
