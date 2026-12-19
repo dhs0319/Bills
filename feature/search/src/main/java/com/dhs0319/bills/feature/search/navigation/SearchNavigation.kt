@@ -4,12 +4,12 @@ import android.net.Uri
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
-import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.dhs0319.bills.core.model.LiveRoute
 import com.dhs0319.bills.core.model.SearchDefaultWord
 import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.VideoTarget
+import com.dhs0319.bills.core.navigation.billsPage
 import com.dhs0319.bills.feature.search.SearchScreen
 
 const val SEARCH_ROUTE = "search"
@@ -39,7 +39,7 @@ fun NavGraphBuilder.searchScreen(
     onOpenLive: (LiveRoute) -> Unit,
     onOpenArticle: (String, Int) -> Unit
 ) {
-    composable(
+    billsPage(
         route = "$SEARCH_ROUTE?$SEARCH_DEFAULT_SHOW_ARG={$SEARCH_DEFAULT_SHOW_ARG}" +
                 "&$SEARCH_DEFAULT_WORD_ARG={$SEARCH_DEFAULT_WORD_ARG}" +
                 "&$SEARCH_KEYWORD_ARG={$SEARCH_KEYWORD_ARG}",

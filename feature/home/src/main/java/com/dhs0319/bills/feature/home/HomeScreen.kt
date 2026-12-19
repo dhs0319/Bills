@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyLayoutScrollScope
-import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -37,6 +36,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -77,6 +77,28 @@ private val homeTopContentPadding = 4.dp
 private const val homeDefaultPage = 2
 private const val homeScrollToTopInstantThresholdViewports = 8f
 
+// Keep every tab's lane offsets outside the pager, but restore live grids only on demand.
+internal class HomeGridStates(private val saved: List<Any?> = emptyList()) {
+    private val grids = arrayOfNulls<LazyStaggeredGridState>(homeTabs.size)
+
+    operator fun get(page: Int): LazyStaggeredGridState = grids[page] ?: run {
+        val state = saved.getOrNull(page)?.let { LazyStaggeredGridState.Saver.restore(it) }
+        (state ?: LazyStaggeredGridState()).also { grids[page] = it }
+    }
+
+    companion object {
+        val saver = Saver<HomeGridStates, ArrayList<Any?>>(
+            save = { states ->
+                states.grids.mapIndexedTo(ArrayList()) { page, grid ->
+                    if (grid == null) states.saved.getOrNull(page)
+                    else with(LazyStaggeredGridState.Saver) { save(grid) }
+                }
+            },
+            restore = { HomeGridStates(it) }
+        )
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -95,11 +117,7 @@ fun HomeScreen(
 ) {
     val state = viewModel.uiState.collectAsStateWithLifecycle().value
     val pagerState = rememberPagerState(initialPage = homeDefaultPage, pageCount = { homeTabs.size })
-    val listenGridState = rememberLazyStaggeredGridState()
-    val popularGridState = rememberLazyStaggeredGridState()
-    val videoGridState = rememberLazyStaggeredGridState()
-    val liveGridState = rememberLazyStaggeredGridState()
-    val articleGridState = rememberLazyStaggeredGridState()
+    val grids = rememberSaveable(saver = HomeGridStates.saver) { HomeGridStates() }
     val scope = rememberCoroutineScope()
     var scrollToTopJob by remember { mutableStateOf<Job?>(null) }
     var listenRefreshRequest by rememberSaveable { mutableIntStateOf(0) }
@@ -151,13 +169,7 @@ fun HomeScreen(
                 profileAvatar = profileAvatar,
                 showTopActions = showTopActions,
                 onReselectTab = { page ->
-                    val gridState = when (page) {
-                        0 -> listenGridState
-                        1 -> popularGridState
-                        2 -> videoGridState
-                        3 -> liveGridState
-                        else -> articleGridState
-                    }
+                    val gridState = grids[page]
                     scrollToTopJob?.cancel()
                     scrollToTopJob = scope.launch {
                         gridState.animateToTop()
@@ -172,11 +184,12 @@ fun HomeScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) { page ->
+            val gridState = grids[page]
             when (page) {
                 0 -> ListenHomePage(
                     isActive = pagerState.currentPage == page,
                     refreshRequest = listenRefreshRequest,
-                    gridState = listenGridState,
+                    gridState = gridState,
                     onItemClick = { item ->
                         onOpenListenItem(
                             item.oid,
@@ -192,7 +205,7 @@ fun HomeScreen(
                 1 -> HomePopularPage(
                     isActive = pagerState.currentPage == page,
                     refreshRequest = popularRefreshRequest,
-                    gridState = popularGridState,
+                    gridState = gridState,
                     onOpenVideo = onOpenVideo
                 )
 
@@ -204,7 +217,7 @@ fun HomeScreen(
                     toastMessage = state.toastMessage,
                     dislikedReasons = state.dislikedReasons,
                     refreshRequest = videoRefreshRequest,
-                    gridState = videoGridState,
+                    gridState = gridState,
                     onRefresh = viewModel::refresh,
                     onLoadMore = viewModel::loadMore,
                     onOpenVideo = onOpenVideo,
@@ -218,14 +231,14 @@ fun HomeScreen(
                 3 -> HomeLivePage(
                     isActive = pagerState.currentPage == page,
                     refreshRequest = liveRefreshRequest,
-                    gridState = liveGridState,
+                    gridState = gridState,
                     onOpenLive = onOpenLive
                 )
 
                 else -> HomeArticlePage(
                     isActive = pagerState.currentPage == page,
                     refreshRequest = articleRefreshRequest,
-                    gridState = articleGridState,
+                    gridState = gridState,
                     onOpenArticle = onOpenArticle
                 )
             }

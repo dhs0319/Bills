@@ -16,7 +16,7 @@ Kotlin 源码通常在各模块的 `src/main/java/com/dhs0319/bills/` 下。先�
 | 任务 | 入口和关联代码 |
 | --- | --- |
 | 应用启动、全局初始化 | `app` 的 `BiliApplication.kt`、`AppInitializer.kt`、`MainActivity.kt`。Coil 全局加载器和图片映射器在 `BiliApplication` 注册 |
-| 路由、底栏、跨页跳转 | `app` 的 `navigation/AppNavHost.kt`、`TopLevelRoute.kt` 和各功能的 `navigation/*Navigation.kt`。视频路由在 `app` 的 `VideoNavigation.kt`。`core/navigation` 当前只导出导航依赖 |
+| 路由、底栏、跨页跳转 | `app` 的 `navigation/AppNavHost.kt`、`TopLevelRoute.kt` 和各功能的 `navigation/*Navigation.kt`。普通 Compose 页通过 `core/navigation` 的 `billsPage` 复用退场图层。视频路由在 `app` 的 `VideoNavigation.kt`，播放器和内嵌原生视图单独处理 |
 | 首页、热门、推荐列表 | `feature/home` 下的 `HomeScreen.kt`、`popular/HomePopularPage.kt`、`paging/HomePager.kt` 和 `HomeMediaGrid.kt`。数据分别看 `core/feed`、`core/popular` 等 |
 | 视频详情和播放 | `feature/video` 的 `VideoScreen.kt`、`VideoViewModel.kt`、`detail/VideoDetailPage.kt`。详情数据看 `core/video`，播放会话看 `core/playback`，播放器实现看 `infra/player` |
 | 小窗、后台播放、播放通知 | `app` 的 `playback/PlaybackHost.kt`、`PlaybackHostViewModel.kt`、`PlaybackService.kt`。同时检查 `AppNavHost.kt` 中的宿主切换 |

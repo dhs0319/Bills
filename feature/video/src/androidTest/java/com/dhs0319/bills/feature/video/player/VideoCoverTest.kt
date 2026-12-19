@@ -2,15 +2,19 @@ package com.dhs0319.bills.feature.video.player
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import coil3.ImageLoader
@@ -43,6 +47,34 @@ class VideoCoverTest {
 
     @Test fun matchingDetailUrlLoadsBeforeInteractionStateAndSkipsTheCachedThumbnail() {
         checkCover("https://i0.hdslb.com/bfs/archive/card.jpg")
+    }
+
+    @Test fun exitingCoverPassesTapsThroughBothImageAndPlayIcon() {
+        var plays = 0
+        var cards = 0
+        val active = mutableStateOf(true)
+        compose.setContent {
+            Box(Modifier.size(240.dp, 135.dp).testTag("stack")) {
+                Box(Modifier.fillMaxSize().clickable { cards++ })
+                VideoCoverOverlay(
+                    url = null, title = null, detailLoading = false, waitingForPlay = true,
+                    showCoverImage = true, showBeforeFirstFrame = false, showBuffering = false,
+                    isFull = false, interactive = active.value, onPlay = { plays++ }
+                )
+            }
+        }
+        val stack = compose.onNodeWithTag("stack")
+        stack.performTouchInput { click(center) }
+        compose.runOnIdle {
+            assertEquals(1, plays)
+            active.value = false
+        }
+        stack.performTouchInput { click(center) }
+        stack.performTouchInput { click(percentOffset(0.82f, 0.67f)) }
+        compose.runOnIdle {
+            assertEquals(1, plays)
+            assertEquals(2, cards)
+        }
     }
 
     private fun checkCover(detailUrl: String) {
@@ -79,6 +111,7 @@ class VideoCoverTest {
                         showBeforeFirstFrame = false,
                         showBuffering = false,
                         isFull = false,
+                        interactive = true,
                         onPlay = {}
                     )
                 }

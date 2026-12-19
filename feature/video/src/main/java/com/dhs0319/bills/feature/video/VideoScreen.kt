@@ -81,9 +81,11 @@ fun VideoScreen(
     onOpenDownloadCache: () -> Unit,
     onStartDownload: (VideoDownloadRequest) -> Unit,
     viewModel: VideoViewModel,
-    playbackSurfaceVisible: State<Boolean>,
+    playbackSurfaceVisible: @Composable () -> Boolean,
     ownsPlaybackSession: Boolean,
     pageActive: Boolean,
+    exiting: Boolean,
+    animated: Boolean,
     page: VideoPageViewModel,
     routeTarget: VideoTarget,
     expandWatchLaterOnOpen: Boolean = false,
@@ -154,17 +156,13 @@ fun VideoScreen(
     val loadSeasonPublishTimes = remember(viewModel) { viewModel::loadSeasonPublishTimes }
     val loadPageCovers = remember(viewModel) { viewModel::loadPageCovers }
     val downloadClick = remember { { downloadSheetOn = true } }
-    val handleBack = {
-        if (fullOn) {
-            isFull = false
-        } else if (!viewModel.popPage()) {
-            onBack()
-        } else {
-            Unit
-        }
+    val handleBack: () -> Unit = {
+        if (fullOn) isFull = false
+        else if (!canInteract || !viewModel.popPage()) onBack()
     }
 
-    if (canInteract) BackHandler(onBack = handleBack)
+    // Register as soon as this route is on top, even while the playback session is opening.
+    BackHandler(enabled = pageActive, onBack = handleBack)
 
     if (audioOnly && (isFull || showPlaybackSettings)) {
         SideEffect {
@@ -222,6 +220,8 @@ fun VideoScreen(
         isExpandedWidth = isExpandedWidth,
         playerOnly = fullOn,
         audioOnly = audioOnly,
+        exiting = exiting,
+        animated = animated,
         player = { modifier ->
             Box(modifier) {
                 if (showPlayer && audioOnly) {
@@ -239,6 +239,7 @@ fun VideoScreen(
                 } else if (showPlayer) {
                     VideoPlayerPane(
                         playbackSurfaceVisible = playbackSurfaceVisible,
+                        canInteract = canInteract,
                         modifier = Modifier.fillMaxSize(),
                         viewModel = viewModel,
                         state = videoState,

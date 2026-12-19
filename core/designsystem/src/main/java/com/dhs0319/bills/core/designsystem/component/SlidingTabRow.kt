@@ -93,12 +93,12 @@ fun SlidingTabRow(
     val indicatorPosition = position ?: run {
         val animatedPosition = animateFloatAsState(
             targetValue = selectedIndex.coerceIn(tabs.indices).toFloat(),
-            animationSpec = tween(durationMillis = animations.medium, easing = animations.standard),
+            animationSpec = animations.mediumSpec,
             label = "Tab indicator position"
         )
         remember(animatedPosition) { { animatedPosition.value } }
     }
-    val trailingPosition = rememberTabIndicatorTail(indicatorPosition, animations.medium)
+    val trailingPosition = if (animations.enabled) rememberTabIndicatorTail(indicatorPosition, animations.medium) else null
     val geometry = remember { TabIndicatorGeometry() }
     val indicatorColor = MaterialTheme.colorScheme.primary
     val scrollModifier = if (layout == SlidingTabLayout.Content) {
@@ -131,13 +131,11 @@ fun SlidingTabRow(
                 // These state reads invalidate drawing only, never text composition or measurement.
                 val lastTabIndex = bounds.size / 2 - 1
                 val head = indicatorPosition().coerceIn(0f, lastTabIndex.toFloat())
-                val tail = if (animations.medium <= 1) head else {
-                    trailingPosition.value.coerceIn(0f, lastTabIndex.toFloat())
-                }
-                val fraction = head - floor(head)
-                val stretch = if (animations.medium <= 1) 0f else {
+                val tail = trailingPosition?.value?.coerceIn(0f, lastTabIndex.toFloat()) ?: head
+                val stretch = if (animations.enabled) {
+                    val fraction = head - floor(head)
                     (0.24 * sin(PI * fraction).let { it * it }).toFloat()
-                }
+                } else 0f
                 val indicatorHeight = 3.dp.toPx()
                 val left = bounds.edgeAt(min(head - stretch, tail), end = false)
                 val right = bounds.edgeAt(max(head + stretch, tail), end = true)
@@ -291,8 +289,7 @@ private fun FloatArray.edgeAt(position: Float, end: Boolean): Float {
 /** A single frame loop follows a moving target, without restarting an animation on every pager frame. */
 @Composable
 private fun rememberTabIndicatorTail(position: () -> Float, durationMillis: Int): State<Float> {
-    val enabled = durationMillis > 1
-    val tail = remember(position, enabled) {
+    val tail = remember(position) {
         mutableFloatStateOf(Snapshot.withoutReadObservation { position() })
     }
     val springSpec = remember(durationMillis) {
@@ -303,9 +300,7 @@ private fun rememberTabIndicatorTail(position: () -> Float, durationMillis: Int)
             visibilityThreshold = TailPositionThreshold
         )
     }
-    LaunchedEffect(position, springSpec, enabled) {
-        if (!enabled) return@LaunchedEffect
-
+    LaunchedEffect(position, springSpec) {
         val durationScale = coroutineContext[MotionDurationScale]
         coroutineScope {
             var follower: Job? = null

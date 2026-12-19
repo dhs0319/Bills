@@ -30,6 +30,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core:navigation"))
     implementation(project(":core:space"))
     implementation(project(":core:auth"))
     implementation(project(":core:dynamic"))
@@ -47,7 +48,6 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.hilt.navigation.compose)
-    implementation(libs.navigation.compose)
 
     implementation(libs.coil.compose)
 

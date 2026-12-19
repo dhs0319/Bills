@@ -26,6 +26,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core:navigation"))
     implementation(project(":core:model"))
     implementation(project(":core:listen"))
     implementation(project(":core:playback"))
@@ -43,7 +44,6 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.hilt.navigation.compose)
-    implementation(libs.navigation.compose)
 
     implementation(libs.coil.compose)
 }

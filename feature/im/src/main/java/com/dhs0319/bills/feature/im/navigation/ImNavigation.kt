@@ -7,6 +7,7 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.dhs0319.bills.core.model.ImSessionItem
+import com.dhs0319.bills.core.navigation.billsPage
 import com.dhs0319.bills.feature.im.conversation.ImConversationScreen
 import com.dhs0319.bills.feature.im.feed.MsgFeedScreen
 import com.dhs0319.bills.feature.im.followers.NewFollowersScreen
@@ -37,7 +38,7 @@ fun NavGraphBuilder.imNewFollowersScreen(
     onBack: () -> Unit,
     onOpenSpace: (SpaceRoute) -> Unit
 ) {
-    composable(route = IM_NEW_FOLLOWERS_ROUTE) {
+    billsPage(route = IM_NEW_FOLLOWERS_ROUTE) {
         NewFollowersScreen(
             onBack = onBack,
             onOpenSpace = onOpenSpace
@@ -56,7 +57,7 @@ fun NavGraphBuilder.imReceivedLikesScreen(
     onOpenDynamicDetail: (String) -> Unit,
     onOpenLiveDetail: (LiveRoute) -> Unit
 ) {
-    composable(route = IM_RECEIVED_LIKES_ROUTE) {
+    billsPage(route = IM_RECEIVED_LIKES_ROUTE) {
         ReceivedLikesScreen(
             onBack = onBack,
             onOpenSpace = onOpenSpace,
@@ -122,7 +123,7 @@ fun NavGraphBuilder.imMsgFeedScreen(
     onOpenDynamicDetail: (String) -> Unit = {},
     onOpenLiveDetail: (LiveRoute) -> Unit = {}
 ) {
-    composable(route = IM_MSG_FEED_ROUTE) {
+    billsPage(route = IM_MSG_FEED_ROUTE) {
         MsgFeedScreen(
             onBack = onBack,
             onOpenSpace = onOpenSpace,

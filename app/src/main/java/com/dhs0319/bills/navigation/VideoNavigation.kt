@@ -31,6 +31,7 @@ import com.dhs0319.bills.core.model.VideoResumePosition
 import com.dhs0319.bills.core.model.VideoSrc
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.model.VideoTargetTool
+import com.dhs0319.bills.core.navigation.LocalPageStack
 import com.dhs0319.bills.feature.video.VideoScreen
 import com.dhs0319.bills.feature.video.VideoPageViewModel
 import com.dhs0319.bills.feature.video.VideoViewModel
@@ -84,7 +85,6 @@ fun NavController.navigateToVideo(
 fun NavGraphBuilder.videoScreen(
     exitFade: State<FiniteAnimationSpec<Float>>,
     navController: NavController,
-    currentEntry: State<NavBackStackEntry?>,
     videoViewModel: VideoViewModel,
     playbackHostViewModel: PlaybackHostViewModel,
     onBack: () -> Unit,
@@ -117,20 +117,19 @@ fun NavGraphBuilder.videoScreen(
             }
         }
 
-        val ownsSession = playbackHostViewModel.videoSessionEntryId == entry.id
-        val surfaceVisible = rememberPlaybackSurfaceVisible(exitFade.value)
-        val ownedSurfaceVisible = remember(entry, surfaceVisible) {
-            derivedStateOf { playbackHostViewModel.videoSessionEntryId == entry.id && surfaceVisible.value }
-        }
+        val pages = LocalPageStack.current
         VideoScreen(
-            playbackSurfaceVisible = ownedSurfaceVisible,
-            ownsPlaybackSession = ownsSession,
-            pageActive = currentEntry.value === entry,
+            // Only the session owner can mount a player. Cover-only pages need no surface animation.
+            playbackSurfaceVisible = { isPlaybackSurfaceVisible(exitFade.value) },
+            ownsPlaybackSession = playbackHostViewModel.videoSessionEntryId == entry.id,
+            pageActive = pages.current === entry,
+            exiting = pages.isExiting(entry),
+            animated = pages.animated,
             page = page,
             routeTarget = routeTarget,
             expandWatchLaterOnOpen = entry.savedStateHandle[VIDEO_EXPAND_WATCH_LATER_KEY] ?: false,
-            onBack = onBack,
-            onGoHome = onGoHome,
+            onBack = { if (navController.currentBackStackEntry === entry) onBack() },
+            onGoHome = { if (navController.currentBackStackEntry === entry) onGoHome() },
             onOpenSpace = { route ->
                 if (navController.currentBackStackEntry === entry) {
                     entry.savedStateHandle[VIDEO_RESUME_PLAYBACK_KEY] = videoViewModel.pause(page)
@@ -171,14 +170,14 @@ internal fun ObserveActiveVideoEntry(
 // SurfaceViews cannot follow the page alpha. Keep the frame while the previous page is
 // being composed, then remove both surfaces when the detail page is halfway faded out.
 @Composable
-internal fun AnimatedVisibilityScope.rememberPlaybackSurfaceVisible(
+internal fun AnimatedVisibilityScope.isPlaybackSurfaceVisible(
     exitFade: FiniteAnimationSpec<Float>
-): State<Boolean> {
+): Boolean {
     val pageAlpha = transition.animateFloat(
         transitionSpec = { if (targetState == EnterExitState.PostExit) exitFade else snap() },
         label = "Video detail exit opacity"
     ) { if (it == EnterExitState.PostExit) 0f else 1f }
-    return remember(pageAlpha) { derivedStateOf { pageAlpha.value > 0.5f } }
+    return remember(pageAlpha) { derivedStateOf { pageAlpha.value > 0.5f } }.value
 }
 
 private const val VIDEO_EXPAND_WATCH_LATER_KEY = "video_expand_watch_later"

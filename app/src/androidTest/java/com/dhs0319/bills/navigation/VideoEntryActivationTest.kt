@@ -2,6 +2,7 @@ package com.dhs0319.bills.navigation
 
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
+import androidx.compose.animation.EnterTransition
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
@@ -12,6 +13,10 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.dhs0319.bills.core.designsystem.theme.AnimationSpeed
+import com.dhs0319.bills.core.designsystem.theme.TransitionStyle
+import com.dhs0319.bills.core.designsystem.theme.buildNavTransitions
+import com.dhs0319.bills.core.designsystem.theme.createAnimations
 import com.dhs0319.bills.core.model.StreamPlaybackTarget
 import com.dhs0319.bills.core.model.VideoTarget
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,18 +72,29 @@ class VideoEntryActivationTest {
     @Test
     fun poppingSpaceNormallyReactivatesVideoWithSecondVideoStillInMiniPlayer() {
         openSpaceAndSecondVideo(keepSecondVideo = true)
+        compose.mainClock.autoAdvance = false
         compose.runOnIdle { navController.popBackStack() }
-
+        compose.mainClock.advanceTimeBy(96)
+        compose.runOnIdle { assertTrue(activations.isEmpty()) }
+        compose.mainClock.advanceTimeBy(112)
         compose.runOnIdle {
             assertEquals("firstVideo", navController.currentDestination?.route)
             assertEquals(listOf(true), activations)
         }
+        compose.mainClock.autoAdvance = true
     }
 
     private fun openSpaceAndSecondVideo(keepSecondVideo: Boolean) {
+        val transitions = buildNavTransitions(TransitionStyle.SHARED_AXIS_Z, createAnimations(AnimationSpeed.NORMAL))
         compose.setContent {
             navController = rememberNavController()
-            NavHost(navController, startDestination = "firstVideo") {
+            NavHost(
+                navController, startDestination = "firstVideo",
+                enterTransition = { transitions.enter },
+                exitTransition = { transitions.exit(this) },
+                popEnterTransition = { EnterTransition.None },
+                popExitTransition = { transitions.popExit }
+            ) {
                 composable("firstVideo") { entry ->
                     ObserveActiveVideoEntry(entry, navController, currentTarget) { activations += it }
                     Box(Modifier.fillMaxSize().testTag("firstVideo"))

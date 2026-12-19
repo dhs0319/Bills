@@ -2,9 +2,8 @@ package com.dhs0319.bills.navigation
 
 import android.content.res.Configuration
 import android.os.Bundle
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
@@ -49,13 +48,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.Stable
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -81,23 +79,21 @@ import androidx.compose.ui.semantics.Role
 import com.dhs0319.bills.core.designsystem.theme.LocalTopLevelNavSpace
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.os.bundleOf
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation.NavBackStackEntry
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlinedfilled.Search
 import com.dhs0319.bills.core.designsystem.component.roundScreenSafePadding
 import com.dhs0319.bills.core.designsystem.component.AvatarImage
+import com.dhs0319.bills.core.designsystem.theme.LocalAnimations
 import com.dhs0319.bills.core.designsystem.theme.ThemeConfig
 import com.dhs0319.bills.core.designsystem.theme.ThemeMode
 import com.dhs0319.bills.core.designsystem.theme.buildNavTransitions
@@ -109,6 +105,9 @@ import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.SearchDefaultWord
 import com.dhs0319.bills.core.model.StreamPlaybackTarget
 import com.dhs0319.bills.core.model.VideoTarget
+import com.dhs0319.bills.core.navigation.LocalPageStack
+import com.dhs0319.bills.core.navigation.NavigationContainer
+import com.dhs0319.bills.core.navigation.billsPage
 
 import com.dhs0319.bills.core.model.WebLinkTarget
 import com.dhs0319.bills.feature.dynamic.DynamicScreen
@@ -163,6 +162,7 @@ import com.dhs0319.bills.feature.user.UserViewModel
 import com.dhs0319.bills.feature.video.VideoViewModel
 import com.dhs0319.bills.playback.PlaybackHost
 import com.dhs0319.bills.playback.PlaybackHostViewModel
+import kotlin.math.abs
 import kotlin.math.sqrt
 
 private const val MAIN_ROUTE = "main"
@@ -170,8 +170,7 @@ private const val PENDING_CONVERSATION_KEY = "pending_conversation"
 private val topLevelNavEdgePadding = 4.dp
 private val topLevelNavGap = 8.dp
 private val topLevelNavScrollThreshold = 72.dp
-private const val topLevelNavAnimationDurationMillis = 220
-private const val floatingNavSelectionDurationMillis = 140
+
 @Composable
 fun AppNavHost(
     themeConfig: ThemeConfig = ThemeConfig(),
@@ -179,7 +178,6 @@ fun AppNavHost(
     onAppLinkConsumed: () -> Unit = {}
 ) {
     val rootNavController = rememberNavController()
-    val currentEntry = rootNavController.currentBackStackEntryAsState()
     val navigationViewModel: AppNavigationViewModel = hiltViewModel()
     val openLogin: () -> Unit = {
         rootNavController.navigate(SMS_LOGIN_ROUTE) { launchSingleTop = true }
@@ -239,7 +237,6 @@ fun AppNavHost(
     val playbackHostViewModel: PlaybackHostViewModel = hiltViewModel()
     val videoViewModel: VideoViewModel = hiltViewModel()
     val liveViewModel: LiveViewModel = hiltViewModel()
-    val hostMode = playbackHostViewModel.hostMode
     val dismissPlaybackHost = playbackHostViewModel::minimize
     val goHomeFromVideo: () -> Unit = {
         dismissPlaybackHost()
@@ -285,11 +282,9 @@ fun AppNavHost(
         playbackHostViewModel.minimize()
         rootNavController.navigateToDynamicDetail(opusId, opusType)
     }
-    val transitions = remember(themeConfig.transitionStyle, themeConfig.animationSpeed) {
-        buildNavTransitions<NavBackStackEntry>(
-            themeConfig.transitionStyle,
-            themeConfig.animationSpeed
-        )
+    val motion = LocalAnimations.current
+    val transitions = remember(themeConfig.transitionStyle, motion) {
+        buildNavTransitions(themeConfig.transitionStyle, motion)
     }
 
     val exitFade = rememberUpdatedState(transitions.exitFade)
@@ -309,17 +304,17 @@ fun AppNavHost(
         onAppLinkConsumed()
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    NavigationContainer(rootNavController, animated = transitions.enter != EnterTransition.None) {
         NavHost(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(roundSafePadding),
             navController = rootNavController,
             startDestination = MAIN_ROUTE,
-            enterTransition = { transitions.enter(this) },
+            enterTransition = { transitions.enter },
             exitTransition = { transitions.exit(this) },
-            popEnterTransition = { transitions.popEnter(this) },
-            popExitTransition = { transitions.popExit(this) }
+            popEnterTransition = { EnterTransition.None },
+            popExitTransition = { transitions.popExit }
         ) {
             composable(MAIN_ROUTE) {
                 MainTabsScaffold(
@@ -357,7 +352,6 @@ fun AppNavHost(
             videoScreen(
                 exitFade = exitFade,
                 navController = rootNavController,
-                currentEntry = currentEntry,
                 videoViewModel = videoViewModel,
                 playbackHostViewModel = playbackHostViewModel,
                 onBack = {
@@ -435,7 +429,7 @@ fun AppNavHost(
                 },
                 onLogin = openLogin
             )
-            composable(HOME_INTEREST_ROUTE) {
+            billsPage(HOME_INTEREST_ROUTE) {
                 InterestScreen(
                     onBack = { rootNavController.popBackStack() },
                     onLogin = openLogin
@@ -516,14 +510,16 @@ fun AppNavHost(
             )
         }
 
-        val onDetailPage by remember(rootNavController) {
+        val pages = LocalPageStack.current
+        val onDetailPage = remember(pages) {
             derivedStateOf {
-                val route = currentEntry.value?.destination?.route
-                route?.substringBefore('?') == VIDEO_ROUTE || route?.startsWith("$LISTEN_DETAIL_ROUTE/") == true
+                val route = pages.current?.destination?.route
+                route == VIDEO_ROUTE || route?.startsWith("$VIDEO_ROUTE?") == true ||
+                    route?.startsWith("$LISTEN_DETAIL_ROUTE/") == true
             }
         }
         PlaybackHost(
-            mode = hostMode,
+            liveEnter = transitions.enter,
             onDetailPage = onDetailPage,
             audioModifier = Modifier.padding(roundSafePadding),
             onOpenListen = { target ->
@@ -604,15 +600,16 @@ private fun MainTabsScaffold(
     val unreadBadges = remember(dynamicUnreadBadge, messageUnreadBadge) {
         TopLevelUnreadBadges(dynamic = dynamicUnreadBadge, message = messageUnreadBadge)
     }
-    LifecycleStartEffect(messageUnreadViewModel) {
+    // A quick pop followed by another push never needs to restart badge polling.
+    LifecycleResumeEffect(messageUnreadViewModel) {
         messageUnreadViewModel.setActive(true)
-        onStopOrDispose { messageUnreadViewModel.setActive(false) }
+        onPauseOrDispose { messageUnreadViewModel.setActive(false) }
     }
     val isDynamicSelected = currentTab == TopLevelRoute.DYNAMIC
-    LifecycleStartEffect(dynamicUnreadViewModel, isDynamicSelected) {
+    LifecycleResumeEffect(dynamicUnreadViewModel, isDynamicSelected) {
         dynamicUnreadViewModel.setActive(!isDynamicSelected)
         if (isDynamicSelected) dynamicUnreadViewModel.dismissBadge()
-        onStopOrDispose { dynamicUnreadViewModel.setActive(false) }
+        onPauseOrDispose { dynamicUnreadViewModel.setActive(false) }
     }
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -630,29 +627,36 @@ private fun MainTabsScaffold(
     val settingsViewModel: SettingsViewModel = hiltViewModel()
     val fixBottomBar by settingsViewModel.fixBottomBar.collectAsStateWithLifecycle()
     val useBottomMenu by settingsViewModel.useBottomMenu.collectAsStateWithLifecycle()
-    val navVisibilityController = rememberTopLevelNavVisibilityController(fixBottomBar)
-    // Keep the measured portrait menu height available when returning from landscape.
-    var topLevelNavSpace by remember(useBottomMenu) { mutableStateOf(0.dp) }
+    val thresholdPx = with(density) { topLevelNavScrollThreshold.toPx() }
+    val navScroll = if (fixBottomBar) null else rememberSaveable(
+        thresholdPx,
+        saver = Saver(
+            save = { it.hidden },
+            restore = { TopLevelNavScrollConnection(thresholdPx, initiallyHidden = it) }
+        )
+    ) {
+        TopLevelNavScrollConnection(thresholdPx)
+    }
+    // Restore the measured height before the returning grid's first layout pass.
+    var menuHeightDp by rememberSaveable(useBottomMenu) { mutableFloatStateOf(0f) }
     // A rotation changes the layout immediately; only menu visibility changes should animate.
-    val bottomContentPadding = key(isLandscape) {
-        animateDpAsState(
-            targetValue = if (!isLandscape && useBottomMenu && !navVisibilityController.hidden) {
-                topLevelNavSpace
-            } else {
-                0.dp
-            },
-            animationSpec = tween(durationMillis = topLevelNavAnimationDurationMillis),
-            label = "bottom menu content padding"
+    val hiddenFraction = if (isLandscape) null else {
+        animateFloatAsState(
+            targetValue = if (navScroll?.hidden == true) 1f else 0f,
+            animationSpec = LocalAnimations.current.mediumSpec,
+            label = "bottom navigation visibility"
         )
     }
-    // Read the animation in layout, without recomposing the entire tab scaffold each frame.
-    val contentPadding = remember(bottomContentPadding) {
-        object : PaddingValues {
+    // The menu and the space it occupies follow the same animation, read in layout and drawing.
+    val menuPadding = remember(hiddenFraction, useBottomMenu) {
+        if (hiddenFraction == null || !useBottomMenu) return@remember Modifier
+        val padding = object : PaddingValues {
             override fun calculateLeftPadding(layoutDirection: LayoutDirection) = 0.dp
             override fun calculateTopPadding() = 0.dp
             override fun calculateRightPadding(layoutDirection: LayoutDirection) = 0.dp
-            override fun calculateBottomPadding() = bottomContentPadding.value
+            override fun calculateBottomPadding() = menuHeightDp.dp * (1f - hiddenFraction.value)
         }
+        Modifier.padding(padding).consumeWindowInsets(padding)
     }
 
     val tabContent: @Composable () -> Unit = {
@@ -718,7 +722,7 @@ private fun MainTabsScaffold(
                     }
                 )
             )
-            .then(if (isLandscape) Modifier else Modifier.nestedScroll(navVisibilityController.connection))
+            .then(if (isLandscape || navScroll == null) Modifier else Modifier.nestedScroll(navScroll))
     ) {
         if (isLandscape) {
             TopLevelSideNavigation(
@@ -735,39 +739,37 @@ private fun MainTabsScaffold(
                 .fillMaxHeight()
         ) {
             CompositionLocalProvider(
-                LocalTopLevelNavSpace provides if (!isLandscape && !useBottomMenu) topLevelNavSpace else 0.dp
+                LocalTopLevelNavSpace provides if (!isLandscape && !useBottomMenu) menuHeightDp.dp else 0.dp
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(contentPadding)
-                        .consumeWindowInsets(contentPadding)
+                        .then(menuPadding)
                         .clipToBounds()
                 ) {
                     tabContent()
                 }
             }
-            if (!isLandscape) {
+            if (hiddenFraction != null) {
+                val menuModifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .zIndex(1f)
+                    .onSizeChanged { menuHeightDp = with(density) { it.height.toDp().value } }
+                    .graphicsLayer { translationY = size.height * hiddenFraction.value }
                 if (useBottomMenu) {
                     TopLevelBottomNavigation(
-                        modifier = Modifier.align(Alignment.BottomCenter).zIndex(1f),
+                        modifier = menuModifier,
                         currentTab = currentTab,
                         unreadBadges = unreadBadges,
-                        hidden = navVisibilityController.hidden,
-                        onTabChange = selectTab,
-                        onHeightChanged = { topLevelNavSpace = it }
+                        onTabChange = selectTab
                     )
                 } else {
                     TopLevelFloatingNavigation(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .zIndex(1f),
+                        modifier = menuModifier,
                         currentTab = currentTab,
                         unreadBadges = unreadBadges,
-                        visibilityController = navVisibilityController,
                         onTabChange = selectTab,
-                        onNavigateToSearch = onNavigateToSearch,
-                        onHeightChanged = { topLevelNavSpace = it }
+                        onNavigateToSearch = onNavigateToSearch
                     )
                 }
             }
@@ -861,7 +863,7 @@ private fun TopLevelSideNavigationItem(
     val contentColor = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant
     val indicatorAlpha = animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
-        animationSpec = tween(durationMillis = topLevelNavAnimationDurationMillis),
+        animationSpec = LocalAnimations.current.mediumSpec,
         label = "side menu selection"
     )
     Row(
@@ -870,7 +872,8 @@ private fun TopLevelSideNavigationItem(
             .heightIn(min = 48.dp)
             .clip(MaterialTheme.shapes.large)
             .drawBehind {
-                drawRect(color = colors.secondaryContainer, alpha = indicatorAlpha.value)
+                val alpha = indicatorAlpha.value
+                if (alpha > 0f) drawRect(color = colors.secondaryContainer, alpha = alpha)
             }
             .selectable(selected = selected, role = Role.Tab, onClick = onClick)
             .padding(8.dp),
@@ -901,38 +904,22 @@ private fun TopLevelFloatingNavigation(
     modifier: Modifier = Modifier,
     currentTab: TopLevelRoute,
     unreadBadges: TopLevelUnreadBadges,
-    visibilityController: TopLevelNavVisibilityController,
     onTabChange: (TopLevelRoute) -> Unit,
-    onNavigateToSearch: () -> Unit,
-    onHeightChanged: (Dp) -> Unit = {}
+    onNavigateToSearch: () -> Unit
 ) {
     val useWideLayout = LocalConfiguration.current.screenWidthDp >= 600
     val containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.95f)
     val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
     val containerBorder = remember(borderColor) { BorderStroke(1.dp, borderColor) }
-    val density = LocalDensity.current
-    var hiddenDistancePx by remember { mutableFloatStateOf(0f) }
-    val animatedOffsetPx by animateFloatAsState(
-        targetValue = if (visibilityController.hidden) hiddenDistancePx else 0f,
-        animationSpec = tween(durationMillis = topLevelNavAnimationDurationMillis),
-        label = "top level nav offset"
-    )
-    val animatedModifier = modifier
-        .onSizeChanged { size ->
-            hiddenDistancePx = size.height.toFloat()
-            onHeightChanged(with(density) { size.height.toDp() })
-        }
-        .graphicsLayer {
-            translationY = animatedOffsetPx
-        }
+    val menuModifier = modifier
         .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
         .padding(bottom = topLevelNavEdgePadding)
 
     Row(
         modifier = if (useWideLayout) {
-            animatedModifier.fillMaxWidth(2f / 3f)
+            menuModifier.fillMaxWidth(2f / 3f)
         } else {
-            animatedModifier.widthIn(max = 312.dp)
+            menuModifier.widthIn(max = 312.dp)
         },
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1001,7 +988,7 @@ private fun TopLevelFloatingNavigationItem(
     val unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant
     val selectionProgress = animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
-        animationSpec = tween(durationMillis = floatingNavSelectionDurationMillis),
+        animationSpec = LocalAnimations.current.shortSpec,
         label = "floating nav selection"
     )
     // Read the animation in drawing for the background, vector icon and label.
@@ -1060,59 +1047,25 @@ private fun TopLevelFloatingNavigationItem(
     }
 }
 
-@Stable
-private class TopLevelNavVisibilityController(
-    thresholdPx: Float,
-    initialHidden: Boolean = false,
-    private val fixBottomBar: Boolean = false
-) {
-    private val triggerThresholdPx = thresholdPx
+internal class TopLevelNavScrollConnection(
+    private val thresholdPx: Float,
+    initiallyHidden: Boolean = false
+) : NestedScrollConnection {
     private var accumulatedScroll = 0f
-
-    var hidden by mutableStateOf(initialHidden)
+    var hidden by mutableStateOf(initiallyHidden)
         private set
 
-    val connection = object : NestedScrollConnection {
-        @Suppress("SameReturnValue")
-        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-            if (fixBottomBar) return Offset.Zero
-            if (source != NestedScrollSource.UserInput) return Offset.Zero
-            if (available.y == 0f) return Offset.Zero
-            if (kotlin.math.abs(available.y) < kotlin.math.abs(available.x)) return Offset.Zero
-            updateVisibility(available.y)
-            return Offset.Zero
-        }
-    }
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        val dy = available.y
+        if (source != NestedScrollSource.UserInput || dy == 0f || abs(dy) < abs(available.x)) return Offset.Zero
 
-    private fun updateVisibility(deltaY: Float) {
-        if (deltaY == 0f) return
-        if ((deltaY < 0f && accumulatedScroll > 0f) || (deltaY > 0f && accumulatedScroll < 0f)) {
+        // Count only consecutive movement towards the opposite visibility state.
+        val hide = dy < 0f
+        accumulatedScroll = if (hide == hidden) 0f else accumulatedScroll + abs(dy)
+        if (accumulatedScroll >= thresholdPx) {
+            hidden = hide
             accumulatedScroll = 0f
         }
-        accumulatedScroll += deltaY
-        when {
-            accumulatedScroll <= -triggerThresholdPx -> {
-                if (!hidden) {
-                    hidden = true
-                }
-                accumulatedScroll = 0f
-            }
-            accumulatedScroll >= triggerThresholdPx -> {
-                if (hidden) {
-                    hidden = false
-                }
-                accumulatedScroll = 0f
-            }
-        }
-    }
-}
-
-@Composable
-private fun rememberTopLevelNavVisibilityController(
-    fixBottomBar: Boolean = false
-): TopLevelNavVisibilityController {
-    val thresholdPx = with(LocalDensity.current) { topLevelNavScrollThreshold.toPx() }
-    return remember(thresholdPx, fixBottomBar) {
-        TopLevelNavVisibilityController(thresholdPx = thresholdPx, fixBottomBar = fixBottomBar)
+        return Offset.Zero
     }
 }

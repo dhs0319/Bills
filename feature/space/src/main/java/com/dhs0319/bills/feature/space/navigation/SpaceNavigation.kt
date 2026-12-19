@@ -4,13 +4,13 @@ import android.net.Uri
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
-import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.dhs0319.bills.core.model.LiveRoute
 import com.dhs0319.bills.core.model.SpacePlaylist
 import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.SpaceRouteTool
 import com.dhs0319.bills.core.model.VideoTarget
+import com.dhs0319.bills.core.navigation.billsPage
 import com.dhs0319.bills.feature.space.SpaceScreen
 
 const val SPACE_MID_ARG = "mid"
@@ -43,7 +43,7 @@ fun NavGraphBuilder.spaceScreen(
     onOpenIm: ((Long, String, String?) -> Unit)? = null,
     onOpenRelation: (Long, Int) -> Unit = { _, _ -> }
 ) {
-    composable(
+    billsPage(
         route = SPACE_ROUTE,
         arguments = listOf(
             navArgument(SPACE_MID_ARG) {
@@ -85,7 +85,7 @@ fun NavGraphBuilder.spaceRelationScreen(
     onBack: () -> Unit,
     onOpenSpace: (SpaceRoute) -> Unit
 ) {
-    composable(
+    billsPage(
         route = "space_relation/{vmid}?initialTab={initialTab}",
         arguments = listOf(
             navArgument("vmid") {

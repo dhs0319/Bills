@@ -4,10 +4,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
-import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import androidx.compose.ui.unit.dp
 import com.dhs0319.bills.core.model.SpaceRoute
+import com.dhs0319.bills.core.navigation.billsPage
 import com.dhs0319.bills.feature.dynamic.detail.DynamicDetailScreen
 
 const val DYNAMIC_ROUTE = "dynamic"
@@ -24,7 +24,7 @@ fun NavGraphBuilder.dynamicDetailScreen(
     onBack: () -> Unit,
     onOpenSpace: (SpaceRoute) -> Unit
 ) {
-    composable(
+    billsPage(
         route = DYNAMIC_DETAIL_ROUTE,
         arguments = listOf(
             navArgument(DYNAMIC_DETAIL_OPUS_ID_ARG) {

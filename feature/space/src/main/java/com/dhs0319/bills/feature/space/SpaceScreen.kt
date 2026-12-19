@@ -1,7 +1,6 @@
 package com.dhs0319.bills.feature.space
 
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.scrollable
@@ -301,7 +300,7 @@ internal fun SpaceContent(
                     .scrollable(grid, Orientation.Vertical, reverseDirection = true)
             ) {
                 val scope = rememberCoroutineScope()
-                val animationsEnabled = LocalAnimations.current.medium > 1
+                val animationsEnabled = LocalAnimations.current.enabled
                 val section = state.selectedSection
                 val category = state.category
                 fun returnTo(target: Int) {
@@ -358,16 +357,14 @@ internal fun SpaceContent(
 private fun rememberProfileEntry(ready: Boolean): State<Modifier> {
     val motion = LocalAnimations.current
     // Only the profile item observes removal of the temporary layer.
-    val opacity = remember { if (!ready && motion.medium > 1) mutableFloatStateOf(0f) else null }
+    val opacity = remember { if (!ready && motion.enabled) mutableFloatStateOf(0f) else null }
     val entry = remember {
         mutableStateOf(if (opacity == null) Modifier else Modifier.graphicsLayer { alpha = opacity.floatValue })
     }
     if (ready && opacity != null) {
         LaunchedEffect(Unit) {
-            if (motion.medium > 1) {
-                animate(0f, 1f, animationSpec = tween(motion.medium, easing = motion.standard)) { value, _ ->
-                    opacity.floatValue = value
-                }
+            animate(0f, 1f, animationSpec = motion.mediumSpec) { value, _ ->
+                opacity.floatValue = value
             }
             entry.value = Modifier
         }
