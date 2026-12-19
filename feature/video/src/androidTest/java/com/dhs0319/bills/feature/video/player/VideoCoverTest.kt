@@ -38,6 +38,14 @@ class VideoCoverTest {
     @get:Rule val compose = createComposeRule()
 
     @Test fun croppedCardIsNeverEnlargedAndOnlyTheDetailCoverIsLoaded() {
+        checkCover("https://i0.hdslb.com/bfs/archive/detail.jpg")
+    }
+
+    @Test fun matchingDetailUrlLoadsBeforeInteractionStateAndSkipsTheCachedThumbnail() {
+        checkCover("https://i0.hdslb.com/bfs/archive/card.jpg")
+    }
+
+    private fun checkCover(detailUrl: String) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val original = SingletonImageLoader.get(context)
         val ready = CompletableDeferred<Unit>()
@@ -55,7 +63,7 @@ class VideoCoverTest {
             biz = PlayBiz.UGC, target = target, detail = target.previewDetail(), detailLoading = true
         )
         val state = mutableStateOf(initial)
-        val resolved = VideoDetail("Video", cover = "https://i0.hdslb.com/bfs/archive/detail.jpg")
+        val resolved = VideoDetail("Video", cover = detailUrl)
         val key = MemoryCache.Key(coverThumbnailUrl(hint, 320, 200)!!)
         loader.memoryCache!![key] = MemoryCache.Value(image(320, 200, Color.RED))
         SingletonImageLoader.setUnsafe(loader)

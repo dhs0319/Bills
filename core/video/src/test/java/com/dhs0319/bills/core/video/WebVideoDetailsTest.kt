@@ -7,12 +7,17 @@ import com.dhs0319.bills.core.model.VideoSeasonEpisode
 import com.dhs0319.bills.core.model.VideoSeasonSection
 import com.dhs0319.bills.core.model.VideoTarget
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -72,6 +77,11 @@ class WebVideoDetailsTest {
         assertFalse(team.first().isFollowing)
         assertTrue(authenticated.detail.staffs.first().isFollowing)
         assertFalse(authenticated.detail.staffs.last().isFollowing)
+        assertSame(authenticated, authenticated.withRelation(relation))
+        val liked = authenticated.withRelation(relation.put("like", true))
+        assertTrue(liked.detail.isLiked)
+        assertSame(authenticated.detail.owner, liked.detail.owner)
+        assertSame(authenticated.detail.staffs, liked.detail.staffs)
     }
 
     @Test fun staffWithoutCooperationFlagOrUploaderStillShowsTeam() {
@@ -184,6 +194,38 @@ class WebVideoDetailsTest {
         assertEquals(3, load(1, 43))
         time += 30_000
         assertEquals(5, load(1, 43))
+    }
+
+    @Test fun concurrentMissesShareOneLoadButOtherKeysDoNotWait() = runBlocking {
+        val cache = DetailCache<Long, String>(2, 30_000) { 0L }
+        val response = CompletableDeferred<String>()
+        val first = async(start = CoroutineStart.UNDISPATCHED) { cache.getOrLoad(1) { response.await() } }
+        val second = async(start = CoroutineStart.UNDISPATCHED) { cache.getOrLoad(1) { error("duplicate") } }
+        assertEquals("other", cache.getOrLoad(2) { "other" })
+        response.complete("shared")
+        assertEquals("shared", first.await())
+        assertEquals("shared", second.await())
+    }
+
+    @Test fun activePageCanRetryWhenOriginalPageLeaves() = runBlocking {
+        val cache = DetailCache<Long, String>(1, 30_000) { 0L }
+        val first = async(start = CoroutineStart.UNDISPATCHED) {
+            cache.getOrLoad(1) { CompletableDeferred<String>().await() }
+        }
+        val next = async(start = CoroutineStart.UNDISPATCHED) { cache.getOrLoad(1) { "retry" } }
+        first.cancelAndJoin()
+        assertEquals("retry", next.await())
+        assertEquals("retry", cache.getOrLoad(1) { error("missing") })
+    }
+
+    @Test fun leavingWaiterDoesNotCancelTheOriginalRequest() = runBlocking {
+        val cache = DetailCache<Long, String>(1, 30_000) { 0L }
+        val response = CompletableDeferred<String>()
+        val first = async(start = CoroutineStart.UNDISPATCHED) { cache.getOrLoad(1) { response.await() } }
+        val other = async(start = CoroutineStart.UNDISPATCHED) { cache.getOrLoad(1) { error("duplicate") } }
+        other.cancelAndJoin()
+        response.complete("ok")
+        assertEquals("ok", first.await())
     }
 
     @Test fun unsuccessfulRequestsAreNotCached() = runBlocking {

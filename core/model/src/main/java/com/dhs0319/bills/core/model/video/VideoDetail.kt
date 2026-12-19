@@ -19,7 +19,8 @@ data class VideoDetail(
     val isDisliked: Boolean = false,
     val isFavorited: Boolean = false,
     val userCoinCount: Int = 0,
-    val needsWebExtras: Boolean = false
+    val needsWebExtras: Boolean = false,
+    val coverFromHint: Boolean = false
 )
 
 @Immutable

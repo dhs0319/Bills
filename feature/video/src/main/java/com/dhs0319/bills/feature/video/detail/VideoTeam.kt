@@ -72,12 +72,12 @@ internal fun VideoTeamPreview(
     }
     val memberRow: @Composable (VideoStaff, Boolean) -> Unit = { member, compact ->
         val following = followingByMid[member.mid]
-        val sheetOwner = if (!compact && member.mid == owner?.mid) extras?.owner else null
+        val followedBy = if (!compact && member.mid == owner?.mid) extras?.followedBy else null
         TeamMemberRow(
             member = member,
             following = following,
             followBusy = member.mid in followBusyMids,
-            followedBy = sheetOwner?.isFollowedBy ?: member.isFollowedBy,
+            followedBy = followedBy ?: member.isFollowedBy,
             viewer = viewer,
             onOpenMember = if (compact) onOpenMember else openFromSheet,
             onFollowClick = onFollowClick,
@@ -135,7 +135,7 @@ internal fun VideoTeamPreview(
     }
     if (sheetVisible) {
         if (pageActive && extras != null && owner != null && viewer > 0L && viewer != owner.mid) {
-            LaunchedEffect(extras, owner.mid) { extras.loadTeamOwner(owner) }
+            LaunchedEffect(extras, owner.mid) { extras.loadFollowedBy(owner.mid) }
         }
         VideoTeamSheet(members, memberRow, onDismiss = { sheetVisible = false })
     }

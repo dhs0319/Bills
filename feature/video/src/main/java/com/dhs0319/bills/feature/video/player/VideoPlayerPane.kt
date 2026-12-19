@@ -536,7 +536,7 @@ internal fun VideoPlayerPane(
 
 // A list hint can be a different crop. Use it only as a fallback once detail loading ends.
 internal val VideoPlaybackState.playerCover: String?
-    get() = detail?.cover?.takeUnless { detailLoading && it == target?.src?.coverHint }
+    get() = detail?.takeUnless { detailLoading && it.coverFromHint }?.cover
 
 @Composable
 internal fun VideoReturnCover(url: String?, title: String?, modifier: Modifier = Modifier) {

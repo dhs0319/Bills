@@ -240,9 +240,7 @@ internal fun VideoDetailPage(
     val detailListState = if (isLandscape) landscapeRelatedListState else portraitDetailListState
     val commentListState = key(aidKey) { rememberLazyListState() }
     val commentThreadListState = key(aidKey) { rememberLazyListState() }
-    val season = remember(detail?.season) {
-        detail?.season?.takeIf { it.sections.any { section -> section.eps.isNotEmpty() } }
-    }
+    val season = detail?.season?.takeIf { it.episodeCount > 0 }
     val hasPlaylist = season != null || (detail?.pages?.size ?: 0) > 1
     val showPlaylist = isLandscape && hasPlaylist
     val detailTabs = remember(isLandscape, showPlaylist) {
@@ -278,7 +276,8 @@ internal fun VideoDetailPage(
     val context = androidx.compose.ui.platform.LocalContext.current
 
     if (pageActive && extras != null) {
-        LaunchedEffect(extras) { extras.load(detail?.takeIf { it.staffs.isEmpty() }?.owner) }
+        val authorMid = detail?.takeIf { it.staffs.isEmpty() }?.owner?.mid
+        LaunchedEffect(extras, authorMid) { extras.load(authorMid, viewer) }
         if (infoExpanded) LaunchedEffect(extras) { extras.loadTags() }
     }
     val replyCount = detail?.stat?.reply
@@ -590,20 +589,25 @@ internal fun VideoDetailPage(
 }
 
 internal class VideoExtras(private val web: WebVideoDetails, val aid: Long) {
-    var owner by mutableStateOf<VideoOwner?>(null)
+    var counts by mutableStateOf<WebVideoDetails.OwnerCounts?>(null)
+        private set
+    var followedBy by mutableStateOf<Boolean?>(null)
         private set
     var related by mutableStateOf<List<VideoRelate>?>(null)
         private set
     var tags by mutableStateOf<List<String>?>(null)
         private set
 
-    suspend fun load(author: VideoOwner?) = coroutineScope {
+    suspend fun load(authorMid: Long?, viewer: Long) = coroutineScope {
         if (related == null) launch { related = web.related(aid) }
-        if (owner == null && author != null) owner = web.ownerInfo(author)
+        if (authorMid != null) {
+            if (counts == null) launch { counts = web.ownerCounts(authorMid) }
+            if (viewer > 0 && viewer != authorMid) loadFollowedBy(authorMid)
+        }
     }
 
-    suspend fun loadTeamOwner(author: VideoOwner) {
-        if (owner == null) owner = author.copy(isFollowedBy = web.ownerFollowsViewer(author.mid))
+    suspend fun loadFollowedBy(mid: Long) {
+        if (followedBy == null) followedBy = web.ownerFollowsViewer(mid)
     }
 
     suspend fun loadTags() {
@@ -904,8 +908,9 @@ private fun OwnerRow(
     followBusy: Boolean = false,
     onFollowClick: (() -> Unit)? = null
 ) {
-    val stats = extras?.owner ?: previousOwner?.takeIf { it.mid > 0 && it.mid == owner.mid } ?: owner
-    val showStatsSkeleton = loading || (extras != null && extras.owner == null)
+    val counts = extras?.counts
+    val stats = previousOwner?.takeIf { it.mid > 0 && it.mid == owner.mid } ?: owner
+    val showStatsSkeleton = counts == null && (loading || extras != null)
     val rowModifier = if (onClick != null) {
         modifier
             .fillMaxWidth()
@@ -942,12 +947,12 @@ private fun OwnerRow(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OwnerStatText(
-                    value = stats.fansText,
+                    value = counts?.fans ?: stats.fansText,
                     showSkeleton = showStatsSkeleton,
                     skeletonWidth = 52.dp
                 )
                 OwnerStatText(
-                    value = stats.arcCountText,
+                    value = counts?.videos ?: stats.arcCountText,
                     showSkeleton = showStatsSkeleton,
                     skeletonWidth = 44.dp
                 )
@@ -956,7 +961,7 @@ private fun OwnerRow(
         if (onFollowClick != null) {
             FollowButton(
                 following = following,
-                followedBy = stats.isFollowedBy,
+                followedBy = extras?.followedBy ?: stats.isFollowedBy,
                 busy = followBusy,
                 onClick = onFollowClick
             )

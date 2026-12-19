@@ -92,6 +92,7 @@ class VideoPageViewModelTest {
         assertEquals("entry.jpg", pending.copy(detailLoading = false).playerCover)
         assertEquals("entry.jpg", pending.copy(detailLoading = false, detailError = "failed").playerCover)
         assertEquals("detail.jpg", pending.copy(detail = VideoDetail("Video", "detail.jpg")).playerCover)
+        assertEquals("entry.jpg", pending.copy(detail = VideoDetail("Video", "entry.jpg")).playerCover)
     }
 
     @Test

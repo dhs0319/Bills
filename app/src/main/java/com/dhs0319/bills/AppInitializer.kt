@@ -147,7 +147,7 @@ class AppInitializer @Inject constructor(
             var serviceStarted = false
             combine(
                 playerEngine.currentSource,
-                appSettings.state.map { it.playback }.distinctUntilChanged { old, new ->
+                appSettings.playbackPrefs.distinctUntilChanged { old, new ->
                     old.backgroundPlayback == new.backgroundPlayback &&
                         old.backgroundAudioPlayback == new.backgroundAudioPlayback
                 },

@@ -148,7 +148,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
             }.distinctUntilChanged()
             combine(
                 endedVideo,
-                playerSettings.state.map { it.playback.autoPlayNextPart }.distinctUntilChanged(),
+                playerSettings.autoPlayNextPart,
                 watchLaterQueue
             ) { state, autoParts, playlist ->
                 if (state == null || (!autoParts && playlist == null)) null else Triple(state, autoParts, playlist)
@@ -204,7 +204,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
             }
         }
         runtimeScope.launch {
-            playerSettings.state.map { it.playback.videoCdnMode }.distinctUntilChanged().collect { mode ->
+            playerSettings.videoCdnMode.collect { mode ->
                 if (currentVideoCdnMode == mode) return@collect
                 currentVideoCdnMode = mode
                 if (_currentTarget.value !is StreamPlaybackTarget.Video) return@collect
@@ -595,7 +595,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
                     it.ids.aid == request.ids.aid)
         }
         val token = openId.incrementAndGet()
-        val shouldAutoPlay = autoPlay ?: (audioOnly || playerSettings.state.first().playback.autoPlay)
+        val shouldAutoPlay = autoPlay ?: (audioOnly || playerSettings.autoPlay.first())
         if (openId.get() != token) return
         val retainedDetail = restore?.detail
         val season = currentState.detail?.season?.takeIf { season ->
@@ -692,22 +692,19 @@ class StreamPlaybackSessionImpl @Inject constructor(
                 val localResumeJob = historyKey?.let { key ->
                     async { playbackHistoryRepo.getVideo(historyViewer, key) }
                 }
-                val qualityJob = async {
-                    playbackRequest.preferredQuality ?: playerSettings.defaultVideoQuality.first()
-                }
-                val audioJob = async { playerSettings.defaultAudioQuality.first() }
+                val qualityJob = async { playerSettings.defaultStreamQualities.first() }
 
                 prepareJob.await()
                 val source = sourceJob.await()
-                val preferredQualityValue = qualityJob.await()
-                val preferredAudioId = audioJob.await()
+                val (defaultQuality, preferredAudioId) = qualityJob.await()
+                val preferredQualityValue = playbackRequest.preferredQuality ?: defaultQuality
                 val localResume = localResumeJob?.await()
                 if (openId.get() != token) return@coroutineScope
 
                 val stream = source.streams.firstOrNull { it.quality == preferredQualityValue }
                     ?: source.streams.firstOrNull()
                 val audio = selectAudio(stream, source.audios, preferredAudioId)
-                val cdnMode = playerSettings.state.first().playback.videoCdnMode
+                val cdnMode = playerSettings.videoCdnMode.first()
                 currentVideoCdnMode = cdnMode
                 val engineSource = buildVideoEngineSource(
                     stream = stream,
@@ -1230,10 +1227,15 @@ class StreamPlaybackSessionImpl @Inject constructor(
 
 // The current session starts with the entry preview. Never replace a resolved cover with that hint.
 internal fun VideoDetail.withPlaybackFallbacks(previous: VideoDetail?): VideoDetail {
-    val resolvedCover = cover?.takeIf(String::isNotBlank) ?: previous?.cover?.takeIf(String::isNotBlank)
+    val ownCover = cover?.takeIf(String::isNotBlank)
+    val resolvedCover = ownCover ?: previous?.cover?.takeIf(String::isNotBlank)
     val resolvedSeason = season?.takeIf { it.episodeCount > 0 } ?: previous?.season
     if (resolvedCover == cover && resolvedSeason === season) return this
-    return copy(cover = resolvedCover, season = resolvedSeason)
+    return copy(
+        cover = resolvedCover,
+        coverFromHint = if (ownCover == null) previous?.coverFromHint == true else coverFromHint,
+        season = resolvedSeason
+    )
 }
 
 private class NoPlayableStreamException(

@@ -24,9 +24,12 @@ import com.dhs0319.bills.infra.network.BiliRestClient
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -97,10 +100,8 @@ class WebVideoDetails @Inject constructor(
         } == true
     }
 
-    suspend fun ownerInfo(owner: VideoOwner): VideoOwner = withContext(Dispatchers.IO) {
-        val mid = owner.mid
-        val followedBy = if (auth.mid > 0 && mid != auth.mid) async { ownerFollowsViewer(mid) } else null
-        val counts = optional {
+    suspend fun ownerCounts(mid: Long): OwnerCounts = withContext(Dispatchers.IO) {
+        optional {
             cards.getOrLoad(mid) {
                 val card = get("web-interface/card", mapOf("mid" to mid.toString(), "photo" to "false"))
                     .getJSONObject("data")
@@ -109,8 +110,7 @@ class WebVideoDetails @Inject constructor(
                     compactCount(card.getLong("archive_count")) + "视频"
                 )
             }
-        }
-        owner.copy(fansText = counts?.fans, arcCountText = counts?.videos, isFollowedBy = followedBy?.await() == true)
+        } ?: OwnerCounts(null, null)
     }
 
     suspend fun related(aid: Long): List<VideoRelate> = withContext(Dispatchers.IO) {
@@ -133,7 +133,7 @@ class WebVideoDetails @Inject constructor(
         }.orEmpty()
     }
 
-    private data class OwnerCounts(val fans: String, val videos: String)
+    data class OwnerCounts(val fans: String?, val videos: String?)
 }
 
 internal class DetailCache<K, V : Any>(
@@ -146,13 +146,41 @@ internal class DetailCache<K, V : Any>(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, Cached<V>>) = size > capacity
     }
 
+    private val pending = mutableMapOf<K, CompletableDeferred<V?>>()
+
     suspend fun getOrLoad(key: K, load: suspend () -> V?): V? {
-        synchronized(entries) {
-            entries[key]?.let { if (now() - it.time < ttlMs) return it.value }
+        while (true) {
+            var leader = false
+            val request = synchronized(entries) {
+                entries[key]?.let { if (now() - it.time < ttlMs) return it.value }
+                pending.getOrPut(key) {
+                    leader = true
+                    CompletableDeferred()
+                }
+            }
+            if (!leader) {
+                try {
+                    return request.await()
+                } catch (e: CancellationException) {
+                    // If the page that started the request left, an active page can take over.
+                    currentCoroutineContext().ensureActive()
+                    continue
+                }
+            }
+            try {
+                val value = load()
+                synchronized(entries) {
+                    if (value != null) entries[key] = Cached(now(), value)
+                    pending.remove(key)
+                }
+                request.complete(value)
+                return value
+            } catch (t: Throwable) {
+                synchronized(entries) { pending.remove(key) }
+                request.completeExceptionally(t)
+                throw t
+            }
         }
-        val value = load() ?: return null
-        synchronized(entries) { entries[key] = Cached(now(), value) }
-        return value
     }
 }
 
@@ -180,15 +208,26 @@ internal fun parseTeamFollowing(mids: List<Long>, response: JSONObject): Map<Lon
 
 internal fun VideoDetailResult.withRelation(relation: JSONObject): VideoDetailResult {
     val following = relation.getBoolean("attention")
+    val liked = relation.getBoolean("like")
+    val disliked = relation.getBoolean("dislike")
+    val favorited = relation.getBoolean("favorite")
+    val coins = relation.getInt("coin").coerceIn(0, 2)
+    val owner = detail.owner
+    val ownerChanged = owner != null && owner.isFollowing != following
+    val ownerIndex = detail.staffs.indexOfFirst { it.mid == owner?.mid }
+    val staffChanged = ownerIndex >= 0 && detail.staffs[ownerIndex].isFollowing != following
+    if (!ownerChanged && !staffChanged && liked == detail.isLiked && disliked == detail.isDisliked &&
+        favorited == detail.isFavorited && coins == detail.userCoinCount
+    ) return this
     return copy(detail = detail.copy(
-        owner = detail.owner?.copy(isFollowing = following),
-        staffs = if (detail.staffs.isEmpty()) detail.staffs else detail.staffs.map {
-            if (it.mid == detail.owner?.mid) it.copy(isFollowing = following) else it
+        owner = if (ownerChanged) owner?.copy(isFollowing = following) else owner,
+        staffs = if (!staffChanged) detail.staffs else detail.staffs.toMutableList().apply {
+            this[ownerIndex] = this[ownerIndex].copy(isFollowing = following)
         },
-        isLiked = relation.getBoolean("like"),
-        isDisliked = relation.getBoolean("dislike"),
-        isFavorited = relation.getBoolean("favorite"),
-        userCoinCount = relation.getInt("coin").coerceIn(0, 2)
+        isLiked = liked,
+        isDisliked = disliked,
+        isFavorited = favorited,
+        userCoinCount = coins
     ))
 }
 
