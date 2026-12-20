@@ -2,9 +2,11 @@ package com.dhs0319.bills.feature.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.dhs0319.bills.core.auth.AuthRepository
 import com.dhs0319.bills.core.common.log.Logger
 import com.dhs0319.bills.core.feed.FeedDislikeRepository
 import com.dhs0319.bills.core.feed.PageActionTracker
+import com.dhs0319.bills.core.feed.FeedInterest
 import com.dhs0319.bills.core.feed.FeedRepository
 import com.dhs0319.bills.core.settings.AppSettings
 import com.dhs0319.bills.core.model.FeedItem
@@ -14,7 +16,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import com.dhs0319.bills.feature.home.paging.HomePage
@@ -27,6 +29,7 @@ class HomeViewModel @Inject constructor(
     private val feedDislikeRepo: FeedDislikeRepository,
     private val appSettings: AppSettings,
     private val pageActionTracker: PageActionTracker,
+    authRepo: AuthRepository,
     private val searchRepo: SearchRepository
 ) : ViewModel() {
 
@@ -37,40 +40,34 @@ class HomeViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState = _uiState.asStateFlow()
 
-    private data class Interest(val id: Int, val result: String, val posIds: String)
-    private data class FeedKey(val idx: Long, val flush: Int = 0, val pull: Boolean = true, val interest: Interest? = null)
-    private var pendingInterest: Interest? = null
+    private data class FeedKey(val page: Int, val interest: FeedInterest? = null)
+    private var pendingInterest: FeedInterest? = null
 
     private val pager = HomePager<FeedItem, FeedKey>(
         scope = viewModelScope,
-        initialKey = {
-            FeedKey(if (pendingInterest != null) 0L else _uiState.value.paging.items.firstOrNull()?.idx ?: 0L,
-                interest = pendingInterest)
-        },
+        initialKey = { FeedKey(0, pendingInterest) },
         itemKey = { it.identityKey },
         loadPage = { key ->
-            if (key.interest != null) feedRepo.discardInitialPrefetch()
-            val feed = key.interest?.let { interest ->
-                feedRepo.fetchFeedWithInterest(key.idx, key.pull, key.flush,
-                    interest.id, interest.result, interestPosIds = interest.posIds)
-            } ?: feedRepo.fetchFeed(key.idx, key.pull, key.flush)
-            val interestChoose = feed.interestChoose?.takeUnless { appSettings.interestDone.first() }
-            HomePage(feed.items, feed.nextIdx?.takeIf { key.pull || it != key.idx }
-                ?.let { FeedKey(it, key.flush + 1, pull = false) }) {
+            val feed = feedRepo.fetchFeed(key.page, key.interest)
+            HomePage(feed.items, if (feed.hasMore) FeedKey(key.page + 1) else null) {
                 if (key.interest != null) {
                     pendingInterest = null
                     viewModelScope.launch { appSettings.markInterestDone() }
                 }
+                if (key.page != 0 && feed.toast == null) return@HomePage
                 _uiState.update {
                     it.copy(
-                        interestChoose = if (key.interest != null) null else interestChoose ?: it.interestChoose,
-                        dislikedReasons = if (key.pull) emptyMap() else it.dislikedReasons
+                        interestChoose = feed.interestChoose ?: it.interestChoose,
+                        toastMessage = feed.toast ?: it.toastMessage,
+                        dislikedReasons = if (key.page == 0) emptyMap() else it.dislikedReasons
                     )
                 }
             }
         },
         onStateChanged = { paging -> _uiState.update { it.copy(paging = paging) } },
         onError = { Logger.e(TAG, it) { "加载推荐失败" } },
+        // 有新增卡片就交给网格判断是否补页，仅整页被过滤或去重时继续尝试。
+        batchSize = 1,
         prependOnRefresh = true
     )
 
@@ -92,9 +89,11 @@ class HomeViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            feedRepo.toastFlow.collect { toast ->
-                if (toast.hasToast) {
-                    _uiState.update { it.copy(toastMessage = toast.message) }
+            authRepo.currentMidFlow.drop(1).collect {
+                pendingInterest = null
+                pager.reset()
+                _uiState.update {
+                    HomeUiState(feedGeneration = it.feedGeneration + 1, searchDefaultWord = it.searchDefaultWord)
                 }
             }
         }
@@ -110,62 +109,39 @@ class HomeViewModel @Inject constructor(
     }
 
     fun submitInterest(interestId: Int, interestResult: String, interestPosIds: String) {
-        pendingInterest = Interest(interestId, interestResult, interestPosIds)
+        pendingInterest = FeedInterest(interestId, interestResult, interestPosIds)
         _uiState.update { it.copy(interestChoose = null) }
         pager.refresh(restart = true)
     }
 
-    fun submitDislike(item: FeedItem, reason: ThreePointReason) {
-        val context = item.dislikeContext ?: run {
-            _uiState.update { it.copy(toastMessage = "当前卡片暂不支持此操作") }
-            return
-        }
-        val itemKey = item.actionKey
-        viewModelScope.launch {
-            runCatching { feedDislikeRepo.dislike(context, reason) }
-                .onSuccess { result ->
-                    _uiState.update { state ->
-                        state.copy(
-                            dislikedReasons = state.dislikedReasons + (itemKey to reason.name),
-                            toastMessage = result.toast
-                        )
-                    }
-                }
-                .onFailure { e ->
-                    Logger.e(TAG, e as? Exception) { "提交不感兴趣失败" }
-                    _uiState.update { state ->
-                        state.copy(
-                            toastMessage = e.message ?: "提交失败"
-                        )
-                    }
-                }
-        }
-    }
+    fun submitDislike(item: FeedItem, reason: ThreePointReason) = updateDislike(item, reason)
 
-    fun cancelDislike(item: FeedItem) {
+    fun cancelDislike(item: FeedItem) = updateDislike(item, null)
+
+    private fun updateDislike(item: FeedItem, reason: ThreePointReason?) {
         val context = item.dislikeContext ?: run {
             _uiState.update { it.copy(toastMessage = "当前卡片暂不支持此操作") }
             return
         }
         val itemKey = item.actionKey
+        val generation = _uiState.value.feedGeneration
         viewModelScope.launch {
-            runCatching { feedDislikeRepo.cancelDislike(context) }
-                .onSuccess { result ->
-                    _uiState.update { state ->
-                        state.copy(
-                            dislikedReasons = state.dislikedReasons - itemKey,
-                            toastMessage = result.toast
-                        )
-                    }
+            try {
+                val message = feedDislikeRepo.updateDislike(context, reason)
+                if (generation != _uiState.value.feedGeneration) return@launch
+                _uiState.update { state ->
+                    val reasons = if (reason == null) state.dislikedReasons - itemKey
+                        else state.dislikedReasons + (itemKey to reason.name)
+                    state.copy(dislikedReasons = reasons, toastMessage = message)
                 }
-                .onFailure { e ->
-                    Logger.e(TAG, e as? Exception) { "撤回不感兴趣失败" }
-                    _uiState.update { state ->
-                        state.copy(
-                            toastMessage = e.message ?: "撤回失败"
-                        )
-                    }
-                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (generation != _uiState.value.feedGeneration) return@launch
+                val failure = if (reason == null) "撤回失败" else "提交失败"
+                Logger.e(TAG, e) { "不感兴趣$failure" }
+                _uiState.update { it.copy(toastMessage = e.message ?: failure) }
+            }
         }
     }
 

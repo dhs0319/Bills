@@ -1,24 +1,48 @@
 package com.dhs0319.bills.feature.auth.login
 
-import android.graphics.Bitmap
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.SystemClock
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlinedfilled.Check_circle
-import com.dhs0319.bills.core.designsystem.icon.MirroredSymbols
+import com.dhs0319.bills.core.common.media.ImageSaver
 import com.dhs0319.bills.core.designsystem.component.CollapsingTopBarScaffold
-import com.dhs0319.bills.core.model.LoginState
+import com.dhs0319.bills.core.designsystem.component.showAppToast
+import com.dhs0319.bills.core.designsystem.icon.MirroredSymbols
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -28,25 +52,22 @@ fun LoginScreen(
     onBack: () -> Unit = {},
     onSwitchToSms: () -> Unit = {}
 ) {
-    val loginState by viewModel.loginState.collectAsStateWithLifecycle()
-    val qrBitmap by viewModel.qrBitmap.collectAsStateWithLifecycle()
-
-    LaunchedEffect(loginState) {
-        if (loginState is LoginState.QrSuccess) {
-            onLoginSuccess()
-        }
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    LifecycleResumeEffect(viewModel) {
+        viewModel.resume()
+        onPauseOrDispose { viewModel.pause() }
+    }
+    LaunchedEffect(state) {
+        if (state == QrUiState.Success) onLoginSuccess()
     }
 
     CollapsingTopBarScaffold(
         topBar = { scrollBehavior ->
             TopAppBar(
-                title = { Text("登录") },
+                title = { Text("扫码登录") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(
-                            MirroredSymbols.ArrowBack,
-                            contentDescription = "返回"
-                        )
+                        Icon(MirroredSymbols.ArrowBack, contentDescription = "返回")
                     }
                 },
                 scrollBehavior = scrollBehavior
@@ -59,184 +80,147 @@ fun LoginScreen(
                 .padding(paddingValues)
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            when (val state = loginState) {
-                is LoginState.Idle, is LoginState.Loading -> {
-                    LoadingContent()
-                }
-                is LoginState.QrCodeReady -> {
-                    QrCodeContent(qrBitmap = qrBitmap)
-                }
-                is LoginState.Scanned -> {
-                    ScannedContent()
-                }
-                is LoginState.QrSuccess -> {
-                    QrSuccessContent()
-                }
-                is LoginState.Error -> {
-                    ErrorContent(
-                        message = state.message,
-                        onRetry = { viewModel.getQrCode() }
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Text(
-                text = "此登录方式暂时仅用于获取 HD 版 access_key，不用于账号登录。如需登录请使用手机号登录。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            TextButton(onClick = onSwitchToSms) {
-                Text("手机号登录")
-            }
-        }
-    }
-}
-
-@Composable
-private fun LoadingContent() {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.padding(32.dp)
-    ) {
-        CircularProgressIndicator()
-        Spacer(modifier = Modifier.height(16.dp))
-        Text("正在获取二维码...")
-    }
-}
-
-@Composable
-private fun QrCodeContent(qrBitmap: Bitmap?) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.padding(16.dp)
-    ) {
-        Card(
-            modifier = Modifier.size(300.dp)
-        ) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                if (qrBitmap != null) {
-                    Image(
-                        bitmap = qrBitmap.asImageBitmap(),
-                        contentDescription = "QR Code",
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
+            when (val current = state) {
+                QrUiState.Loading -> {
                     CircularProgressIndicator()
+                    Text("正在获取二维码…")
+                }
+                is QrUiState.Active -> QrLoginContent(current, viewModel::refresh)
+                QrUiState.SigningIn, QrUiState.Success -> {
+                    CircularProgressIndicator()
+                    Text("登录成功，正在加载账号信息…")
+                }
+                is QrUiState.Error -> {
+                    Text(current.message, color = MaterialTheme.colorScheme.error)
+                    Button(onClick = viewModel::refresh) { Text("刷新二维码") }
                 }
             }
+            if (state != QrUiState.SigningIn && state != QrUiState.Success) {
+                TextButton(onClick = onSwitchToSms) { Text("手机号登录") }
+            }
         }
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = "请使用 B 站 APP 扫描二维码",
-            style = MaterialTheme.typography.titleMedium
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "等待扫码...",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }
 
 @Composable
-private fun ScannedContent() {
+internal fun QrLoginContent(code: QrUiState.Active, onRefresh: () -> Unit) {
     Column(
+        modifier = Modifier.widthIn(max = 300.dp).fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.padding(32.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Icon(
-            imageVector = MaterialSymbols.OutlinedFilled.Check_circle,
-            contentDescription = null,
-            modifier = Modifier.size(120.dp),
-            tint = MaterialTheme.colorScheme.primary
-        )
-        Spacer(modifier = Modifier.height(24.dp))
+        if (code.scanned) {
+            Icon(
+                MaterialSymbols.OutlinedFilled.Check_circle,
+                contentDescription = null,
+                modifier = Modifier.size(96.dp),
+                tint = MaterialTheme.colorScheme.primary
+            )
+        } else {
+            Card(modifier = Modifier.fillMaxWidth().aspectRatio(1f)) {
+                Image(
+                    bitmap = code.bitmap.asImageBitmap(),
+                    contentDescription = "哔哩哔哩登录二维码",
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+        QrCountdown(code.validity)
         Text(
-            text = "已扫码",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold
+            if (code.scanned) "已扫码，请在手机上确认登录"
+            else "请用哔哩哔哩客户端扫码，在手机上确认登录",
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center
         )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "请在手机上确认登录",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(onClick = onRefresh) { Text("刷新二维码") }
+            if (!code.scanned) SaveQrButton(code)
+        }
     }
 }
 
 @Composable
-private fun QrSuccessContent() {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp)
+private fun QrCountdown(validity: QrValidity) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val seconds by produceState(
+        validity.remainingSeconds(SystemClock.elapsedRealtime()), validity, lifecycle
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                val now = SystemClock.elapsedRealtime()
+                value = validity.remainingSeconds(now)
+                val remaining = validity.remainingMillis(now)
+                if (remaining == 0L) break
+                // 对齐到下一个整秒，避免生成图片和切换应用造成计时偏移。
+                delay((remaining - 1L) % 1_000L + 1L)
+            }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("剩余有效时间", style = MaterialTheme.typography.labelLarge)
             Text(
-                text = "HD key 绑定成功",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
+                "${(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}",
+                style = MaterialTheme.typography.labelLarge,
+                fontFamily = FontFamily.Monospace,
                 color = MaterialTheme.colorScheme.primary
             )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "已保存当前账号的 HD 鉴权 key",
-                style = MaterialTheme.typography.bodyMedium
-            )
         }
+        LinearProgressIndicator(
+            progress = { seconds.toFloat() / validity.durationSeconds },
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
 @Composable
-private fun ErrorContent(message: String, onRetry: () -> Unit) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.padding(32.dp)
-    ) {
-        Text(
-            text = "❌",
-            style = MaterialTheme.typography.displayLarge
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = "登录失败",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error
-        )
-        Spacer(modifier = Modifier.height(24.dp))
-        Button(
-            onClick = onRetry,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("重试")
+private fun SaveQrButton(code: QrUiState.Active) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+
+    fun save() {
+        if (saving) return
+        if (code.validity.remainingMillis(SystemClock.elapsedRealtime()) == 0L) {
+            context.showAppToast("二维码已过期，请刷新")
+            return
+        }
+        saving = true
+        scope.launch(Dispatchers.Main.immediate) {
+            try {
+                withContext(Dispatchers.IO) {
+                    ImageSaver.saveBitmap(context.applicationContext, code.bitmap, "bills_qr")
+                }
+                context.showAppToast("二维码已保存到相册，请勿分享")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                context.showAppToast("保存二维码失败，请重试")
+            } finally {
+                saving = false
+            }
         }
     }
-}
 
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) save() else context.showAppToast("需要存储权限才能保存二维码")
+    }
+    FilledTonalButton(
+        enabled = !saving,
+        onClick = {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+            ) {
+                permission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            } else {
+                save()
+            }
+        }
+    ) { Text(if (saving) "保存中…" else "保存到相册") }
+}

@@ -22,7 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +47,23 @@ fun rememberAdaptiveGridColumnCount(
     }
 }
 
+internal fun shouldPrefetchRows(
+    measuredCount: Int,
+    expectedCount: Int,
+    lastVisible: Int?,
+    canScrollForward: Boolean,
+    canScrollBackward: Boolean,
+    columns: Int,
+    rows: Int
+): Boolean {
+    // 新一页尚未完成测量时，布局可能仍包含上一页或加载占位。
+    if (lastVisible == null || measuredCount != expectedCount) return false
+    // 瀑布流只要最长列超过底边就能滚动。末卡已可见时立即补齐其余列。
+    val remaining = measuredCount - lastVisible - 1
+    if (!canScrollForward || remaining == 0) return true
+    return canScrollBackward && remaining <= columns * rows
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun <T> AdaptiveMediaGrid(
@@ -61,6 +77,7 @@ fun <T> AdaptiveMediaGrid(
     errorMessage: String? = null,
     loadMoreEnabled: Boolean = true,
     prefetchScreens: Int = 0,
+    prefetchRows: Int? = null,
     loadMoreError: String? = null,
     onRetryLoadMore: () -> Unit = onLoadMore,
     endReached: Boolean = false,
@@ -92,7 +109,6 @@ fun <T> AdaptiveMediaGrid(
     itemContent: @Composable LazyStaggeredGridItemScope.(item: T) -> Unit
 ) {
     val gridState = state ?: rememberLazyStaggeredGridState()
-    val currentItems by rememberUpdatedState(items)
     val validSeparatorIndex = separatorIndex?.takeIf {
         separatorContent != null && it > 0 && it < items.size
     }
@@ -100,30 +116,34 @@ fun <T> AdaptiveMediaGrid(
     val itemIndex = { gridIndex: Int ->
         if (validSeparatorIndex != null && gridIndex > validSeparatorIndex) gridIndex - 1 else gridIndex
     }
-    val expectedItemCount by rememberUpdatedState(
-        items.size + separatorCount + (if (headerContent != null) 1 else 0) +
-            (if (!errorMessage.isNullOrBlank()) 1 else 0) +
-            (if (isLoadingMore || loadMoreError != null || endReached) 1 else 0)
-    )
-    val shouldLoadMore by remember(gridState, loadMoreEnabled, prefetchScreens, columns) {
-        derivedStateOf {
-            val layout = gridState.layoutInfo
-            val lastVisible = layout.visibleItemsInfo.maxOfOrNull { it.index }
-            loadMoreEnabled && currentItems.isNotEmpty() &&
-                if (prefetchScreens == 0) {
-                    !gridState.canScrollForward
+    val canLoad = loadMoreEnabled && items.isNotEmpty() && !isRefreshing && !isLoadingMore &&
+        loadMoreError == null && !endReached
+    if (canLoad) {
+        val expectedCount = items.size + separatorCount + (if (headerContent != null) 1 else 0) +
+            (if (!errorMessage.isNullOrBlank()) 1 else 0)
+        val shouldLoadMore by remember(gridState, expectedCount, prefetchScreens, prefetchRows, columns) {
+            derivedStateOf {
+                if (prefetchRows == null && prefetchScreens == 0) {
+                    return@derivedStateOf !gridState.canScrollForward
+                }
+                val layout = gridState.layoutInfo
+                // 瀑布流的可见项按索引排列，滚动时只取末项。
+                val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index
+                if (prefetchRows != null) {
+                    shouldPrefetchRows(
+                        layout.totalItemsCount, expectedCount, lastVisible,
+                        gridState.canScrollForward, gridState.canScrollBackward, columns, prefetchRows
+                    )
                 } else {
-                    // Wait for the current data to be measured; stale layout can request twice.
-                    lastVisible != null && layout.totalItemsCount == expectedItemCount &&
-                        layout.totalItemsCount - lastVisible - 1 <=
+                    lastVisible != null && layout.totalItemsCount == expectedCount &&
+                        expectedCount - lastVisible - 1 <=
                         maxOf(layout.visibleItemsInfo.size * prefetchScreens, columns * 2)
                 }
+            }
         }
-    }
-
-    LaunchedEffect(shouldLoadMore, loadMoreEnabled, isRefreshing, isLoadingMore, loadMoreError) {
-        if (loadMoreEnabled && shouldLoadMore && !isRefreshing && !isLoadingMore && loadMoreError == null) {
-            onLoadMore()
+        // 快速追加可能跳过加载中这一帧，新增的末卡仍可见时要重新判断。
+        if (shouldLoadMore) {
+            LaunchedEffect(expectedCount) { onLoadMore() }
         }
     }
 

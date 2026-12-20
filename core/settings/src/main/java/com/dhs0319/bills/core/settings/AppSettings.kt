@@ -33,11 +33,11 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 data class FeedRequestSettings(
-    val hdFeed: Boolean,
     val personalizedRcmd: Boolean,
     val lessonsMode: Boolean,
     val teenagersMode: Boolean,
-    val teenagersAge: Int
+    val teenagersAge: Int,
+    val interestDone: Boolean = false
 )
 
 @Singleton
@@ -62,7 +62,6 @@ class AppSettings @Inject constructor(
     private val animationSpeedKey = stringPreferencesKey("animation_speed")
     private val transitionStyleKey = stringPreferencesKey("transition_style")
     private val frameRateModeKey = stringPreferencesKey("frame_rate_mode")
-    private val hdFeedKey = booleanPreferencesKey("hd_feed")
     private val personalizedRcmdKey = booleanPreferencesKey("personalized_rcmd")
     private val lessonsModeKey = booleanPreferencesKey("lessons_mode")
     private val teenagersModeKey = booleanPreferencesKey("teenagers_mode")
@@ -133,8 +132,6 @@ class AppSettings @Inject constructor(
         context.appSettingsDataStore.edit { it[frameRateModeKey] = mode.name }
     }
 
-    val hdFeed: Flow<Boolean> = context.appSettingsDataStore.data.map { it[hdFeedKey] ?: false }
-
     val personalizedRcmd: Flow<Boolean> = context.appSettingsDataStore.data.map { it[personalizedRcmdKey] ?: true }
 
     val lessonsMode: Flow<Boolean> = context.appSettingsDataStore.data.map { it[lessonsModeKey] ?: false }
@@ -145,14 +142,16 @@ class AppSettings @Inject constructor(
         (it[teenagersAgeKey] ?: DEFAULT_TEENAGERS_AGE).coerceIn(MIN_TEENAGERS_AGE, MAX_TEENAGERS_AGE)
     }
 
+    private val interestDoneKey = booleanPreferencesKey("interest_done")
+
     val feedRequestSettings: Flow<FeedRequestSettings> = context.appSettingsDataStore.data.map { prefs ->
         FeedRequestSettings(
-            hdFeed = prefs[hdFeedKey] ?: false,
             personalizedRcmd = prefs[personalizedRcmdKey] ?: true,
             lessonsMode = prefs[lessonsModeKey] ?: false,
             teenagersMode = prefs[teenagersModeKey] ?: false,
             teenagersAge = (prefs[teenagersAgeKey] ?: DEFAULT_TEENAGERS_AGE)
-                .coerceIn(MIN_TEENAGERS_AGE, MAX_TEENAGERS_AGE)
+                .coerceIn(MIN_TEENAGERS_AGE, MAX_TEENAGERS_AGE),
+            interestDone = prefs[interestDoneKey] ?: false
         )
     }
 
@@ -162,13 +161,6 @@ class AppSettings @Inject constructor(
     val useBottomMenu: Flow<Boolean> = context.appSettingsDataStore.data.map {
         it[useBottomMenuKey] ?: false
     }.distinctUntilChanged()
-
-    private val interestDoneKey = booleanPreferencesKey("interest_done")
-    val interestDone: Flow<Boolean> = context.appSettingsDataStore.data.map { it[interestDoneKey] ?: false }
-
-    suspend fun updateHdFeed(enabled: Boolean) {
-        context.appSettingsDataStore.edit { it[hdFeedKey] = enabled }
-    }
 
     suspend fun updatePersonalizedRcmd(enabled: Boolean) {
         context.appSettingsDataStore.edit { it[personalizedRcmdKey] = enabled }

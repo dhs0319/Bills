@@ -1,5 +1,6 @@
 package com.dhs0319.bills.core.designsystem.component
 
+import androidx.compose.foundation.Image
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -93,6 +94,16 @@ fun BiliAsyncImage(
         painterResource(R.drawable.noface)
     } else {
         null
+    }
+    if (request == null && avatarPlaceholder != null) {
+        Image(
+            painter = avatarPlaceholder,
+            contentDescription = contentDescription,
+            modifier = modifier,
+            contentScale = contentScale,
+            alignment = alignment
+        )
+        return
     }
     AsyncImage(
         model = request,

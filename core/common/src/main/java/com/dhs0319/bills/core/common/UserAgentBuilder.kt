@@ -10,9 +10,10 @@ object UserAgentBuilder {
                 "${BiliConstants.VERSION} ${buildBiliAppTail(model, osVer)}"
     }
 
-    fun buildRestfulUserAgent(model: String, osVer: String): String {
-        return "Mozilla/5.0 BiliDroid/${BiliConstants.VERSION} (bbcallen@gmail.com) " +
-                buildBiliAppTail(model, osVer)
+    fun buildRestfulUserAgent(model: String, osVer: String, hd: Boolean = false): String {
+        val version = if (hd) BiliConstants.VERSION_HD else BiliConstants.VERSION
+        return "Mozilla/5.0 BiliDroid/$version (bbcallen@gmail.com) " +
+                buildBiliAppTail(model, osVer, hd)
     }
 
     fun buildPlayerUserAgent(): String {
@@ -24,9 +25,11 @@ object UserAgentBuilder {
             "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     }
 
-    private fun buildBiliAppTail(model: String, osVer: String): String {
-        return "os/android model/$model mobi_app/${BiliConstants.MOBI_APP} " +
-                "build/${BiliConstants.BUILD_STR} channel/${BiliConstants.CHANNEL} " +
-                "innerVer/${BiliConstants.BUILD_STR} osVer/$osVer network/2"
+    private fun buildBiliAppTail(model: String, osVer: String, hd: Boolean = false): String {
+        val app = if (hd) BiliConstants.MOBI_APP_HD else BiliConstants.MOBI_APP
+        val build = if (hd) BiliConstants.BUILD_STR_HD else BiliConstants.BUILD_STR
+        val channel = if (hd) "master" else BiliConstants.CHANNEL
+        return "os/android model/$model mobi_app/$app " +
+                "build/$build channel/$channel innerVer/$build osVer/$osVer network/2"
     }
 }

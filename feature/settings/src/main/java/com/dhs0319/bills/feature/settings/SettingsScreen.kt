@@ -125,7 +125,7 @@ fun SettingsScreen(
             SettingsHomeItem(
                 icon = MaterialSymbols.OutlinedFilled.Auto_awesome,
                 title = "内容推荐设置",
-                subtitle = "HD 推荐模式",
+                subtitle = "个性化推荐、课堂推荐与内容偏好",
                 onClick = onNavigateToFeed
             ),
             SettingsHomeItem(

@@ -1,118 +1,113 @@
 package com.dhs0319.bills.feature.auth.login
 
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.dhs0319.bills.core.auth.AuthRepository
+import com.dhs0319.bills.core.auth.QrLoginSession
+import com.dhs0319.bills.core.auth.QrPollResult
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
-import com.dhs0319.bills.core.model.LoginState
-import com.dhs0319.bills.core.auth.AuthRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
+
+internal class QrValidity(startMillis: Long, val durationSeconds: Long) {
+    private val expiresAt = startMillis + durationSeconds * 1_000L
+
+    fun remainingMillis(now: Long) = (expiresAt - now).coerceIn(0L, durationSeconds * 1_000L)
+
+    fun remainingSeconds(now: Long) = (remainingMillis(now) + 999L) / 1_000L
+}
+
+internal sealed interface QrUiState {
+    data object Loading : QrUiState
+    data class Active(val bitmap: Bitmap, val validity: QrValidity, val scanned: Boolean = false) : QrUiState
+    data object SigningIn : QrUiState
+    data object Success : QrUiState
+    class Error(val message: String) : QrUiState
+}
 
 @HiltViewModel
 class LoginViewModel @Inject constructor(
-    private val loginRepository: AuthRepository
+    private val authRepo: AuthRepository
 ) : ViewModel() {
+    private val _state = MutableStateFlow<QrUiState>(QrUiState.Loading)
+    internal val state = _state.asStateFlow()
 
-    private val _loginState = MutableStateFlow<LoginState>(LoginState.Idle)
-    val loginState: StateFlow<LoginState> = _loginState.asStateFlow()
+    private var session: QrLoginSession? = null
+    private var request: Job? = null
 
-    private val _qrBitmap = MutableStateFlow<Bitmap?>(null)
-    val qrBitmap: StateFlow<Bitmap?> = _qrBitmap.asStateFlow()
-
-    private var pollJob: Job? = null
-
-    init {
-        getQrCode()
-    }
-
-    fun getQrCode() {
-        viewModelScope.launch {
-            _loginState.value = LoginState.Loading
-
-            loginRepository.getQrCode()
-                .onSuccess { qrCodeData ->
-                    _loginState.value = LoginState.QrCodeReady(qrCodeData)
-                    _qrBitmap.value = null
-                    launch(Dispatchers.Default) {
-                        _qrBitmap.value = generateQrCode(qrCodeData.url, 800)
-                    }
-                    startPolling(qrCodeData.authCode)
+    fun resume() {
+        if (request?.isActive == true || _state.value is QrUiState.Error ||
+            _state.value == QrUiState.SigningIn || _state.value == QrUiState.Success
+        ) return
+        request = viewModelScope.launch {
+            try {
+                val current = session ?: authRepo.getQrCode().also {
+                    val validity = QrValidity(SystemClock.elapsedRealtime(), it.expiresInSeconds)
+                    val bitmap = withContext(Dispatchers.Default) { generateQrCode(it.url) }
+                    session = it
+                    _state.value = QrUiState.Active(bitmap, validity)
                 }
-                .onFailure { error ->
-                    _loginState.value = LoginState.Error(error.message ?: "获取二维码失败")
+                val active = _state.value as QrUiState.Active
+                val remaining = active.validity.remainingMillis(SystemClock.elapsedRealtime())
+                val result = authRepo.waitForQrLogin(current, remaining) {
+                    if (!active.scanned && _state.value === active) _state.value = active.copy(scanned = true)
                 }
-        }
-    }
-
-    private fun startPolling(authCode: String) {
-        pollJob?.cancel()
-        pollJob = viewModelScope.launch {
-            while (true) {
-                delay(2000)
-
-                loginRepository.pollQrCode(authCode)
-                    .onSuccess { (status, grant) ->
-                        when (status) {
-                            0 -> {
-                            }
-                            1 -> {
-                                _loginState.value = LoginState.Scanned
-                            }
-                            2 -> {
-                                grant?.let {
-                                    val saved = loginRepository.getSavedCredential()
-                                    if (saved == null || saved.mid != it.mid) {
-                                        _loginState.value = LoginState.Error("请先用手机号登录当前账号后再扫码绑定 HD key")
-                                    } else {
-                                        loginRepository.saveHdAccessKey(it.mid, it.accessKey, it.expiresIn)
-                                        _loginState.value = LoginState.QrSuccess(it)
-                                    }
-                                }
-                                pollJob?.cancel()
-                            }
+                currentCoroutineContext().ensureActive()
+                session = null
+                when (result) {
+                    is QrPollResult.Confirmed -> {
+                        authRepo.completeQrLogin(result)
+                        _state.value = QrUiState.SigningIn
+                        // 登录已生效，资料同步失败不要求重新扫码。
+                        viewModelScope.launch {
+                            authRepo.syncLoginProfile(result.credential)
+                            _state.value = QrUiState.Success
                         }
                     }
-                    .onFailure { error ->
-                        _loginState.value = LoginState.Error(error.message ?: "轮询失败")
-                        pollJob?.cancel()
-                    }
+                    QrPollResult.Expired -> _state.value = QrUiState.Error("二维码已过期，请刷新")
+                    else -> _state.value = QrUiState.Error("登录未获确认，请刷新二维码后重试")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                session = null
+                _state.value = QrUiState.Error("扫码登录失败，请重试或使用手机号登录")
             }
         }
     }
 
-    fun stopPolling() {
-        pollJob?.cancel()
+    fun pause() {
+        request?.cancel()
+        request = null
     }
 
-    override fun onCleared() {
-        super.onCleared()
-        stopPolling()
+    fun refresh() {
+        if (_state.value !is QrUiState.Active && _state.value !is QrUiState.Error) return
+        pause()
+        session = null
+        _state.value = QrUiState.Loading
+        resume()
     }
+}
 
-    private fun generateQrCode(content: String, size: Int): Bitmap? {
-        val writer = QRCodeWriter()
-        val bitMatrix = writer.encode(content, BarcodeFormat.QR_CODE, size, size)
-        val width = bitMatrix.width
-        val height = bitMatrix.height
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565)
-        val pixels = IntArray(width * height)
-        for (y in 0 until height) {
-            for (x in 0 until width) {
-                pixels[y * width + x] =
-                    if (bitMatrix[x, y]) android.graphics.Color.BLACK
-                    else android.graphics.Color.WHITE
-            }
-        }
-        bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
-        return bitmap
+internal fun generateQrCode(content: String): Bitmap {
+    val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, 640, 640)
+    val pixels = IntArray(matrix.width * matrix.height) { index ->
+        if (matrix[index % matrix.width, index / matrix.width]) Color.BLACK else Color.WHITE
     }
+    return Bitmap.createBitmap(pixels, matrix.width, matrix.height, Bitmap.Config.RGB_565)
 }

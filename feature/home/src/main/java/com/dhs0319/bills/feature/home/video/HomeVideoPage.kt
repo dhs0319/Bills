@@ -48,7 +48,6 @@ import com.dhs0319.bills.core.designsystem.component.ProvideSharedLiveBadgeAnima
 import com.dhs0319.bills.core.designsystem.component.UploaderBadge
 import com.dhs0319.bills.core.model.FeedItem
 import com.dhs0319.bills.core.model.LiveRoute
-import com.dhs0319.bills.core.model.ThreePointItem
 import com.dhs0319.bills.core.model.ThreePointReason
 import com.dhs0319.bills.core.model.VideoTarget
 import kotlinx.coroutines.launch
@@ -59,6 +58,7 @@ private const val FEED_CARD_CONTENT_TYPE = "feed_card"
 @Composable
 fun HomeVideoPage(
     paging: HomePagingState<FeedItem>,
+    feedGeneration: Int,
     isActive: Boolean,
     onActivate: (Int) -> Boolean,
     onRetryLoadMore: () -> Unit,
@@ -83,7 +83,7 @@ fun HomeVideoPage(
             onToastShown()
         }
     }
-    LaunchedEffect(isActive, refreshRequest) {
+    LaunchedEffect(isActive, refreshRequest, feedGeneration) {
         if (isActive && onActivate(refreshRequest)) gridState.scrollToItem(0)
     }
     val firstItemKey = paging.items.firstOrNull()?.actionKey
@@ -96,11 +96,12 @@ fun HomeVideoPage(
             shownFirstItemKey = firstItemKey
         }
     }
-    ProvideSharedLiveBadgeAnimation {
+    ProvideSharedLiveBadgeAnimation(enabled = isActive) {
         HomeMediaGrid(
             paging = paging,
             isActive = isActive,
             gridState = gridState,
+            prefetchRows = 1,
             onRefresh = onRefresh,
             onLoadMore = onLoadMore,
             onRetryLoadMore = onRetryLoadMore,
@@ -174,99 +175,77 @@ private fun FeedCard(
         enabled = canOpen,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column {
-            CoverImage(
-                url = item.cover,
-                contentDescription = item.title,
-                shape = null,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 10f)
-            ) {
-                if (dislikedReason != null) {
-                    DislikedOverlay(
-                        reason = dislikedReason,
-                        onUndo = { onCancelDislike(item) },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    FeedCoverMetadata(item, Modifier.align(Alignment.BottomCenter))
-                }
-            }
-            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                val threePoint = item.threePointV2
-                val hasMoreMenu = !isDisliked && !threePoint.isNullOrEmpty()
-                val recommendationReason = item.rcmdReason?.takeIf { it.text.isNotEmpty() }
-                Text(
-                    text = item.title,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyMedium
+        CoverImage(
+            url = if (isDisliked) null else item.cover,
+            contentDescription = item.title,
+            shape = null,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 10f)
+        ) {
+            if (dislikedReason != null) {
+                DislikedOverlay(
+                    reason = dislikedReason,
+                    onUndo = { onCancelDislike(item) },
+                    modifier = Modifier.fillMaxSize()
                 )
+            } else {
+                FeedCoverMetadata(item, Modifier.align(Alignment.BottomCenter))
+            }
+        }
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+            val hasMoreMenu = !isDisliked && item.menu.isNotEmpty()
+            val recommendationReason = item.recommendationReason
+            Text(
+                text = item.title,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium
+            )
 
+            Spacer(modifier = Modifier.height(2.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val upName = item.ownerName
+                if (!upName.isNullOrBlank()) {
+                    UploaderBadge()
+                    Text(
+                        text = upName,
+                        modifier = Modifier.weight(1f).padding(start = 3.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (hasMoreMenu && recommendationReason == null) MoreMenu(item, onDislike)
+            }
+
+            recommendationReason?.let { reason ->
                 Spacer(modifier = Modifier.height(2.dp))
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val upName = item.descButton?.text ?: item.args?.upName ?: ""
-                    if (upName.isNotBlank()) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            UploaderBadge()
-                            Text(
-                                text = upName,
-                                modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    if (hasMoreMenu && recommendationReason == null) {
-                        MoreMenu(
-                            item = item,
-                            items = threePoint.orEmpty(),
-                            onDislike = onDislike
+                    Box(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = reason,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier
+                                .background(
+                                    MaterialTheme.colorScheme.secondaryContainer,
+                                    MaterialTheme.shapes.extraSmall
+                                )
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
-
-                recommendationReason?.let { reason ->
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = reason.text,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier
-                                    .background(
-                                        MaterialTheme.colorScheme.secondaryContainer,
-                                        MaterialTheme.shapes.extraSmall
-                                    )
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (hasMoreMenu) {
-                            MoreMenu(
-                                item = item,
-                                items = threePoint.orEmpty(),
-                                onDislike = onDislike
-                            )
-                        }
-                    }
+                    if (hasMoreMenu) MoreMenu(item, onDislike)
                 }
             }
         }
@@ -278,7 +257,7 @@ private fun FeedCoverMetadata(item: FeedItem, modifier: Modifier = Modifier) {
     val isLive = item.liveRoute != null
     CoverVideoMetadata(
         viewText = item.coverLeftText1,
-        danmakuText = item.coverLeftText2.takeIf { item.target != null },
+        danmakuText = item.coverLeftText2,
         rightLabel = item.coverRightText?.takeIf(String::isNotBlank) ?: "直播".takeIf { isLive },
         modifier = modifier,
         isVideo = item.target != null,
@@ -289,7 +268,6 @@ private fun FeedCoverMetadata(item: FeedItem, modifier: Modifier = Modifier) {
 @Composable
 private fun MoreMenu(
     item: FeedItem,
-    items: List<ThreePointItem>,
     onDislike: (FeedItem, ThreePointReason) -> Unit
 ) {
     var show by remember { mutableStateOf(false) }
@@ -307,7 +285,7 @@ private fun MoreMenu(
             },
             text = {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    items.forEachIndexed { index, menuItem ->
+                    item.menu.forEachIndexed { index, menuItem ->
                         if (index > 0) HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                         TextButton(
                             onClick = { show = false },
@@ -315,9 +293,9 @@ private fun MoreMenu(
                         ) {
                             Text(menuItem.title, style = MaterialTheme.typography.bodyLarge)
                         }
-                        val options = menuItem.reasons.orEmpty() + menuItem.feedbacks.orEmpty()
+                        val options = menuItem.options
                         if (options.isNotEmpty()) {
-                            options.chunked(2).forEach { pair ->
+                            remember(options) { options.chunked(2) }.forEach { pair ->
                                 Row(modifier = Modifier.fillMaxWidth()) {
                                     pair.forEach { reason ->
                                         TextButton(

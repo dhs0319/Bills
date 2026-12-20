@@ -227,7 +227,7 @@ fun SmsLoginScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            TextButton(onClick = onSwitchToQr) {
+            TextButton(onClick = onSwitchToQr, enabled = !logging) {
                 Text("扫码登录")
             }
         }

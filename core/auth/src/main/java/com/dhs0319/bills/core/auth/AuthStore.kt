@@ -23,8 +23,6 @@ class AuthStore @Inject constructor(
 ) {
     companion object {
         private const val TAG = "AuthStore"
-        private const val KEY_HD_KEY_PREFIX = "hd_key_"
-        private const val KEY_HD_EXP_PREFIX = "hd_exp_"
     }
 
     private val prefs = context.getSharedPreferences("auth", Context.MODE_PRIVATE)
@@ -39,52 +37,18 @@ class AuthStore @Inject constructor(
     val accessToken: String get() = if (guestMode) "" else prefs.getString("access_token", "") ?: ""
     val refreshToken: String get() = if (guestMode) "" else prefs.getString("refresh_token", "") ?: ""
 
-    fun saveHdAccessKey(mid: Long, key: String, expiresIn: Long) {
-        if (mid == 0L || key.isEmpty()) return
-        val expiresAt = System.currentTimeMillis() + expiresIn * 1000
-        prefs.edit {
-            putString(hdKeyKey(mid), key)
-            putLong(hdExpKey(mid), expiresAt)
-        }
-    }
-
-    fun getHdAccessKeyForCurrent(): String {
-        if (guestMode) return ""
-        val currentMid = mid
-        if (currentMid == 0L) return ""
-        val key = prefs.getString(hdKeyKey(currentMid), "") ?: ""
-        if (key.isEmpty()) return ""
-        val expiresAt = prefs.getLong(hdExpKey(currentMid), 0)
-        if (expiresAt > 0 && System.currentTimeMillis() >= expiresAt) {
-            clearHdAccessKeyFor(currentMid)
-            return ""
-        }
-        return key
-    }
-
-    fun hasHdAccessKeyForCurrent(): Boolean = getHdAccessKeyForCurrent().isNotEmpty()
-
-    private fun clearHdAccessKeyFor(mid: Long) {
-        prefs.edit {
-            remove(hdKeyKey(mid))
-            remove(hdExpKey(mid))
-        }
-    }
-
-    private fun hdKeyKey(mid: Long): String = "$KEY_HD_KEY_PREFIX$mid"
-
-    private fun hdExpKey(mid: Long): String = "$KEY_HD_EXP_PREFIX$mid"
-
     fun saveCredential(credential: LoginCredential) {
+        val cookies = cookiesToJson(credential.cookies)
         prefs.edit {
+            putBoolean("guest_mode", false)
+            putString("account_${credential.mid}", credentialToJson(credential, cookies).toString())
             putLong("mid", credential.mid)
             putString("access_token", credential.accessToken)
             putString("refresh_token", credential.refreshToken)
             putLong("expires_in", credential.expiresIn)
             putLong("login_time", System.currentTimeMillis())
-            putString("cookies_json", cookiesToJson(credential.cookies))
+            putString("cookies_json", cookies.toString())
         }
-        saveToAccountList(credential)
     }
 
     fun getSavedCredential(): LoginCredential? {
@@ -100,22 +64,11 @@ class AuthStore @Inject constructor(
         )
     }
 
-    fun clearCredential() {
-        val currentMid = prefs.getLong("mid", 0)
-        val keys = listOf("mid", "access_token", "refresh_token", "expires_in", "login_time", "cookies_json")
-        prefs.edit {
-            keys.forEach(::remove)
-        }
-        if (currentMid != 0L) {
-            clearHdAccessKeyFor(currentMid)
-        }
-    }
-
     // 多账号
 
     private fun saveToAccountList(credential: LoginCredential) {
         prefs.edit {
-            putString("account_${credential.mid}", credentialToJson(credential))
+            putString("account_${credential.mid}", credentialToJson(credential).toString())
         }
     }
 
@@ -136,16 +89,23 @@ class AuthStore @Inject constructor(
         prefs.edit {
             remove("account_$mid")
             remove(userInfoKey(mid))
-        }
-        clearHdAccessKeyFor(mid)
-        if (this.mid == mid) {
-            clearCredential()
+            // 同时清理旧版本的 HD 绑定，游客模式下也要检查实际存储的账号。
+            remove("hd_key_$mid")
+            remove("hd_exp_$mid")
+            if (prefs.getLong("mid", 0L) == mid) {
+                remove("mid")
+                remove("access_token")
+                remove("refresh_token")
+                remove("expires_in")
+                remove("login_time")
+                remove("cookies_json")
+            }
         }
     }
 
     fun exportAllAccounts(): String {
         val arr = JSONArray()
-        getAllAccounts().forEach { arr.put(JSONObject(credentialToJson(it))) }
+        getAllAccounts().forEach { arr.put(credentialToJson(it)) }
         return arr.toString(2)
     }
 
@@ -165,15 +125,18 @@ class AuthStore @Inject constructor(
         return result
     }
 
-    private fun credentialToJson(credential: LoginCredential): String {
+    private fun credentialToJson(
+        credential: LoginCredential,
+        cookies: JSONArray = cookiesToJson(credential.cookies)
+    ): JSONObject {
         return JSONObject().apply {
             put("mid", credential.mid)
             put("access_token", credential.accessToken)
             put("refresh_token", credential.refreshToken)
             put("expires_in", credential.expiresIn)
-            put("cookies", JSONArray(cookiesToJson(credential.cookies)))
+            put("cookies", cookies)
             put("export_time", System.currentTimeMillis())
-        }.toString()
+        }
     }
 
     private fun credentialFromJson(json: String?): LoginCredential? {
@@ -185,15 +148,15 @@ class AuthStore @Inject constructor(
                 accessToken = obj.getString("access_token"),
                 refreshToken = obj.getString("refresh_token"),
                 expiresIn = obj.optLong("expires_in", 0),
-                cookies = cookiesFromJson(obj.optJSONArray("cookies")?.toString())
+                cookies = cookiesFromJson(obj.optJSONArray("cookies"))
             )
         } catch (e: JSONException) {
-            Logger.w(TAG) { "credential json parse failed: ${e.message}" }
+            Logger.w(TAG) { "账号信息解析失败" }
             null
         }
     }
 
-    private fun cookiesToJson(cookies: List<Cookie>): String {
+    private fun cookiesToJson(cookies: List<Cookie>): JSONArray {
         val arr = JSONArray()
         cookies.forEach { cookie ->
             arr.put(JSONObject().apply {
@@ -204,13 +167,21 @@ class AuthStore @Inject constructor(
                 put("secure", cookie.secure)
             })
         }
-        return arr.toString()
+        return arr
     }
 
     private fun cookiesFromJson(json: String?): List<Cookie> {
         if (json.isNullOrEmpty()) return emptyList()
         return try {
-            val arr = JSONArray(json)
+            cookiesFromJson(JSONArray(json))
+        } catch (_: JSONException) {
+            emptyList()
+        }
+    }
+
+    private fun cookiesFromJson(arr: JSONArray?): List<Cookie> {
+        if (arr == null) return emptyList()
+        return try {
             (0 until arr.length()).map { i ->
                 val obj = arr.getJSONObject(i)
                 Cookie(
@@ -222,7 +193,7 @@ class AuthStore @Inject constructor(
                 )
             }
         } catch (e: JSONException) {
-            Logger.w(TAG) { "cookies json parse failed: ${e.message}" }
+            Logger.w(TAG) { "账号 Cookie 解析失败" }
             emptyList()
         }
     }
@@ -249,11 +220,6 @@ class AuthStore @Inject constructor(
         val currentMid = mid
         if (currentMid == 0L) return null
         return userFromJson(prefs.getString(userInfoKey(currentMid), null))
-    }
-
-    fun clearUserInfo(mid: Long) {
-        if (mid == 0L) return
-        prefs.edit { remove(userInfoKey(mid)) }
     }
 
     private fun userInfoKey(mid: Long): String = "uinfo_$mid"

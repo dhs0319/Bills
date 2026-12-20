@@ -116,9 +116,8 @@ class SmsLoginViewModel @Inject constructor(
 
             authRepo.loginBySms(tel, cid, code, captchaKey)
                 .onSuccess { credential ->
-                    authRepo.guestMode = false
                     authRepo.saveCredential(credential)
-                    authRepo.fetchMyInfo(credential)
+                    authRepo.syncLoginProfile(credential)
                     _state.value = SmsLoginState.Success(credential)
                 }
                 .onFailure { e ->

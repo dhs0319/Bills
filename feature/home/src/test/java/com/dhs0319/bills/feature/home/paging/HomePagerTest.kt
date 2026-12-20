@@ -14,6 +14,62 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomePagerTest {
     @Test
+    fun accountChangeDropsOldCardsAndRejectsLateAppendUntilReactivated() = runTest {
+        val calls = mutableListOf<Int>()
+        val oldPage = CompletableDeferred<Unit>()
+        var first = listOf(1, 2)
+        val pager = HomePager<Int, Int>(this, { 0 }, { it }, { page ->
+            calls += page
+            if (page == 0) HomePage(first, 1) else {
+                withContext(NonCancellable) { oldPage.await() }
+                HomePage(listOf(3), 2)
+            }
+        }, batchSize = 1, prependOnRefresh = true)
+        pager.activate(0)
+        runCurrent()
+        pager.loadMore()
+        runCurrent()
+        pager.reset()
+        oldPage.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(HomePagingState<Int>(), pager.state.value)
+        assertEquals(listOf(0, 1), calls)
+
+        first = listOf(2, 4)
+        pager.activate(0)
+        advanceUntilIdle()
+        assertEquals(listOf(0, 1, 0), calls)
+        assertEquals(first, pager.state.value.items)
+        assertNull(pager.state.value.refreshBoundaryIndex)
+    }
+
+    @Test
+    fun recommendationWaitsForGridAfterNineItemsAndSkipsFilteredAndDuplicatePages() = runTest {
+        val calls = mutableListOf<Int>()
+        val pager = HomePager<Int, Int>(this, { 0 }, { it }, { page ->
+            calls += page
+            val items = when (page) {
+                0, 2 -> (1..9).toList()
+                1 -> emptyList()
+                else -> (10..18).toList()
+            }
+            HomePage(items, page + 1)
+        }, batchSize = 1, prependOnRefresh = true)
+        pager.activate(0)
+        advanceUntilIdle()
+        assertEquals(listOf(0), calls)
+        assertEquals(9, pager.state.value.items.size)
+        assertFalse(pager.state.value.isRefreshing)
+
+        pager.loadMore()
+        pager.loadMore()
+        advanceUntilIdle()
+        assertEquals(listOf(0, 1, 2, 3), calls)
+        assertEquals((1..18).toList(), pager.state.value.items)
+        assertTrue(pager.state.value.hasMore)
+    }
+
+    @Test
     fun cursorPagesStopAtServerEndAndRefreshResetsAllCursorFields() = runTest {
         val initialCursor = PopularCursor()
         val nextCursor = PopularCursor(20L, "21", "version-1")
@@ -395,5 +451,36 @@ class HomePagerTest {
         advanceUntilIdle()
         assertEquals(listOf(2, 1, 10, 11, 12, 13), pager.state.value.items)
         assertEquals(listOf(0, 0, 1, 0, 100), calls)
+    }
+
+    @Test
+    fun appendAndPrependShareCardsWithoutChangingPublishedSnapshots() = runTest {
+        var round = 0
+        var keyReads = 0
+        val updates = mutableListOf<HomePagingState<Int>>()
+        val pager = HomePager<Int, Int>(this, { 0 }, { keyReads++; it }, { page ->
+            val first = if (page == 0 && round > 0) -20 else page * 20
+            HomePage((first until first + 20).toList(), page + 1)
+        }, onStateChanged = { updates.add(it) }, batchSize = 1, prependOnRefresh = true)
+        pager.refresh()
+        advanceUntilIdle()
+        assertEquals(2, updates.size)
+        val first = pager.state.value.items
+        repeat(50) {
+            pager.loadMore()
+            advanceUntilIdle()
+        }
+        val beforeRefresh = pager.state.value.items
+        assertEquals(1_020, keyReads)
+        assertEquals(102, updates.size)
+        round++
+        pager.refresh()
+        advanceUntilIdle()
+        assertEquals(20, pager.state.value.refreshBoundaryIndex)
+        val refreshed = pager.state.value.items
+        pager.reset()
+        assertEquals((0 until 20).toList(), first)
+        assertEquals((0 until 1_020).toList(), beforeRefresh)
+        assertEquals((-20 until 1_020).toList(), refreshed)
     }
 }

@@ -2,12 +2,9 @@ package com.dhs0319.bills.core.auth
 
 import androidx.core.net.toUri
 import com.dhs0319.bills.core.common.log.Logger
-import com.dhs0319.bills.core.model.Cookie
-import com.dhs0319.bills.core.model.HdAccessGrant
 import com.dhs0319.bills.core.model.LoginCredential
 import com.dhs0319.bills.core.model.CountryCode
 import com.dhs0319.bills.core.model.CountryListResponse
-import com.dhs0319.bills.core.model.QrCodeData
 import com.dhs0319.bills.core.model.SmsCodeResult
 import com.dhs0319.bills.core.model.User
 import java.security.MessageDigest
@@ -18,9 +15,11 @@ import com.dhs0319.bills.infra.network.BiliRestClient
 import com.dhs0319.bills.infra.network.BiliRestParamBuilder
 import com.dhs0319.bills.infra.network.BiliRestProfile
 import com.dhs0319.bills.infra.crypto.LegalRegionCache
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -60,101 +59,84 @@ class AuthRepository @Inject constructor(
             _currentMidFlow.value = if (value) 0L else authStore.mid
         }
 
-    suspend fun getQrCode(): Result<QrCodeData> = runCatching {
-        val guestId = cacheManager.guestId
-        val sessionId = cacheManager.sessionId
-
-        val loginSessionId = cacheManager.generateLoginSessionId()
-        cacheManager.saveSession(guestId, sessionId, loginSessionId)
-
-        val ts = System.currentTimeMillis() / 1000
+    suspend fun getQrCode(): QrLoginSession {
+        val sessionId = cacheManager.generateLoginSessionId()
+        val profile = BiliRestProfile.QR_LOGIN
         val json = restClient.postSigned(
             url = "${BiliConstants.BASE_URL_PASSPORT}$QR_AUTH_CODE_ENDPOINT",
-            params = restParamBuilder.passport(BiliRestProfile.HD, ts) + mapOf(
+            params = restParamBuilder.passport(profile, System.currentTimeMillis() / 1000) + mapOf(
                 "app_id" to "",
                 "code" to "",
-                "device_tourist_id" to guestId,
+                "device_tourist_id" to cacheManager.guestId,
                 "extend" to "",
                 "gourl" to "",
-                "login_session_id" to loginSessionId,
+                "login_session_id" to sessionId,
                 "spm_id" to "from_spmid"
             ),
-            profile = BiliRestProfile.HD
+            profile = profile
         )
-
-        val data = json.getJSONObject("data")
-        QrCodeData(url = data.getString("url"), authCode = data.getString("auth_code"))
+        return parseQrSession(json.getJSONObject("data"), sessionId)
     }
 
-    suspend fun pollQrCode(authCode: String): Result<Pair<Int, HdAccessGrant?>> = runCatching {
-        val ts = System.currentTimeMillis() / 1000
-        val loginSessionId = cacheManager.loginSessionId
+    suspend fun waitForQrLogin(
+        session: QrLoginSession,
+        remainingMillis: Long,
+        onScanned: () -> Unit
+    ): QrPollResult = awaitQrConfirmation(remainingMillis, onScanned) { pollQrCode(session) }
 
-        val (dt, deviceMeta) = guestIdGenerator.generateLoginDtAndDeviceMeta(loginSessionId)
-            ?: throw Exception("生成 dt 和 device_meta 失败")
-
-        val json = restClient.postSignedRaw(
+    private suspend fun pollQrCode(session: QrLoginSession): QrPollResult {
+        val profile = BiliRestProfile.QR_LOGIN
+        val (dt, deviceMeta) = guestIdGenerator.generateLoginDtAndDeviceMeta(session.sessionId)
+            ?: error("暂时无法获取登录所需的设备信息")
+        val (json, region) = restClient.postSignedReadHeader(
             url = "${BiliConstants.BASE_URL_PASSPORT}$QR_POLL_ENDPOINT",
-            params = restParamBuilder.passport(BiliRestProfile.HD, ts) + mapOf(
-                "auth_code" to authCode,
+            params = restParamBuilder.passport(profile, System.currentTimeMillis() / 1000) + mapOf(
+                "auth_code" to session.authCode,
                 "device_tourist_id" to cacheManager.guestId,
                 "device_meta" to deviceMeta,
                 "dt" to dt,
                 "extend" to "",
-                "login_session_id" to loginSessionId,
+                "login_session_id" to session.sessionId,
                 "spm_id" to "from_spmid"
             ),
-            profile = BiliRestProfile.HD
+            headerName = "x-bili-metadata-legal-region",
+            profile = profile,
+            checkCode = false
         )
+        return parseQrPoll(json, region)
+    }
 
-        val code = json.getInt("code")
-        Logger.d(TAG) { "Poll response code: $code" }
+    suspend fun logout(credential: LoginCredential) {
+        try {
+            val ts = System.currentTimeMillis() / 1000
 
-        when (code) {
-            86039 -> 0 to null
-            86090 -> 1 to null
-            0 -> {
-                val data = json.getJSONObject("data")
-                val mid = data.getLong("mid")
-                val accessToken = data.getString("access_token")
-                val expiresIn = data.optLong("expires_in", 0)
-
-                Logger.d(TAG) { "扫码登录成功, 提取 HD key: mid=$mid" }
-
-                2 to HdAccessGrant(
-                    mid = mid,
-                    accessKey = accessToken,
-                    expiresIn = expiresIn
-                )
-            }
-            else -> throw Exception(json.optString("message", "Unknown error (code=$code)"))
+            restClient.postSigned(
+                url = "${BiliConstants.BASE_URL_PASSPORT}$REVOKE_ENDPOINT",
+                params = restParamBuilder.passport(BiliRestProfile.APP, ts, credential.accessToken) + mapOf(
+                    "from_access_key" to credential.accessToken,
+                    "mid" to credential.mid.toString(),
+                    "revoke_type" to "2"
+                ),
+                profile = BiliRestProfile.APP
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Logger.w(TAG) { "远端退出失败，继续移除本地账号" }
         }
+        // 等待期间可能已切换账号，避免清理新账号的会话。
+        if (authStore.mid == credential.mid) {
+            cacheManager.clearSession()
+            legalRegionCache.clear()
+        }
+        removeAccount(credential.mid)
     }
 
-    suspend fun logout(credential: LoginCredential): Result<Unit> = runCatching {
-        val ts = System.currentTimeMillis() / 1000
-
-        restClient.postSigned(
-            url = "${BiliConstants.BASE_URL_PASSPORT}$REVOKE_ENDPOINT",
-            params = restParamBuilder.passport(BiliRestProfile.APP, ts, credential.accessToken) + mapOf(
-                "from_access_key" to credential.accessToken,
-                "mid" to credential.mid.toString(),
-                "revoke_type" to "2"
-            ),
-            profile = BiliRestProfile.APP
-        )
-
-        Logger.d(TAG) { "退出登录成功" }
-
-        authStore.clearCredential()
-        authStore.clearUserInfo(credential.mid)
-        cacheManager.clearSession()
-        legalRegionCache.clear()
+    fun completeQrLogin(result: QrPollResult.Confirmed) {
+        legalRegionCache.set(result.region)
+        saveCredential(result.credential)
     }
 
-    fun saveHdAccessKey(mid: Long, key: String, expiresIn: Long) =
-        authStore.saveHdAccessKey(mid, key, expiresIn)
-    fun hasHdAccessKeyForCurrent(): Boolean = authStore.hasHdAccessKeyForCurrent()
     fun saveCredential(credential: LoginCredential) {
         authStore.saveCredential(credential)
         _currentMidFlow.value = credential.mid
@@ -163,7 +145,7 @@ class AuthRepository @Inject constructor(
     fun getAllAccounts(): List<LoginCredential> = authStore.getAllAccounts()
     fun switchAccount(mid: Long): LoginCredential? {
         val result = authStore.switchAccount(mid)
-        _currentMidFlow.value = mid
+        _currentMidFlow.value = authStore.mid
         return result
     }
     fun removeAccount(mid: Long) {
@@ -174,7 +156,18 @@ class AuthRepository @Inject constructor(
     fun getUserInfo(): User? = authStore.getUserInfo()
     fun getAllUserInfos(): Map<Long, User> = authStore.getAllUserInfos()
 
-    suspend fun fetchMyInfo(credential: LoginCredential): Result<User> = runCatching {
+    // 登录已经完成，弱网下限制账号管理页头像和昵称的等待时间。
+    suspend fun syncLoginProfile(credential: LoginCredential) {
+        try {
+            withTimeoutOrNull(3_000) { fetchMyInfo(credential) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Logger.w(TAG) { "登录后同步账号资料失败" }
+        }
+    }
+
+    private suspend fun fetchMyInfo(credential: LoginCredential) {
         val ts = System.currentTimeMillis() / 1000
         val json = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_APP}$MY_INFO_ENDPOINT",
@@ -182,7 +175,8 @@ class AuthRepository @Inject constructor(
                 "buvid" to deviceIdentity.buvid,
                 "local_id" to deviceIdentity.buvid
             ),
-            profile = BiliRestProfile.APP
+            profile = BiliRestProfile.APP,
+            cancelWithCaller = true
         )
         val data = json.getJSONObject("data")
         val vip = data.optJSONObject("vip")
@@ -203,9 +197,9 @@ class AuthRepository @Inject constructor(
             officialRole = official?.optInt("role") ?: 0,
             silence = data.optInt("silence") == 1
         )
-        authStore.saveUserInfo(user)
-        Logger.d(TAG) { "获取用户信息成功: mid=${user.mid} name=${user.name}" }
-        user
+        if (user.mid == credential.mid && authStore.mid == credential.mid) {
+            authStore.saveUserInfo(user)
+        }
     }
 
     suspend fun fetchMineInfo(credential: LoginCredential): Result<User> = runCatching {
@@ -340,41 +334,10 @@ class AuthRepository @Inject constructor(
             headerName = "x-bili-metadata-legal-region",
             profile = BiliRestProfile.SMS
         )
+        val credential = parseLoginCredential(json.getJSONObject("data"))
         legalRegionCache.set(legalRegion)
-
-        val data = json.getJSONObject("data")
-        val tokenInfo = data.getJSONObject("token_info")
-        val mid = tokenInfo.getLong("mid")
-        val accessToken = tokenInfo.getString("access_token")
-        val refreshToken = tokenInfo.getString("refresh_token")
-        val expiresIn = tokenInfo.optLong("expires_in", 0)
-
-        val cookies = mutableListOf<Cookie>()
-        val cookieInfo = data.optJSONObject("cookie_info")
-        val cookiesArray = cookieInfo?.optJSONArray("cookies")
-        if (cookiesArray != null) {
-            for (i in 0 until cookiesArray.length()) {
-                val c = cookiesArray.getJSONObject(i)
-                cookies.add(Cookie(
-                    name = c.getString("name"),
-                    value = c.getString("value"),
-                    httpOnly = c.optInt("http_only", 0) == 1,
-                    expires = c.optLong("expires", 0),
-                    secure = c.optInt("secure", 0) == 1
-                ))
-            }
-        }
-
-        Logger.d(TAG) { "短信登录成功: mid=$mid" }
-
-        LoginCredential(
-            mid = mid,
-            accessToken = accessToken,
-            refreshToken = refreshToken,
-            expiresIn = expiresIn,
-            cookies = cookies
-        )
-    }
+        credential
+    }.onFailure { if (it is CancellationException) throw it }
 
     suspend fun getCountryCodes(): Result<CountryListResponse> = runCatching {
         val ts = System.currentTimeMillis() / 1000

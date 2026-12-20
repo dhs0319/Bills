@@ -193,22 +193,6 @@ fun PrivacySettingsScreen(
                 }
             }
 
-            // HD 鉴权
-            item {
-                SectionTitle("HD 鉴权")
-            }
-            item {
-                val hdKey = state.hdInfo["hdAccessKey"].orEmpty()
-                val hdMasked = if (hdKey.isNotEmpty()) hdKey.take(20) + "..." else "--"
-                InfoCard(
-                    entries = listOf(
-                        "currentMid" to (state.hdInfo["currentMid"] ?: "0"),
-                        "hasHdAccessKey" to (state.hdInfo["hasHdAccessKey"] ?: "false"),
-                        "hdAccessKey" to hdMasked
-                    )
-                )
-            }
-
             // 账号凭证
             item {
                 SectionTitle("账号凭证 (${state.accounts.size})")

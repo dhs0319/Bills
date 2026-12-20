@@ -8,6 +8,7 @@ import com.dhs0319.bills.feature.home.paging.HomePagingState
 
 @Immutable
 data class HomeUiState(
+    val feedGeneration: Int = 0,
     val paging: HomePagingState<FeedItem> = HomePagingState(),
     val interestChoose: InterestChoose? = null,
     val toastMessage: String = "",
