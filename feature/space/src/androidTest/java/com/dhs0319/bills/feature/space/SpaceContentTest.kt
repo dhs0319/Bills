@@ -6,6 +6,7 @@ import android.graphics.Color
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -15,22 +16,32 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.dhs0319.bills.core.designsystem.theme.BiliTheme
@@ -54,6 +65,12 @@ import org.junit.Test
 class SpaceContentTest {
     @get:Rule val compose = createComposeRule()
 
+    private val gridMatcher = hasScrollToIndexAction() and
+        SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+
+    private val categoryMatcher = hasScrollToIndexAction() and hasAnyAncestor(hasScrollToIndexAction()) and
+        SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)
+
     private val data = mutableStateOf(
         SpaceUiState(
             header = SpaceHeaderUiState(
@@ -73,18 +90,24 @@ class SpaceContentTest {
 
     private fun show(
         wide: Boolean = false,
-        narrow: Boolean = false,
+        width: Dp? = null,
         theme: () -> ThemeMode = { if (wide) ThemeMode.LIGHT else ThemeMode.DARK },
         retry: () -> Unit = {},
         block: () -> Unit = {},
         openOpus: (String) -> Unit = {},
         playAll: () -> Unit = {},
         loadCollections: () -> Unit = {},
+        previewDynamics: () -> Unit = {},
+        restoration: StateRestorationTester? = null,
         load: () -> Unit = {}
     ) {
-        compose.setContent {
+        val content: @Composable () -> Unit = {
             val config = Configuration(LocalConfiguration.current)
-            val density = if (wide) Density(LocalWindowInfo.current.containerSize.width / 920f) else LocalDensity.current
+            val density = when {
+                wide -> Density(LocalWindowInfo.current.containerSize.width / 920f)
+                width != null -> Density(minOf(LocalDensity.current.density, LocalWindowInfo.current.containerSize.width / width.value))
+                else -> LocalDensity.current
+            }
             if (wide) {
                 config.orientation = Configuration.ORIENTATION_LANDSCAPE
                 config.smallestScreenWidthDp = 720
@@ -96,14 +119,21 @@ class SpaceContentTest {
                 BiliTheme(ThemeConfig(themeMode = theme())) {
                     val bounds = when {
                         wide -> Modifier.height(560.dp)
-                        narrow -> Modifier.width(280.dp)
+                        width != null -> Modifier.width(width)
                         else -> Modifier
                     }
                     Box(bounds) {
                         SpaceContent(
                             state = data.value, onBack = {}, onOpenVideo = {}, onOpenDynamic = openOpus, onOpenLive = {},
                             onOpenIm = { _, _, _ -> }, onOpenRelation = { _, _ -> }, onOpenSpace = {},
-                            onSelectSection = { data.value = data.value.copy(selectedSection = it, dynamics = SpaceFeed()) },
+                            onSelectSection = {
+                                val current = data.value
+                                data.value = current.copy(
+                                    selectedSection = it,
+                                    dynamics = if (it == SpaceSection.DYNAMIC) current.dynamics ?: SpaceFeed() else current.dynamics
+                                )
+                            },
+                            onPreviewDynamics = previewDynamics,
                             onSelectCategory = { data.value = data.value.openSubmissions(it) },
                             onPlayAll = playAll, onLoadCollections = loadCollections,
                             onSelectOrder = { data.value = data.value.copy(selectedOrder = it) },
@@ -114,6 +144,20 @@ class SpaceContentTest {
                 }
             }
         }
+        if (restoration == null) compose.setContent(content) else restoration.setContent(content)
+    }
+
+    @Test fun restoresTheCurrentGridAfterVisitingAnotherPage() {
+        val restoration = StateRestorationTester(compose)
+        show(restoration = restoration)
+        compose.onNodeWithText("动态").performClick()
+        compose.onNodeWithText("投稿").performClick()
+        compose.onNode(gridMatcher).performScrollToIndex(9)
+        val video = compose.onNodeWithText("第10集", substring = true)
+        val top = video.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("投稿").assertIsSelected()
+        assertEquals(top, video.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 1f)
     }
 
     @Test fun loadingKeepsBackButtonAndDelaysTheSpinnerUntilNeeded() {
@@ -163,7 +207,7 @@ class SpaceContentTest {
         )
         var opened = ""
         show(openOpus = { opened = it })
-        val grid = compose.onAllNodes(hasScrollToIndexAction())[0]
+        val grid = compose.onNode(gridMatcher)
         val home = compose.onNodeWithText("主页")
         val dynamic = compose.onNodeWithText("动态")
         val submissions = compose.onNodeWithText("投稿")
@@ -195,7 +239,7 @@ class SpaceContentTest {
             videos = SpaceFeed(videos.reversed(), hasMore = true)
         )
         show(wide = true, load = { error("主页不应触发投稿翻页") })
-        compose.onAllNodes(hasScrollToIndexAction())[0].performScrollToIndex(1)
+        compose.onNode(gridMatcher).performScrollToIndex(1)
         compose.onNodeWithText("第1集", substring = true).assertIsDisplayed()
         compose.onNodeWithText("第4集", substring = true).assertIsDisplayed()
         compose.onNodeWithText("第5集", substring = true).assertDoesNotExist()
@@ -203,6 +247,40 @@ class SpaceContentTest {
         compose.onNodeWithContentDescription("更多视频").performClick()
         compose.onNodeWithText("视频").assertIsSelected()
         compose.onNodeWithText("第30集", substring = true).assertIsDisplayed()
+    }
+
+    private fun SemanticsNodeInteraction.textLayout(): TextLayoutResult {
+        val layouts = mutableListOf<TextLayoutResult>()
+        performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        return layouts.single()
+    }
+
+    @Test fun longUidKeepsLevelAndMembershipTogetherOnTheNextLine() {
+        val header = requireNotNull(data.value.header)
+        val profile = header.profile.copy(mid = 3546000000000001L)
+        data.value = data.value.copy(header = header.copy(profile = profile))
+        show(width = 390.dp)
+
+        val uid = compose.onNodeWithText("UID ${profile.mid}").assertIsDisplayed()
+        val layout = uid.textLayout()
+        assertEquals(1, layout.lineCount)
+        assertTrue(!layout.isLineEllipsized(0))
+        val level = compose.onNodeWithText("Lv.6").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val vip = compose.onNodeWithText("年度大会员").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(level.top >= uid.fetchSemanticsNode().boundsInRoot.bottom)
+        assertEquals(level.top, vip.top, 1f)
+    }
+
+    @Test fun narrowWindowEllipsizesUidOnOneLine() {
+        val header = requireNotNull(data.value.header)
+        val profile = header.profile.copy(mid = 3546000000000001L, level = 4, vipLabel = null)
+        data.value = data.value.copy(header = header.copy(profile = profile))
+        show(width = 280.dp)
+
+        val layout = compose.onNodeWithText("UID ${profile.mid}").assertIsDisplayed().textLayout()
+        assertEquals(1, layout.lineCount)
+        assertTrue(layout.isLineEllipsized(0))
+        compose.onNodeWithText("Lv.4").assertIsDisplayed()
     }
 
     @Test fun verificationExpandsSeparatelyFromTheSignatureAndTags() {
@@ -307,7 +385,7 @@ class SpaceContentTest {
         data.value = data.value.copy(collections = SpaceFeed(listOf(collection)), resumeAid = 42L)
         var plays = 0
         show(playAll = { plays++ })
-        compose.onAllNodes(hasScrollToIndexAction())[0].performScrollToIndex(1)
+        compose.onNode(gridMatcher).performScrollToIndex(1)
         val resume = compose.onNodeWithText("继续播放").assertIsDisplayed()
         resume.performClick()
         compose.runOnIdle { assertEquals(1, plays) }
@@ -328,7 +406,7 @@ class SpaceContentTest {
         data.value = data.value.copy(collections = SpaceFeed(listOf(collection)))
         var plays = 0
         show(playAll = { plays++ })
-        compose.onAllNodes(hasScrollToIndexAction())[0].performScrollToIndex(1)
+        compose.onNode(gridMatcher).performScrollToIndex(1)
         val count = compose.onNodeWithText("共640视频").assertIsDisplayed()
         val play = compose.onNodeWithText("全部播放").assertIsDisplayed()
         val category = compose.onNodeWithText("视频").fetchSemanticsNode().boundsInRoot
@@ -362,7 +440,7 @@ class SpaceContentTest {
             collectionVideos = SpaceFeed(data.value.videos.items.take(2))
         )
         show()
-        compose.onAllNodes(hasScrollToIndexAction())[0].performScrollToIndex(1)
+        compose.onNode(gridMatcher).performScrollToIndex(1)
         compose.onNodeWithText("正序").assertIsDisplayed().performClick()
         compose.onNodeWithText("共2视频").assertIsDisplayed()
         compose.onNodeWithText("全部播放").assertIsDisplayed()
@@ -377,13 +455,139 @@ class SpaceContentTest {
     }
 
     @Test fun narrowWindowKeepsTheCountAndPlayButtonBesideCompactSorting() {
-        show(narrow = true)
-        compose.onAllNodes(hasScrollToIndexAction())[0].performScrollToIndex(1)
+        show(width = 280.dp)
+        compose.onNode(gridMatcher).performScrollToIndex(1)
         compose.onNodeWithText("共640视频").assertIsDisplayed()
         compose.onNodeWithText("全部播放").assertIsDisplayed()
         compose.onNodeWithContentDescription("排序，最新发布").performClick()
         compose.onNodeWithText("最多播放").performClick()
         compose.runOnIdle { assertEquals("click", data.value.selectedOrder) }
+    }
+
+    @Test fun slightDragDoesNotRequestDynamicsAndDeliberatePreviewLoadsOnlyOnce() {
+        var previews = 0
+        show(previewDynamics = {
+            previews++
+            data.value = data.value.copy(dynamics = SpaceFeed())
+        })
+        compose.onRoot().performTouchInput {
+            val start = Offset(width * 0.2f, height * 0.8f)
+            down(start)
+            moveTo(start + Offset(24.dp.toPx(), 0f), delayMillis = 100)
+        }
+        compose.runOnIdle { assertEquals(0, previews) }
+        compose.onRoot().performTouchInput {
+            moveTo(Offset(width * 0.53f, height * 0.8f), delayMillis = 150)
+        }
+        compose.runOnIdle { assertEquals(1, previews) }
+        compose.onRoot().performTouchInput {
+            advanceEventTime(300)
+            up()
+        }
+        compose.onNodeWithText("投稿").assertIsSelected()
+        compose.onRoot().performTouchInput { swipeRight() }
+        compose.onNodeWithText("动态").assertIsSelected()
+        compose.runOnIdle { assertEquals(1, previews) }
+    }
+
+    @Test fun partialSwipeRevealsAdjacentPageAndSpringsBackWithoutChangingSection() {
+        data.value = data.value.copy(
+            selectedSection = SpaceSection.DYNAMIC, dynamics = SpaceFeed(),
+            collections = SpaceFeed(hasMore = true)
+        )
+        var requests = 0
+        show(loadCollections = { requests++ })
+        val tabs = compose.onNodeWithText("动态")
+        val initialTop = tabs.fetchSemanticsNode().boundsInRoot.top
+        val row = compose.onNodeWithText("这个空间还没有动态")
+        val initialLeft = row.fetchSemanticsNode().boundsInRoot.left
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.8f, height * 0.8f))
+            moveTo(Offset(width * 0.65f, height * 0.8f), delayMillis = 120)
+            moveTo(Offset(width * 0.48f, height * 0.8f), delayMillis = 120)
+        }
+        val draggedLeft = row.fetchSemanticsNode().boundsInRoot.left
+        assertTrue(draggedLeft < initialLeft - 40)
+        assertEquals(initialTop, tabs.fetchSemanticsNode().boundsInRoot.top, 1f)
+        compose.onNodeWithText("共640视频").assertIsDisplayed()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onRoot().performTouchInput {
+                advanceEventTime(350)
+                up()
+            }
+            compose.mainClock.advanceTimeBy(80)
+            val returningLeft = row.fetchSemanticsNode().boundsInRoot.left
+            assertTrue(returningLeft < initialLeft && returningLeft > draggedLeft)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        assertEquals(initialLeft, row.fetchSemanticsNode().boundsInRoot.left, 1f)
+        tabs.assertIsSelected()
+        compose.runOnIdle {
+            assertEquals(SpaceSection.DYNAMIC, data.value.selectedSection)
+            assertEquals(0, requests)
+        }
+        compose.onNodeWithText("投稿").performClick()
+        compose.runOnIdle { assertEquals(1, requests) }
+    }
+
+    @Test fun cancellingPageSwipeKeepsPinnedTabsAndTheScrolledSubmission() {
+        data.value = data.value.copy(dynamics = SpaceFeed())
+        show()
+        compose.onNode(gridMatcher).performScrollToIndex(9)
+        val video = compose.onNodeWithText("第10集", substring = true)
+        val top = video.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        val tab = compose.onNodeWithText("投稿")
+        val pinned = tab.fetchSemanticsNode().boundsInRoot.top
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.2f, height * 0.7f))
+            moveTo(Offset(width * 0.45f, height * 0.7f), delayMillis = 150)
+            advanceEventTime(300)
+            up()
+        }
+        assertEquals(top, video.fetchSemanticsNode().boundsInRoot.top, 1f)
+        tab.assertIsSelected()
+        compose.onRoot().performTouchInput { swipeRight() }
+        compose.onNodeWithText("动态").assertIsSelected()
+        assertEquals(pinned, tab.fetchSemanticsNode().boundsInRoot.top, 1f)
+    }
+
+    @Test fun horizontalSwipesSwitchOneSectionAtATimeEvenOnEmptyContent() {
+        show()
+        fun swipeContent(from: Float, to: Float) {
+            compose.onRoot().performTouchInput {
+                val y = height * 0.8f
+                swipe(Offset(width * from, y), Offset(width * to, y))
+            }
+        }
+        swipeContent(0.8f, 0.2f)
+        compose.onNodeWithText("投稿").assertIsSelected()
+        swipeContent(0.2f, 0.8f)
+        compose.onNodeWithText("动态").assertIsSelected()
+        compose.onNodeWithText("这个空间还没有动态").assertIsDisplayed()
+        swipeContent(0.2f, 0.8f)
+        compose.onNodeWithText("主页").assertIsSelected()
+        swipeContent(0.2f, 0.8f)
+        compose.onNodeWithText("主页").assertIsSelected()
+        swipeContent(0.8f, 0.2f)
+        compose.onNodeWithText("动态").assertIsSelected()
+        swipeContent(0.8f, 0.2f)
+        compose.onNodeWithText("投稿").assertIsSelected()
+        compose.onNodeWithText("视频").assertIsSelected()
+    }
+
+    @Test fun shortDragsAndCategoryScrollingKeepSubmissionsSelected() {
+        val categories = List(20) { SpaceCategory.Collection(SpaceCategory.Collection.Kind.SERIES, it + 1L, "系列 $it") }
+        data.value = data.value.copy(collections = SpaceFeed(categories))
+        show()
+        compose.onNode(gridMatcher).performScrollToIndex(1)
+        compose.onNode(categoryMatcher).performScrollToIndex(8).performTouchInput { swipeRight() }
+        compose.onNodeWithText("投稿").assertIsSelected()
+        compose.onRoot().performTouchInput {
+            swipe(center, center + Offset(24.dp.toPx(), 0f))
+        }
+        compose.onNodeWithText("投稿").assertIsSelected()
     }
 
     @Test fun tabsStayReachableAndSortingSelectsTheRequestedOrder() {
@@ -401,7 +605,7 @@ class SpaceContentTest {
         val tab = compose.onNodeWithText("投稿")
         val first = compose.onNodeWithText("第1集", substring = true)
         val top = first.fetchSemanticsNode().boundsInRoot.top
-        compose.onAllNodes(hasScrollToIndexAction())[0].performScrollToIndex(2)
+        compose.onNode(gridMatcher).performScrollToIndex(2)
         val start = first.fetchSemanticsNode().boundsInRoot.top
         compose.mainClock.autoAdvance = false
         try {
@@ -423,7 +627,7 @@ class SpaceContentTest {
         show(wide = true)
         val profile = compose.onNodeWithText("UID 123456789")
         val top = profile.fetchSemanticsNode().boundsInRoot.top
-        compose.onAllNodes(hasScrollToIndexAction())[0].performScrollToIndex(45)
+        compose.onNode(gridMatcher).performScrollToIndex(45)
         compose.mainClock.autoAdvance = false
         try {
             compose.onNodeWithText("投稿").performClick()
@@ -436,7 +640,7 @@ class SpaceContentTest {
 
     @Test fun reselectingCategoryReturnsToFirstRowWithTabsPinned() {
         show()
-        val grid = compose.onAllNodes(hasScrollToIndexAction())[0]
+        val grid = compose.onNode(gridMatcher)
         val first = compose.onNodeWithText("第1集", substring = true)
         grid.performScrollToIndex(1)
         val pinnedTop = first.fetchSemanticsNode().boundsInRoot.top
@@ -527,7 +731,7 @@ class SpaceContentTest {
             data.value = data.value.copy(collections = SpaceFeed(categories))
         })
         compose.runOnIdle { assertEquals(0, calls) }
-        compose.onAllNodes(hasScrollToIndexAction())[1].performScrollToIndex(21)
+        compose.onNode(categoryMatcher).performScrollToIndex(21)
         compose.onNodeWithText("系列 19").performClick()
         compose.runOnIdle {
             assertEquals(categories.last(), data.value.category)
@@ -547,7 +751,7 @@ class SpaceContentTest {
         }
         data.value = data.value.copy(selectedSection = SpaceSection.DYNAMIC, dynamics = SpaceFeed(posts))
         show(wide = true)
-        val grid = compose.onAllNodes(hasScrollToIndexAction())[0]
+        val grid = compose.onNode(gridMatcher)
         grid.performScrollToIndex(1)
         fun bounds(i: Int) = compose.onNodeWithText("时间$i", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         assertEquals(bounds(0).top, bounds(1).top, 1f)
@@ -569,7 +773,7 @@ class SpaceContentTest {
             calls++
             data.value = data.value.copy(videos = initial.copy(loading = true))
         }
-        val grid = compose.onAllNodes(hasScrollToIndexAction())[0]
+        val grid = compose.onNode(gridMatcher)
         grid.performScrollToIndex(4)
         compose.runOnIdle { assertEquals(0, calls) }
         grid.performScrollToIndex(15)

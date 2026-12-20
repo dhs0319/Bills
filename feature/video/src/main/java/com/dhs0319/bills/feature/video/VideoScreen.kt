@@ -59,6 +59,7 @@ import com.dhs0319.bills.core.model.VideoDownloadOptions
 import com.dhs0319.bills.core.model.VideoDownloadRequest
 import com.dhs0319.bills.core.model.VideoPlaybackState
 import com.dhs0319.bills.core.model.VideoTarget
+import com.dhs0319.bills.core.video.WebVideoDetails
 import com.dhs0319.bills.core.video.formatVideoSeconds
 import com.dhs0319.bills.feature.video.action.VideoActionUiState
 import com.dhs0319.bills.feature.video.detail.VideoDetailLayout
@@ -152,6 +153,17 @@ fun VideoScreen(
     // Keep completed requests when fullscreen temporarily removes the detail pane.
     val extras = if (displayDetail?.needsWebExtras == true && displayIds.aid > 0) {
         remember(page, displayIds.aid, viewer) { page.extrasFor(displayIds.aid, viewer, viewModel.webDetails) }
+    } else null
+    val owner = displayDetail?.owner
+    val ownerCounts = if (owner != null && owner.mid > 0 && displayDetail.staffs.isEmpty() &&
+        (extras != null || (keptDetail?.biz ?: videoState.biz) == PlayBiz.PGC && owner.arcCountText == null)
+    ) {
+        val mid = owner.mid
+        val counts = extras?.counts ?: remember(mid, viewer) { mutableStateOf<WebVideoDetails.OwnerCounts?>(null) }
+        if (canInteract) LaunchedEffect(counts, mid) {
+            if (counts.value == null) counts.value = viewModel.webDetails.ownerCounts(mid)
+        }
+        counts
     } else null
     val loadSeasonPublishTimes = remember(viewModel) { viewModel::loadSeasonPublishTimes }
     val loadPageCovers = remember(viewModel) { viewModel::loadPageCovers }
@@ -273,6 +285,7 @@ fun VideoScreen(
                 isExpandedWidth = isExpandedWidth,
                 detail = displayDetail,
                 extras = extras,
+                ownerCounts = ownerCounts,
                 detailPlaceholder = videoState.detailPlaceholder,
                 ids = displayIds,
                 detailLoading = videoState.detailLoading && keptDetail == null,

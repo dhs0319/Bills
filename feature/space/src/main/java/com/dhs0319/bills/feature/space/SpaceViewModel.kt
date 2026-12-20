@@ -101,7 +101,11 @@ class SpaceViewModel @Inject constructor(
     fun selectSection(section: SpaceSection) {
         cancelPlaylist()
         state.update { it.copy(selectedSection = section) }
-        if (section == SpaceSection.DYNAMIC && state.value.dynamics == null) loadDynamics()
+        if (section == SpaceSection.DYNAMIC) ensureDynamics()
+    }
+
+    fun ensureDynamics() {
+        if (state.value.dynamics == null) loadDynamics()
     }
 
     fun loadCollections() {

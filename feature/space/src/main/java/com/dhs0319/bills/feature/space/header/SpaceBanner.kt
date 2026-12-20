@@ -58,12 +58,15 @@ internal class SpaceBannerScroll(
     val range get() = rangePx()
     val extra get() = range * progress
 
-    val profileVisible by derivedStateOf(structuralEqualityPolicy()) { grid.firstVisibleItemIndex == 0 }
+    private val profileVisible by derivedStateOf(structuralEqualityPolicy()) { grid.firstVisibleItemIndex == 0 }
     // Stop invalidating the banner once the profile corners are behind the opaque toolbar.
     private val scrollOffset by derivedStateOf(structuralEqualityPolicy()) {
         if (profileVisible) grid.firstVisibleItemScrollOffset.toFloat().coerceAtMost(hiddenAt) else hiddenAt
     }
     val collapse by derivedStateOf(structuralEqualityPolicy()) { (scrollOffset / gap).coerceAtMost(1f) }
+
+    fun visibleProfileHeight(height: Int): Int =
+        if (profileVisible) (height - grid.firstVisibleItemScrollOffset).coerceAtLeast(0) else 0
 
     fun visibleBottom(height: Float): Float =
         if (scrollOffset >= hiddenAt) 0f else height - range + extra - scrollOffset

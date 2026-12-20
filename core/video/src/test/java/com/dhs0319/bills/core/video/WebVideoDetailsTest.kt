@@ -44,6 +44,36 @@ class WebVideoDetailsTest {
         assertEquals(10L, mapWebDetail(VideoRequestIds(aid = 42), view())?.ids?.cid)
     }
 
+    @Test fun singlePageUsesVideoTitleOnlyWhenPartIsBlankOrMissing() {
+        val ids = VideoRequestIds(bvid = "BVtest")
+        val page = JSONObject("""{"cid":10,"duration":69}""")
+        val data = view().put("videos", 1).put("pages", JSONArray().put(page))
+        for (part in listOf("", "  ", null)) {
+            page.put("part", part)
+            val result = requireNotNull(mapWebDetail(ids, data))
+            assertEquals(10L, result.ids.cid)
+            val partInfo = result.detail.pages.single()
+            assertEquals("Test", partInfo.part)
+            assertEquals(69L, partInfo.durationSec)
+        }
+        page.put("part", "Original")
+        assertEquals("Original", mapWebDetail(ids, data)?.detail?.pages?.single()?.part)
+    }
+
+    @Test fun blankPartStillRequiresSinglePageAndValidCid() {
+        val ids = VideoRequestIds(aid = 42)
+        val data = view()
+        val pages = data.getJSONArray("pages")
+        val page = pages.getJSONObject(0).put("part", "")
+        assertNull(mapWebDetail(ids, data))
+        pages.remove(1)
+        assertNull(mapWebDetail(ids, data))
+        data.put("videos", 1)
+        assertNull(mapWebDetail(ids.copy(cid = 99), data))
+        page.put("cid", 0)
+        assertNull(mapWebDetail(ids, data))
+    }
+
     @Test fun authenticatedResultPreservesMetadataAndDoesNotMutatePreview() {
         val basic = requireNotNull(mapWebDetail(VideoRequestIds(aid = 42), view()))
         val relation = JSONObject("""{"attention":true,"like":true,"dislike":false,"coin":2,"favorite":true}""")
@@ -128,6 +158,18 @@ class WebVideoDetailsTest {
         assertNull(optional { parseTeamFollowing(mids, response) })
         assertNull(optional { parseTeamFollowing(mids, response.put("data", "invalid")) })
         assertNull(optional { parseTeamFollowing(mids, response.put("data", JSONArray("[{}]"))) })
+    }
+
+    @Test fun redirectKeepsOnlyTheMatchingVideosUploadTime() {
+        val ids = VideoRequestIds(aid = 42, bvid = "BVtest")
+        val data = view().put("redirect_url", "https://www.bilibili.com/bangumi/play/ep1")
+        val publications = mutableListOf<WebPublication>()
+        assertNull(mapWebDetail(ids, data) { publications += it })
+        assertNull(mapWebDetail(ids.copy(aid = 43), data) { publications += it })
+        assertNull(mapWebDetail(ids.copy(bvid = "BVother"), data) { publications += it })
+        assertNull(mapWebDetail(ids, data.put("pubdate", 0)) { publications += it })
+        assertEquals(42L, publications.single().aid)
+        assertEquals(100L, publications.single().timestamp)
     }
 
     @Test fun redirectsAndIncompleteDataUseAppFallback() {

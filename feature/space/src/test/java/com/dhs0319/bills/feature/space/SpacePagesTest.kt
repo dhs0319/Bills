@@ -55,6 +55,16 @@ class SpacePagesTest {
         assertNull(opuses.copy(selectedSection = SpaceSection.HOME).activeFeed)
     }
 
+    @Test fun previewReadsTheRequestedFeedWithoutChangingTheActiveSection() {
+        val series = SpaceCategory.Collection(SpaceCategory.Collection.Kind.SERIES, 12, "漫游", total = 26)
+        val state = SpaceUiState(selectedSection = SpaceSection.DYNAMIC, category = series, dynamics = SpaceFeed())
+        assertNull(state.feedFor(SpaceSection.HOME))
+        assertTrue(state.collectionVideos === state.feedFor(SpaceSection.SUBMISSIONS))
+        assertNull(state.videoCount)
+        assertEquals(26, state.submissionVideoCount)
+        assertTrue(state.dynamics === state.activeFeed)
+    }
+
     @Test fun collectionCountUsesMetadataThenRetainsCorrectionsPerKindAndId() {
         val season = SpaceCategory.Collection(SpaceCategory.Collection.Kind.SEASON, 12, "漫游", total = 26)
         val series = SpaceCategory.Collection(SpaceCategory.Collection.Kind.SERIES, 12, "漫游", total = 0)

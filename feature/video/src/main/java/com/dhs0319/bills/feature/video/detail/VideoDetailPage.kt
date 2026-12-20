@@ -176,6 +176,7 @@ internal fun VideoDetailPage(
     isExpandedWidth: Boolean,
     detail: VideoDetail?,
     extras: VideoExtras?,
+    ownerCounts: State<WebVideoDetails.OwnerCounts?>?,
     detailPlaceholder: VideoDetail?,
     ids: ResolvedVideoIds,
     detailLoading: Boolean,
@@ -305,6 +306,7 @@ internal fun VideoDetailPage(
             isLandscape = isLandscape,
             detail = detail,
             extras = extras,
+            ownerCounts = ownerCounts,
             previousOwner = detailPlaceholder?.owner,
             ids = ids,
             loading = detailLoading,
@@ -589,8 +591,7 @@ internal fun VideoDetailPage(
 }
 
 internal class VideoExtras(private val web: WebVideoDetails, val aid: Long) {
-    var counts by mutableStateOf<WebVideoDetails.OwnerCounts?>(null)
-        private set
+    val counts = mutableStateOf<WebVideoDetails.OwnerCounts?>(null)
     var followedBy by mutableStateOf<Boolean?>(null)
         private set
     var related by mutableStateOf<List<VideoRelate>?>(null)
@@ -600,10 +601,7 @@ internal class VideoExtras(private val web: WebVideoDetails, val aid: Long) {
 
     suspend fun load(authorMid: Long?, viewer: Long) = coroutineScope {
         if (related == null) launch { related = web.related(aid) }
-        if (authorMid != null) {
-            if (counts == null) launch { counts = web.ownerCounts(authorMid) }
-            if (viewer > 0 && viewer != authorMid) loadFollowedBy(authorMid)
-        }
+        if (authorMid != null && viewer > 0 && viewer != authorMid) loadFollowedBy(authorMid)
     }
 
     suspend fun loadFollowedBy(mid: Long) {
@@ -787,6 +785,7 @@ private fun PlaylistPage(
 private fun VideoSummarySection(
     detail: VideoDetail?,
     extras: VideoExtras?,
+    ownerCounts: State<WebVideoDetails.OwnerCounts?>?,
     previousOwner: VideoOwner?,
     loading: Boolean,
     error: String?,
@@ -865,6 +864,7 @@ private fun VideoSummarySection(
                         detail.owner?.let { owner ->
                             OwnerRow(
                                 owner = owner,
+                                ownerCounts = ownerCounts,
                                 extras = extras,
                                 previousOwner = previousOwner,
                                 loading = loading,
@@ -899,6 +899,7 @@ private fun VideoSummarySection(
 @Composable
 private fun OwnerRow(
     owner: VideoOwner,
+    ownerCounts: State<WebVideoDetails.OwnerCounts?>?,
     extras: VideoExtras?,
     previousOwner: VideoOwner?,
     loading: Boolean,
@@ -908,9 +909,9 @@ private fun OwnerRow(
     followBusy: Boolean = false,
     onFollowClick: (() -> Unit)? = null
 ) {
-    val counts = extras?.counts
+    val counts = ownerCounts?.value
     val stats = previousOwner?.takeIf { it.mid > 0 && it.mid == owner.mid } ?: owner
-    val showStatsSkeleton = counts == null && (loading || extras != null)
+    val showStatsSkeleton = counts == null && (loading || ownerCounts != null)
     val rowModifier = if (onClick != null) {
         modifier
             .fillMaxWidth()

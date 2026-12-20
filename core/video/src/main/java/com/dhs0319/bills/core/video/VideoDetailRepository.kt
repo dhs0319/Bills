@@ -9,6 +9,7 @@ import com.bapis.bilibili.app.viewunite.common.ViewEpisode
 import com.bapis.bilibili.app.viewunite.common.Stat
 import com.bapis.bilibili.app.viewunite.common.UgcSeasons
 import com.bapis.bilibili.app.viewunite.pgcanymodel.ViewPgcAny
+import com.bapis.bilibili.app.viewunite.pugvanymodel.VideoEpisode
 import com.bapis.bilibili.app.viewunite.pugvanymodel.ViewPugvAny
 import com.bapis.bilibili.app.viewunite.ugcanymodel.ViewUgcAny
 import com.bapis.bilibili.app.viewunite.v1.Relate
@@ -189,16 +190,24 @@ class VideoDetailRepository @Inject constructor(
         biz: PlayBiz,
         onPreview: (VideoDetailResult) -> Unit
     ): VideoDetailResult {
+        var publication: WebPublication? = null
         if (biz == PlayBiz.UGC) {
-            optional { web.fetch(ids, onPreview) }?.let { return it }
+            optional { web.fetch(ids, onPreview) { publication = it } }?.let { return it }
         }
-        return fetchVideoDetail(ids, src, cancelWithCaller = true)
+        return fetchGrpcDetail(ids, src, cancelWithCaller = true, publication = publication)
     }
 
     suspend fun fetchVideoDetail(
         ids: VideoRequestIds,
         src: VideoSrc,
         cancelWithCaller: Boolean = false
+    ): VideoDetailResult = fetchGrpcDetail(ids, src, cancelWithCaller, publication = null)
+
+    private suspend fun fetchGrpcDetail(
+        ids: VideoRequestIds,
+        src: VideoSrc,
+        cancelWithCaller: Boolean,
+        publication: WebPublication?
     ): VideoDetailResult {
         val reply = withContext(Dispatchers.IO) {
             grpcClient.call(
@@ -209,7 +218,7 @@ class VideoDetailRepository @Inject constructor(
             )
         }
         return withContext(Dispatchers.Default) {
-            mapReply(ids, reply)
+            mapReply(ids, reply, publication)
         }
     }
 
@@ -255,13 +264,23 @@ class VideoDetailRepository @Inject constructor(
 
     private fun mapReply(
         requestIds: VideoRequestIds,
-        reply: ViewReply
+        reply: ViewReply,
+        publication: WebPublication?
     ): VideoDetailResult {
-        val ids = resolveIds(requestIds, reply)
         val biz = resolveBiz(reply)
-        val owner = mapOwner(reply)
+        val data = reply.supplement.value
+        val pgc = if (biz == PlayBiz.PGC && !data.isEmpty) ViewPgcAny.parseFrom(data) else null
+        val selected = when {
+            pgc != null -> pgc.selectEpisode(requestIds)
+            biz == PlayBiz.PUGV && !data.isEmpty -> ViewPugvAny.parseFrom(data).selectEpisode(requestIds)
+            else -> null
+        }
+        val ids = resolveIds(requestIds, reply, selected)
+        val owner = mapOwner(reply) ?: pgc?.resolveOwner(reply, ids)
         var title = reply.arc.title
-        var pubTs: Long? = null
+        var pubTs = publication?.takeIf {
+            biz == PlayBiz.PGC && it.aid == ids.aid && it.aid == reply.arc.aid
+        }?.timestamp
         var desc = ""
         val tags = mutableListOf<String>()
         val staffs = mutableListOf<VideoStaff>()
@@ -282,14 +301,14 @@ class VideoDetailRepository @Inject constructor(
 
                     Module.DataCase.UGC_INTRODUCTION -> {
                         val ugc = mod.ugcIntroduction
-                        tags += ugc.tagsList.mapNotNull { it.name.takeIf(String::isNotBlank) }
-                        pubTs = ugc.pubdate.takeIf { it > 0L }
+                        ugc.tagsList.mapNotNullTo(tags) { it.name.takeIf(String::isNotBlank) }
+                        if (pubTs == null) pubTs = ugc.pubdate.takeIf { it > 0L }
                         desc = ugc.descList.joinToString("\n") { it.text.trim() }.trim()
                     }
 
                     Module.DataCase.STAFFS -> {
-                        staffs += mod.staffs.staffList.mapNotNull { staff ->
-                            val name = staff.name.ifBlank { return@mapNotNull null }
+                        mod.staffs.staffList.mapNotNullTo(staffs) { staff ->
+                            val name = staff.name.ifBlank { return@mapNotNullTo null }
                             VideoStaff(
                                 role = staff.title.ifBlank { "成员" },
                                 name = name,
@@ -311,7 +330,7 @@ class VideoDetailRepository @Inject constructor(
                     }
 
                     Module.DataCase.RELATES -> {
-                        relates += mapRelates(mod.relates.cardsList)
+                        mod.relates.cardsList.mapNotNullTo(relates, ::mapRelatedCard)
                     }
 
                     else -> Unit
@@ -512,100 +531,59 @@ class VideoDetailRepository @Inject constructor(
         }
     }
 
-    private fun mapRelates(cards: List<RelateCard>): List<VideoRelate> {
-        return cards.mapNotNull { card ->
-            if (card.cardCase != RelateCard.CardCase.AV) return@mapNotNull null
-            val basic = card.basicInfo
-            val aid = basic.id.takeIf { it > 0L }
-                ?: VideoTargetTool.aid(basic.uri)
-                ?: return@mapNotNull null
-            val cid = card.av.cid.takeIf { it > 0L }
-                ?: VideoTargetTool.cid(basic.uri)
-                ?: return@mapNotNull null
-            val ids = ResolvedVideoIds(
-                aid = aid,
-                cid = cid,
-                bvid = VideoTargetTool.bvid(basic.uri)
-            )
-            val title = basic.title.ifBlank { return@mapNotNull null }
-            val viewText = card.av.stat.vt.text.ifBlank {
-                card.av.stat.vt.value.toString()
-            }.takeIf(String::isNotBlank)
-            val danmakuText = card.av.stat.danmaku.text.ifBlank {
-                card.av.stat.danmaku.value.toString()
-            }.takeIf(String::isNotBlank)
-            VideoRelate(
-                target = ids.toUgcTarget(
-                    VideoTargetTool.relate(
-                        trackId = basic.trackId,
-                        reportFlowData = basic.reportFlowData,
-                        fromSpmidSuffix = basic.fromSpmidSuffix
-                    ).copy(
-                        titleHint = title,
-                        ownerNameHint = basic.author.title.ifBlank { null },
-                        coverHint = basic.cover.httpsImageUrl().ifBlank { null }
-                    )
-                ),
-                title = title,
-                cover = basic.cover.httpsImageUrl(),
-                author = basic.author.title.ifBlank { null },
-                durationText = card.av.durationText.ifBlank {
-                    card.av.duration.takeIf { it > 0L }?.let(::formatVideoSeconds)
-                },
-                viewText = viewText,
-                danmakuText = danmakuText,
-                reason = if (card.av.hasRcmdReason()) {
-                    card.av.rcmdReason.text.takeIf(String::isNotBlank)
-                } else {
-                    null
-                }
-            )
-        }
+    private fun mapRelatedCard(card: RelateCard): VideoRelate? {
+        if (card.cardCase != RelateCard.CardCase.AV) return null
+        val basic = card.basicInfo
+        val av = card.av
+        val title = basic.title.ifBlank { return null }
+        val aid = basic.id.takeIf { it > 0L } ?: VideoTargetTool.aid(basic.uri) ?: return null
+        val cid = av.cid.takeIf { it > 0L } ?: VideoTargetTool.cid(basic.uri) ?: return null
+        val cover = basic.cover.httpsImageUrl()
+        val author = basic.author.title.ifBlank { null }
+        val src = VideoTargetTool.relate(
+            trackId = basic.trackId,
+            reportFlowData = basic.reportFlowData,
+            fromSpmidSuffix = basic.fromSpmidSuffix
+        ).copy(titleHint = title, ownerNameHint = author, coverHint = cover.ifBlank { null })
+        return VideoRelate(
+            target = VideoTarget.Ugc(aid, cid, VideoTargetTool.bvid(basic.uri), src),
+            title = title,
+            cover = cover,
+            author = author,
+            durationText = av.durationText.ifBlank { av.duration.takeIf { it > 0L }?.let(::formatVideoSeconds) },
+            viewText = av.stat.vt.text.ifBlank { av.stat.vt.value.toString() },
+            danmakuText = av.stat.danmaku.text.ifBlank { av.stat.danmaku.value.toString() },
+            reason = av.rcmdReason.text.takeIf(String::isNotBlank)
+        )
     }
 
     private fun resolveIds(
         requestIds: VideoRequestIds,
-        reply: ViewReply
+        reply: ViewReply,
+        selected: ResolvedVideoIds?
     ): ResolvedVideoIds {
-        val arcIds = ResolvedVideoIds(
-            aid = reply.arc.aid,
-            cid = reply.arc.cid,
-            bvid = reply.arc.bvid.takeIf(String::isNotBlank)
-        )
-        val reportIds = ResolvedVideoIds(
-            aid = reply.reportMap["aid"]?.toLongOrNull() ?: 0L,
-            cid = reply.reportMap["cid"]?.toLongOrNull() ?: 0L,
-            epId = reply.reportMap["epid"]?.toLongOrNull()
-                ?: reply.reportMap["ep_id"]?.toLongOrNull()
-                ?: 0L,
-            seasonId = reply.reportMap["sid"]?.toLongOrNull()
-                ?: reply.reportMap["season_id"]?.toLongOrNull()
-                ?: 0L,
-            bvid = reply.reportMap["bvid"]?.takeIf(String::isNotBlank)
-        )
-        val supplement = parseSupplementIds(reply)
-        val selected = selectCurrentSupplementIds(requestIds, supplement.ids, supplement.current)
+        val report = reply.reportMap
         return ResolvedVideoIds(
             aid = requestIds.aid.takeIf { it > 0L }
                 ?: selected?.aid?.takeIf { it > 0L }
-                ?: reportIds.aid.takeIf { it > 0L }
-                ?: arcIds.aid,
+                ?: report["aid"]?.toLongOrNull()?.takeIf { it > 0L }
+                ?: reply.arc.aid,
             cid = requestIds.cid.takeIf { it > 0L }
                 ?: selected?.cid?.takeIf { it > 0L }
-                ?: reportIds.cid.takeIf { it > 0L }
-                ?: arcIds.cid,
+                ?: report["cid"]?.toLongOrNull()?.takeIf { it > 0L }
+                ?: reply.arc.cid,
             epId = requestIds.epId.takeIf { it > 0L }
                 ?: selected?.epId?.takeIf { it > 0L }
-                ?: reportIds.epId.takeIf { it > 0L }
+                ?: (report["epid"]?.toLongOrNull() ?: report["ep_id"]?.toLongOrNull())?.takeIf { it > 0L }
                 ?: 0L,
             seasonId = requestIds.seasonId.takeIf { it > 0L }
                 ?: selected?.seasonId?.takeIf { it > 0L }
-                ?: reportIds.seasonId.takeIf { it > 0L }
+                ?: (report["sid"]?.toLongOrNull() ?: report["season_id"]?.toLongOrNull())?.takeIf { it > 0L }
                 ?: 0L,
             bvid = requestIds.bvid?.takeIf(String::isNotBlank)
                 ?: selected?.bvid?.takeIf(String::isNotBlank)
-                ?: reportIds.bvid?.takeIf(String::isNotBlank)
-                ?: arcIds.bvid?.takeIf(String::isNotBlank)
+                ?: report["bvid"]?.takeIf(String::isNotBlank)
+                ?: reply.arc.bvid.takeIf(String::isNotBlank)
         )
     }
 
@@ -615,82 +593,6 @@ class VideoDetailRepository @Inject constructor(
             reply.supplement.typeUrl.endsWith("ViewPgcAny") -> PlayBiz.PGC
             else -> PlayBiz.UGC
         }
-    }
-
-    private fun selectCurrentSupplementIds(
-        requestIds: VideoRequestIds,
-        ids: List<ResolvedVideoIds>,
-        preferred: ResolvedVideoIds?
-    ): ResolvedVideoIds? {
-        if (ids.isEmpty()) return preferred
-        return ids.firstOrNull { requestIds.epId > 0L && it.epId == requestIds.epId }
-            ?: ids.firstOrNull { requestIds.cid > 0L && it.cid == requestIds.cid }
-            ?: ids.firstOrNull { requestIds.aid > 0L && it.aid == requestIds.aid }
-            ?: ids.firstOrNull { preferred?.epId?.takeIf { epId -> epId > 0L } == it.epId }
-            ?: preferred
-            ?: ids.firstOrNull { requestIds.seasonId > 0L && it.seasonId == requestIds.seasonId }
-            ?: ids.first()
-    }
-
-    private fun parseSupplementIds(reply: ViewReply): SupplementIds {
-        if (!reply.hasSupplement()) return SupplementIds()
-        val supplement = reply.supplement
-        if (supplement.typeUrl.isBlank() || supplement.value.isEmpty) return SupplementIds()
-        return when {
-            supplement.typeUrl.endsWith("ViewPgcAny") -> {
-                val pgc = ViewPgcAny.parseFrom(supplement.value)
-                val seasonId = pgc.ogvData.seasonId
-                val ids = pgc.ogvData.reserve.episodesList.map {
-                    it.toResolvedIds(seasonId)
-                }
-                val current = pgc.ogvData.newEp.id
-                    .takeIf { it > 0 }
-                    ?.toLong()
-                    ?.let { epId ->
-                        ids.firstOrNull { it.epId == epId } ?: ResolvedVideoIds(
-                            epId = epId,
-                            seasonId = seasonId
-                        )
-                    }
-                SupplementIds(ids = ids, current = current)
-            }
-
-            supplement.typeUrl.endsWith("ViewPugvAny") -> {
-                val pugv = ViewPugvAny.parseFrom(supplement.value)
-                val seasonId = pugv.seasonOverview.seasonId
-                var current: ResolvedVideoIds? = null
-                val ids = buildList {
-                    for (section in pugv.sectionInfo.sectionsList) for (ep in section.episodesList) {
-                        if (!ep.hasVideoEpisode()) continue
-                        val video = ep.videoEpisode
-                        val id = ResolvedVideoIds(
-                            aid = video.aid,
-                            cid = video.cid,
-                            epId = video.episodeId,
-                            seasonId = seasonId,
-                            bvid = VideoTargetTool.bvid(video.shareLink)
-                        )
-                        if (current == null && video.history.lastPlay) current = id
-                        add(id)
-                    }
-                }
-                SupplementIds(ids = ids, current = current)
-            }
-
-            else -> SupplementIds()
-        }.let { parsed ->
-            parsed.copy(ids = parsed.ids.filter { it.hasAny })
-        }
-    }
-
-    private fun ViewEpisode.toResolvedIds(seasonId: Long): ResolvedVideoIds {
-        return ResolvedVideoIds(
-            aid = aid,
-            cid = cid,
-            epId = epId,
-            seasonId = seasonId,
-            bvid = bvid.takeIf(String::isNotBlank) ?: VideoTargetTool.bvid(shareUrl)
-        )
     }
 
     private data class WebVideoMetadata(
@@ -706,11 +608,6 @@ class VideoDetailRepository @Inject constructor(
         val source: UgcSeasons,
         val owner: VideoOwner?,
         val detail: VideoSeason
-    )
-
-    private data class SupplementIds(
-        val ids: List<ResolvedVideoIds> = emptyList(),
-        val current: ResolvedVideoIds? = null
     )
 
     private companion object {
@@ -737,6 +634,106 @@ class VideoDetailRepository @Inject constructor(
             "reply_down_style" to "0"
         )
     }
+}
+
+// Keep references to candidates. Only the selected episode needs its share link parsed.
+private class EpisodeSelection<T : Any>(private val request: VideoRequestIds) {
+    private var byCid: T? = null
+    private var byAid: T? = null
+    private var byEpisode: T? = null
+    val match: T? get() = byEpisode ?: byCid ?: byAid
+
+    fun select(episode: T, epId: Long, cid: Long, aid: Long): Boolean {
+        if (request.epId > 0 && request.epId == epId) byEpisode = episode
+        if (byCid == null && request.cid > 0 && request.cid == cid) byCid = episode
+        if (byAid == null && request.aid > 0 && request.aid == aid) byAid = episode
+        return when {
+            request.epId > 0 -> byEpisode != null
+            request.cid > 0 -> byCid != null
+            else -> byAid != null
+        }
+    }
+}
+
+internal fun ViewPgcAny.selectEpisode(request: VideoRequestIds): ResolvedVideoIds? {
+    val seasonId = ogvData.seasonId
+    val latestId = ogvData.newEp.id.toLong()
+    val selection = EpisodeSelection<ViewEpisode>(request)
+    var fallback: ViewEpisode? = null
+    for (ep in ogvData.reserve.episodesList) {
+        if (selection.select(ep, ep.epId, ep.cid, ep.aid)) break
+        if (fallback != null) continue
+        if (latestId > 0) {
+            if (ep.epId == latestId) fallback = ep
+        } else if (seasonId > 0 || ep.epId > 0 || ep.cid > 0 || ep.aid > 0 ||
+            ep.bvid.isNotBlank() || VideoTargetTool.bvid(ep.shareUrl) != null
+        ) fallback = ep
+    }
+    val ep = selection.match ?: fallback
+        ?: return if (latestId > 0) ResolvedVideoIds(epId = latestId, seasonId = seasonId) else null
+    return ResolvedVideoIds(
+        aid = ep.aid, cid = ep.cid, epId = ep.epId, seasonId = seasonId,
+        bvid = ep.bvid.takeIf(String::isNotBlank) ?: VideoTargetTool.bvid(ep.shareUrl)
+    )
+}
+
+internal fun ViewPugvAny.selectEpisode(request: VideoRequestIds): ResolvedVideoIds? {
+    val seasonId = seasonOverview.seasonId
+    val selection = EpisodeSelection<VideoEpisode>(request)
+    var first: VideoEpisode? = null
+    var lastPlayed: VideoEpisode? = null
+    sections@ for (section in sectionInfo.sectionsList) for (ep in section.episodesList) {
+        if (!ep.hasVideoEpisode()) continue
+        val video = ep.videoEpisode
+        if (selection.select(video, video.episodeId, video.cid, video.aid)) break@sections
+        if (lastPlayed == null && video.history.lastPlay) lastPlayed = video
+        if (first == null && (seasonId > 0 || video.episodeId > 0 || video.cid > 0 || video.aid > 0 ||
+                VideoTargetTool.bvid(video.shareLink) != null)
+        ) first = video
+    }
+    val video = selection.match ?: lastPlayed ?: first ?: return null
+    return ResolvedVideoIds(
+        aid = video.aid, cid = video.cid, epId = video.episodeId, seasonId = seasonId,
+        bvid = VideoTargetTool.bvid(video.shareLink)
+    )
+}
+
+internal fun ViewPgcAny.resolveOwner(reply: ViewReply, ids: ResolvedVideoIds): VideoOwner? {
+    if (allUpInfoCount == 0) return null
+    if (reply.arc.aid > 0 && ids.aid > 0 && reply.arc.aid != ids.aid) return null
+    // The season can contain uploads by different accounts. Only use the current video's MID.
+    val reported = reply.reportMap["up_mid"]?.toLongOrNull()?.takeIf { it > 0 }
+    val mid = if (allUpInfoCount == 1 && reported != null && containsAllUpInfo(reported)) {
+        reported
+    } else {
+        reply.currentEpisodeMid(ids) ?: reported ?: return null
+    }
+    val up = allUpInfoMap[mid] ?: return null
+    if (up.mid > 0 && up.mid != mid) return null
+    return VideoOwner(
+        mid = mid,
+        name = up.name.ifBlank { return null },
+        fansText = up.fans.ifBlank { null },
+        arcCountText = null,
+        face = up.face.httpsImageUrl().ifBlank { null },
+        isFollowing = up.attention > 0
+    )
+}
+
+private fun ViewReply.currentEpisodeMid(ids: ResolvedVideoIds): Long? {
+    val intro = tab.tabModuleList.firstOrNull { it.tabType == TabType.TAB_INTRODUCTION } ?: return null
+    for (module in intro.introduction.modulesList) {
+        if (!module.hasSectionData()) continue
+        val ep = module.sectionData.episodesList.firstOrNull {
+            when {
+                ids.cid > 0 && it.cid > 0 -> it.cid == ids.cid
+                ids.aid > 0 && it.aid > 0 -> it.aid == ids.aid
+                else -> ids.epId > 0 && it.epId == ids.epId
+            }
+        } ?: continue
+        return ep.upInfo.mid.takeIf { it > 0 } ?: ep.upInfosList.singleOrNull()?.mid?.takeIf { it > 0 }
+    }
+    return null
 }
 
 internal fun mapTeam(staffs: List<VideoStaff>, owner: VideoOwner?): List<VideoStaff> {

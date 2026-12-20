@@ -1,6 +1,5 @@
 package com.dhs0319.bills.feature.space
 
-import androidx.compose.animation.core.animate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.scrollable
@@ -19,19 +18,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridScope
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
-import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -39,20 +40,25 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -114,6 +120,7 @@ fun SpaceScreen(
         onPlayAll = { viewModel.playAll(onPlayAll) },
         onOpenSpace = onOpenSpace,
         onSelectSection = viewModel::selectSection,
+        onPreviewDynamics = viewModel::ensureDynamics,
         onSelectOrder = viewModel::selectOrder,
         onToggleCollectionOrder = viewModel::toggleCollectionOrder,
         onSelectCategory = viewModel::selectCategory,
@@ -144,9 +151,12 @@ internal fun SpaceContent(
     onToggleFollow: () -> Unit,
     onToggleBlock: () -> Unit,
     onRetry: () -> Unit,
-    onLoadMore: () -> Unit
+    onLoadMore: () -> Unit,
+    onPreviewDynamics: () -> Unit = {}
 ) {
-    val grid = rememberLazyStaggeredGridState()
+    val pager = rememberPagerState(initialPage = state.selectedSection.ordinal) { SpaceSection.entries.size }
+    val grids = rememberSaveable(saver = remember(pager) { SpaceGrids.saver(pager) }) { SpaceGrids() }
+    val grid = grids[pager.settledPage]
     val safe = WindowInsets.safeDrawing.asPaddingValues()
     val direction = LocalLayoutDirection.current
     val side = maxOf(safe.calculateLeftPadding(direction), safe.calculateRightPadding(direction))
@@ -154,7 +164,7 @@ internal fun SpaceContent(
     val tablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
     val preferredColumns = rememberHorizontalVideoCardColumnCount()
     val header = state.header
-    val profileEntry = rememberProfileEntry(header != null)
+    val animateProfile = remember { header == null }
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val usableWidth = maxWidth - side * 2
         val wide = usableWidth >= 720.dp * LocalAppFontScale.current.coerceAtLeast(1f)
@@ -182,16 +192,7 @@ internal fun SpaceContent(
                 else StateMessageCard(state.homeError, isError = true, actionText = "重试", onAction = onRetry)
             }
         } else {
-            val feed = state.activeFeed
-            val pageWidth = maxWidth
-            val inset = if (state.showingDynamics && columns == 1) side else edge
-            val size = feed?.items?.size ?: 0
-            val rows = (size + columns - 1) / columns
             val viewport = (maxHeight - bar - safe.calculateBottomPadding()).coerceAtLeast(0.dp)
-            if (feed?.canAutoLoad == true) {
-                LoadNextPage(grid, state.selectedSection, if (state.showingDynamics) size else rows,
-                    if (state.showingDynamics) columns else 1, onLoadMore)
-            }
             SpaceBanner(
                 url = bannerUrl,
                 expandedHeight = expanded,
@@ -201,175 +202,247 @@ internal fun SpaceContent(
                 onLoadError = { if (useNight) nightFailed = true },
                 onAspectRatio = { aspect = it }
             )
+            val scope = rememberCoroutineScope()
+            val animationsEnabled = LocalAnimations.current.enabled
             var profileHeight by remember { mutableIntStateOf(0) }
-            val showVideoActions = (state.videoCount ?: 0) > 0
-            val tabsHeight = spaceTabsHeight(state.selectedSection, state.category, showVideoActions)
-            val tabsHeightPx = with(LocalDensity.current) { tabsHeight.roundToPx() }
             var returnJob by remember { mutableStateOf<Job?>(null) }
-            LazyVerticalStaggeredGrid(
-                columns = StaggeredGridCells.Fixed(columns),
-                state = grid,
-                modifier = Modifier.fillMaxSize().padding(top = bar).nestedScroll(scroll),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(start = inset, end = inset, bottom = safe.calculateBottomPadding() + 16.dp),
-                overscrollEffect = null
-            ) {
-                item(key = "profile", span = StaggeredGridItemSpan.FullLine, contentType = "profile") {
-                    Column(Modifier.requiredWidth(pageWidth).onSizeChanged { profileHeight = it.height }) {
+            val mainHeight = mainTabHeight()
+            val density = LocalDensity.current
+            val mainHeightPx = with(density) { mainHeight.roundToPx() }
+            val category = state.category
+            val section = state.selectedSection
+            val videoCount = state.submissionVideoCount?.takeIf { it > 0 }
+            val submissionHeight = submissionTabsHeight(videoCount != null)
+            fun tabsHeightFor(tab: SpaceSection) =
+                if (tab == SpaceSection.SUBMISSIONS) mainHeight + submissionHeight else mainHeight
+            fun returnTo(target: Int) {
+                returnJob?.cancel()
+                if (grid.firstVisibleItemIndex < target || !grid.canScrollBackward) return
+                val lanes = if (section == SpaceSection.DYNAMIC) columns else 1
+                val tabsHeightPx = with(density) { tabsHeightFor(section).roundToPx() }
+                if (!animationsEnabled || grid.isFarFromTop(target, lanes, profileHeight, tabsHeightPx)) {
+                    grid.requestScrollToItem(target)
+                } else {
+                    returnJob = scope.launch { grid.animateScrollToItem(target) }
+                }
+            }
+            fun resetIfPinned() {
+                returnJob?.cancel()
+                if (grid.firstVisibleItemIndex >= TabsIndex) grid.requestScrollToItem(TabsIndex)
+            }
+
+            val selectSection by rememberUpdatedState(onSelectSection)
+            val selected by rememberUpdatedState(section)
+            LaunchedEffect(pager) {
+                snapshotFlow { if (pager.isScrollInProgress) null else pager.settledPage }.collect { page ->
+                    if (page == null) {
+                        returnJob?.cancel()
+                        grids.alignWith(pager.settledPage)
+                    } else {
+                        val target = SpaceSection.entries[page]
+                        if (target != selected) selectSection(target)
+                    }
+                }
+            }
+            if (state.dynamics == null) {
+                LaunchedEffect(pager) {
+                    snapshotFlow { pager.targetPage }.first { it == SpaceSection.DYNAMIC.ordinal }
+                    onPreviewDynamics()
+                }
+            }
+
+            Box(Modifier.fillMaxSize().padding(top = bar).clipToBounds()) {
+                // One profile and main tab row stay in place as the page contents scroll horizontally.
+                Column(
+                    Modifier.zIndex(1f).wrapContentHeight(Alignment.Top, unbounded = true)
+                        .offset { IntOffset(0, scroll.visibleProfileHeight(profileHeight) - profileHeight) }
+                        .nestedScroll(scroll).scrollable(grid, Orientation.Vertical, reverseDirection = true)
+                ) {
+                    Column(Modifier.onSizeChanged { profileHeight = it.height }) {
                         BannerGap(gap, scroll)
                         SpaceProfilePanel(header, wide, PaddingValues(horizontal = edge + 4.dp),
-                            onOpenRelation, onToggleFollow, onToggleBlock, contentModifier = profileEntry.value)
+                            onOpenRelation, onToggleFollow, onToggleBlock, animateEntry = animateProfile)
                     }
+                    SpaceTabs(pager, mainHeight, edge, onReselect = { returnTo(0) })
                 }
-                item(key = "tabs", span = StaggeredGridItemSpan.FullLine, contentType = "tabs") {
-                    Spacer(Modifier.fillMaxWidth().height(tabsHeight))
-                }
-                if (state.selectedSection == SpaceSection.HOME) {
-                    homeSections(
-                        profile = header.profile,
-                        videos = state.homeVideos,
-                        opuses = state.opuses,
-                        columns = if (wide) 4 else 2,
-                        onOpenVideo = onOpenVideo,
-                        onOpenOpus = onOpenDynamic,
-                        onLoadOpuses = onLoadMore,
-                        onRetry = onRetry,
-                        onMore = {
-                            returnJob?.cancel()
-                            onSelectCategory(it)
-                            grid.requestScrollToItem(TabsIndex)
-                        }
-                    )
-                } else if (state.showingDynamics) {
-                    items(
-                        state.dynamics?.items.orEmpty(),
-                        key = { "d:${it.id}" },
-                        contentType = { it.body::class }
-                    ) { item ->
-                        SpaceDynamicCard(
-                            item, header.profile, onOpenDynamic, onOpenLive, onOpenVideo, onOpenSpace,
-                            modifier = if (columns == 1) Modifier.padding(vertical = 4.dp) else Modifier.padding(top = 10.dp),
-                            wide = columns > 1
-                        )
+                HorizontalPager(
+                    state = pager,
+                    modifier = Modifier.fillMaxSize(),
+                    overscrollEffect = null
+                ) { page ->
+                    val target = SpaceSection.entries[page]
+                    val active = target == section
+                    val dynamic = target == SpaceSection.DYNAMIC
+                    val pageGrid = grids[page]
+                    val tabsHeight = tabsHeightFor(target)
+                    val feed = state.feedFor(target)
+                    val inset = if (dynamic && columns == 1) side else edge
+                    val size = feed?.items?.size ?: 0
+                    val count = if (dynamic) size else (size + columns - 1) / columns
+                    if (active && feed?.canAutoLoad == true) {
+                        LoadNextPage(pageGrid, count, if (dynamic) columns else 1, onLoadMore)
                     }
-                } else {
-                    // Submissions stay in aligned rows, even when some cards have no cover.
-                    val opuses = state.category == SpaceCategory.Opuses
-                    val posts = state.opuses?.items.orEmpty()
-                    val videos = state.activeVideos.items
-                    items(
-                        count = rows,
-                        span = { StaggeredGridItemSpan.FullLine },
-                        key = { row ->
-                            val index = row * columns
-                            if (opuses) "o:${posts[index].id}" else videos[index].let { "v:${it.aid}:${it.cid}" }
-                        },
-                        contentType = { if (opuses) "opus" else "video" }
-                    ) { row ->
-                        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            repeat(columns) { column ->
-                                val index = row * columns + column
-                                Box(Modifier.weight(1f)) {
-                                    if (index < size) {
-                                        if (opuses) SpaceOpusCard(posts[index], cardWidth, tablet, onOpenDynamic)
-                                        else SpaceVideoCard(videos[index], cardWidth, tablet, onOpenVideo)
+                    Box(Modifier.fillMaxSize()) {
+                        LazyVerticalStaggeredGrid(
+                            columns = StaggeredGridCells.Fixed(columns),
+                            state = pageGrid,
+                            modifier = Modifier.fillMaxSize().nestedScroll(scroll),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(start = inset, end = inset, bottom = safe.calculateBottomPadding() + 16.dp),
+                            overscrollEffect = null
+                        ) {
+                            item(key = "profile", span = StaggeredGridItemSpan.FullLine, contentType = "profile") {
+                                Spacer(Modifier.fillMaxWidth().layout { _, constraints ->
+                                    layout(constraints.maxWidth, profileHeight) {}
+                                })
+                            }
+                            item(key = "tabs", span = StaggeredGridItemSpan.FullLine, contentType = "tabs") {
+                                Spacer(Modifier.fillMaxWidth().height(tabsHeight))
+                            }
+                            if (target == SpaceSection.HOME) {
+                                homeSections(
+                                    profile = header.profile,
+                                    videos = state.homeVideos,
+                                    opuses = state.opuses,
+                                    columns = if (wide) 4 else 2,
+                                    onOpenVideo = onOpenVideo,
+                                    onOpenOpus = onOpenDynamic,
+                                    onLoadOpuses = if (active) onLoadMore else null,
+                                    onRetry = onRetry,
+                                    onMore = {
+                                        returnJob?.cancel()
+                                        onSelectCategory(it)
+                                        val submissions = SpaceSection.SUBMISSIONS.ordinal
+                                        grids[submissions].requestScrollToItem(TabsIndex)
+                                        pager.requestScrollToPage(submissions)
+                                    }
+                                )
+                            } else if (dynamic) {
+                                items(
+                                    state.dynamics?.items.orEmpty(),
+                                    key = { "d:${it.id}" },
+                                    contentType = { it.body::class }
+                                ) { item ->
+                                    SpaceDynamicCard(
+                                        item, header.profile, onOpenDynamic, onOpenLive, onOpenVideo, onOpenSpace,
+                                        modifier = if (columns == 1) Modifier.padding(vertical = 4.dp) else Modifier.padding(top = 10.dp),
+                                        wide = columns > 1
+                                    )
+                                }
+                            } else {
+                                submissionRows(state, count, columns, cardWidth, tablet, onOpenDynamic, onOpenVideo)
+                            }
+                            if (feed != null && !feed.canAutoLoad) {
+                                item(key = "status", span = StaggeredGridItemSpan.FullLine, contentType = "status") {
+                                    val minHeight = if (feed.items.isEmpty()) viewport - tabsHeight else 0.dp
+                                    Box(Modifier.heightIn(min = minHeight)) {
+                                        val label = when {
+                                            dynamic -> "动态"
+                                            category == SpaceCategory.Opuses -> "图文"
+                                            else -> "视频"
+                                        }
+                                        FeedStatus(feed, label, edge - inset, onRetry)
                                     }
                                 }
                             }
                         }
-                    }
-                }
-                if (feed != null && !feed.canAutoLoad) {
-                    item(key = "status", span = StaggeredGridItemSpan.FullLine, contentType = "status") {
-                        val minHeight = if (feed.loading && feed.items.isEmpty()) viewport else 0.dp
-                        Box(Modifier.heightIn(min = minHeight)) {
-                            FeedStatus(feed, state.feedLabel, edge - inset, onRetry)
+                        if (target == SpaceSection.SUBMISSIONS) {
+                            Box(Modifier.offset {
+                                IntOffset(0, scroll.visibleProfileHeight(profileHeight) + mainHeightPx)
+                            }.height(submissionHeight).nestedScroll(scroll)
+                                .scrollable(pageGrid, Orientation.Vertical, reverseDirection = true)) {
+                                SubmissionTabs(
+                                    state = state,
+                                    videoCount = videoCount,
+                                    onPlayAll = onPlayAll,
+                                    onToggleCollectionOrder = { resetIfPinned(); onToggleCollectionOrder() },
+                                    edge = edge,
+                                    onCategory = {
+                                        if (it.key == category.key) returnTo(TabsIndex)
+                                        else {
+                                            resetIfPinned()
+                                            onSelectCategory(it)
+                                        }
+                                    },
+                                    onLoadCollections = onLoadCollections,
+                                    onOrder = { resetIfPinned(); onSelectOrder(it) }
+                                )
+                            }
                         }
                     }
                 }
-            }
-            Box(
-                Modifier.padding(top = bar).offset {
-                    // Once pinned, avoid subscribing to per-pixel layout changes.
-                    if (!scroll.profileVisible) return@offset IntOffset.Zero
-                    val profile = grid.layoutInfo.visibleItemsInfo.firstOrNull()
-                    if (profile?.index == 0) IntOffset(0, (profile.offset.y + profile.size.height).coerceAtLeast(0))
-                    else IntOffset.Zero
-                }.height(tabsHeight)
-                    .nestedScroll(scroll)
-                    .scrollable(grid, Orientation.Vertical, reverseDirection = true)
-            ) {
-                val scope = rememberCoroutineScope()
-                val animationsEnabled = LocalAnimations.current.enabled
-                val section = state.selectedSection
-                val category = state.category
-                fun returnTo(target: Int) {
-                    returnJob?.cancel()
-                    if (grid.firstVisibleItemIndex < target || !grid.canScrollBackward) return
-                    val lanes = if (section == SpaceSection.DYNAMIC) columns else 1
-                    if (!animationsEnabled || grid.isFarFromTop(target, lanes, profileHeight, tabsHeightPx)) {
-                        grid.requestScrollToItem(target)
-                    } else {
-                        returnJob = scope.launch { grid.animateScrollToItem(target) }
-                    }
-                }
-                fun resetIfPinned() {
-                    returnJob?.cancel()
-                    if (grid.firstVisibleItemIndex >= TabsIndex) grid.requestScrollToItem(TabsIndex)
-                }
-                SpaceTabs(
-                    section = section,
-                    category = category,
-                    collections = state.collections,
-                    videoCount = state.videoCount,
-                    canPlay = state.activeVideos.items.isNotEmpty() && !state.preparingPlaylist,
-                    canResume = state.canResume,
-                    onPlayAll = onPlayAll,
-                    orders = state.orders,
-                    selectedOrder = state.selectedOrder,
-                    collectionAscending = state.collectionAscending,
-                    onToggleCollectionOrder = { resetIfPinned(); onToggleCollectionOrder() },
-                    edge = edge,
-                    onSelect = {
-                        if (it == section) returnTo(0)
-                        else {
-                            resetIfPinned()
-                            onSelectSection(it)
-                        }
-                    },
-                    onCategory = {
-                        if (it.key == category.key) returnTo(TabsIndex)
-                        else {
-                            resetIfPinned()
-                            onSelectCategory(it)
-                        }
-                    },
-                    onLoadCollections = onLoadCollections,
-                    onOrder = { resetIfPinned(); onSelectOrder(it) }
-                )
             }
         }
         SpaceTopBar(header, scroll, onBack, onOpenIm, onToggleBlock)
     }
 }
 
-@Composable
-private fun rememberProfileEntry(ready: Boolean): State<Modifier> {
-    val motion = LocalAnimations.current
-    // Only the profile item observes removal of the temporary layer.
-    val opacity = remember { if (!ready && motion.enabled) mutableFloatStateOf(0f) else null }
-    val entry = remember {
-        mutableStateOf(if (opacity == null) Modifier else Modifier.graphicsLayer { alpha = opacity.floatValue })
-    }
-    if (ready && opacity != null) {
-        LaunchedEffect(Unit) {
-            animate(0f, 1f, animationSpec = motion.mediumSpec) { value, _ ->
-                opacity.floatValue = value
+// Save the same page as PagerState. Other pages inherit the shared header position on demand.
+private class SpaceGrids {
+    private val pages = arrayOfNulls<LazyStaggeredGridState>(SpaceSection.entries.size)
+    private var index = 0
+    private var offset = 0
+
+    operator fun get(page: Int): LazyStaggeredGridState =
+        pages[page] ?: LazyStaggeredGridState(index, offset).also { pages[page] = it }
+
+    fun alignWith(page: Int) {
+        val current = get(page)
+        index = minOf(current.firstVisibleItemIndex, TabsIndex)
+        offset = if (index == 0) current.firstVisibleItemScrollOffset else 0
+        for (other in pages) {
+            if (other == null || other === current) continue
+            if (other.firstVisibleItemIndex != index || other.firstVisibleItemScrollOffset != offset) {
+                other.requestScrollToItem(index, offset)
             }
-            entry.value = Modifier
         }
     }
-    return entry
+
+    companion object {
+        fun saver(pager: PagerState) = Saver<SpaceGrids, Any>(
+            save = { grids -> with(LazyStaggeredGridState.Saver) { save(grids[pager.currentPage]) } },
+            restore = { saved ->
+                SpaceGrids().apply { pages[pager.currentPage] = LazyStaggeredGridState.Saver.restore(saved) }
+            }
+        )
+    }
+}
+
+private fun LazyStaggeredGridScope.submissionRows(
+    state: SpaceUiState,
+    rows: Int,
+    columns: Int,
+    cardWidth: Dp,
+    tablet: Boolean,
+    onOpenDynamic: (String) -> Unit,
+    onOpenVideo: (VideoTarget) -> Unit
+) {
+    // Submissions stay in aligned rows, even when some cards have no cover.
+    val opuses = state.category == SpaceCategory.Opuses
+    val posts = state.opuses?.items.orEmpty()
+    val videos = state.activeVideos.items
+    val size = if (opuses) posts.size else videos.size
+    items(
+        count = rows,
+        span = { StaggeredGridItemSpan.FullLine },
+        key = { row ->
+            val index = row * columns
+            if (opuses) "o:${posts[index].id}" else videos[index].let { "v:${it.aid}:${it.cid}" }
+        },
+        contentType = { if (opuses) "opus" else "video" }
+    ) { row ->
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            repeat(columns) { column ->
+                val index = row * columns + column
+                Box(Modifier.weight(1f)) {
+                    if (index < size) {
+                        if (opuses) SpaceOpusCard(posts[index], cardWidth, tablet, onOpenDynamic)
+                        else SpaceVideoCard(videos[index], cardWidth, tablet, onOpenVideo)
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -403,10 +476,10 @@ private fun LazyStaggeredGridState.isFarFromTop(
 
 @Composable
 private fun LoadNextPage(
-    grid: LazyStaggeredGridState, section: SpaceSection, count: Int, columns: Int, onLoadMore: () -> Unit
+    grid: LazyStaggeredGridState, count: Int, columns: Int, onLoadMore: () -> Unit
 ) {
     val load by rememberUpdatedState(onLoadMore)
-    LaunchedEffect(grid, section, count, columns) {
+    LaunchedEffect(grid, count, columns) {
         // Skip the profile and tab slot, then prefetch within two rows of the end.
         val threshold = 2 + (count - columns * 2).coerceAtLeast(0)
         snapshotFlow {
