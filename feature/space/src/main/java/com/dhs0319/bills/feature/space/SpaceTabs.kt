@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -45,8 +46,8 @@ import androidx.compose.ui.unit.dp
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Play_circle
 import com.composables.icons.materialsymbols.outlined.Sort
+import com.dhs0319.bills.core.designsystem.component.PagerSlidingTabRow
 import com.dhs0319.bills.core.designsystem.component.SlidingTabLayout
-import com.dhs0319.bills.core.designsystem.component.SlidingTabRow
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
 import com.dhs0319.bills.core.designsystem.component.VideoOrderButton
 import com.dhs0319.bills.core.model.SpaceCategory
@@ -57,7 +58,7 @@ private val categoryPadding = 7.dp
 private val categoryRowPadding = 6.dp
 
 @Composable
-private fun mainTabHeight(): Dp = with(LocalDensity.current) {
+internal fun mainTabHeight(): Dp = with(LocalDensity.current) {
     maxOf(48.dp, MaterialTheme.typography.titleMedium.lineHeight.toDp() + 12.dp)
 }
 
@@ -68,99 +69,99 @@ private fun videoActionsHeight(): Dp = with(LocalDensity.current) {
 
 // The pinned overlay and its slot in the grid must agree before the first frame.
 @Composable
-internal fun spaceTabsHeight(section: SpaceSection, category: SpaceCategory, showVideoActions: Boolean): Dp = with(LocalDensity.current) {
-    val main = mainTabHeight()
-    if (section != SpaceSection.SUBMISSIONS) return@with main
+internal fun submissionTabsHeight(showVideoActions: Boolean): Dp = with(LocalDensity.current) {
     val label = MaterialTheme.typography.labelLarge
     val categories = maxOf(label.lineHeight.toDp(), label.fontSize.toDp()) + (categoryPadding + categoryRowPadding) * 2
-    main + categories + if (category != SpaceCategory.Opuses && showVideoActions) videoActionsHeight() else 0.dp
+    categories + if (showVideoActions) videoActionsHeight() else 0.dp
 }
 
 @Composable
 internal fun SpaceTabs(
-    section: SpaceSection,
-    category: SpaceCategory,
-    collections: SpaceFeed<SpaceCategory.Collection>,
+    pager: PagerState,
+    height: Dp,
+    edge: Dp,
+    onReselect: () -> Unit
+) {
+    Box(
+        Modifier.fillMaxWidth().height(height).background(MaterialTheme.colorScheme.background)
+            .padding(start = edge - 8.dp, end = edge - 4.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        PagerSlidingTabRow(
+            tabs = tabs,
+            pagerState = pager,
+            onReselect = { onReselect() },
+            layout = SlidingTabLayout.Content
+        )
+    }
+}
+
+@Composable
+internal fun SubmissionTabs(
+    state: SpaceUiState,
     videoCount: Int?,
-    canPlay: Boolean,
-    canResume: Boolean,
     onPlayAll: () -> Unit,
-    orders: List<SpaceOrderOption>,
-    selectedOrder: String,
-    collectionAscending: Boolean,
     onToggleCollectionOrder: () -> Unit,
     edge: Dp,
-    onSelect: (SpaceSection) -> Unit,
     onCategory: (SpaceCategory) -> Unit,
     onLoadCollections: () -> Unit,
     onOrder: (String) -> Unit
 ) {
+    val category = state.category
+    val collections = state.collections
+    val loadMore = state.selectedSection == SpaceSection.SUBMISSIONS && collections.canAutoLoad
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
-        Row(
-            Modifier.fillMaxWidth().height(mainTabHeight())
-                .padding(start = edge - 8.dp, end = edge - 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SlidingTabRow(
-                tabs = tabs,
-                selectedIndex = section.ordinal,
-                onSelect = { onSelect(SpaceSection.entries[it]) },
-                modifier = Modifier.weight(1f),
-                layout = SlidingTabLayout.Content
-            )
+        val initialCategory = remember {
+            if (category is SpaceCategory.Collection) {
+                collections.items.indexOfFirst { it.key == category.key }.let { if (it < 0) 0 else it + 2 }
+            } else 0
         }
-        if (section == SpaceSection.SUBMISSIONS) {
-            val initialCategory = remember {
+        val categories = rememberLazyListState(initialFirstVisibleItemIndex = initialCategory)
+        LazyRow(
+            state = categories,
+            contentPadding = PaddingValues(horizontal = edge, vertical = categoryRowPadding),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().weight(1f).selectableGroup()
+        ) {
+            item(key = SpaceCategory.Videos.key) {
+                CategoryTab(SpaceCategory.Videos, category, onCategory)
+            }
+            item(key = SpaceCategory.Opuses.key) {
+                CategoryTab(SpaceCategory.Opuses, category, onCategory)
+            }
+            items(collections.items, key = { it.key }) { collection ->
+                CategoryTab(collection, category, onCategory)
+            }
+            when {
+                collections.error != null -> {
+                    item(key = "retry") {
+                        TextButton(onClick = onLoadCollections, contentPadding = PaddingValues(horizontal = 12.dp)) {
+                            Text("重试加载分类")
+                        }
+                    }
+                }
+                collections.hasMore || collections.loading -> {
+                    item(key = "more") {
+                        if (loadMore) {
+                            LaunchedEffect(collections.items.size) { onLoadCollections() }
+                        }
+                        Box(Modifier.size(1.dp))
+                    }
+                }
+            }
+        }
+        if (videoCount != null) {
+            val canPlay = state.activeVideos.items.isNotEmpty() && !state.preparingPlaylist
+            VideoActions(videoCount, canPlay, state.canResumeVideo, onPlayAll, edge) { compact ->
                 if (category is SpaceCategory.Collection) {
-                    collections.items.indexOfFirst { it.key == category.key }.let { if (it < 0) 0 else it + 2 }
-                } else 0
-            }
-            val categories = rememberLazyListState(initialFirstVisibleItemIndex = initialCategory)
-            LazyRow(
-                state = categories,
-                contentPadding = PaddingValues(horizontal = edge, vertical = categoryRowPadding),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().weight(1f).selectableGroup()
-            ) {
-                item(key = SpaceCategory.Videos.key) {
-                    CategoryTab(SpaceCategory.Videos, category, onCategory)
-                }
-                item(key = SpaceCategory.Opuses.key) {
-                    CategoryTab(SpaceCategory.Opuses, category, onCategory)
-                }
-                items(collections.items, key = { it.key }) { collection ->
-                    CategoryTab(collection, category, onCategory)
-                }
-                when {
-                    collections.error != null -> {
-                        item(key = "retry") {
-                            TextButton(onClick = onLoadCollections, contentPadding = PaddingValues(horizontal = 12.dp)) {
-                                Text("重试加载分类")
-                            }
-                        }
-                    }
-                    collections.hasMore || collections.loading -> {
-                        item(key = "more") {
-                            if (collections.canAutoLoad) {
-                                LaunchedEffect(collections.items.size) { onLoadCollections() }
-                            }
-                            Box(Modifier.size(1.dp))
-                        }
-                    }
-                }
-            }
-            if (category != SpaceCategory.Opuses && (videoCount ?: 0) > 0) {
-                VideoActions(videoCount, canPlay, canResume, onPlayAll, edge) { compact ->
-                    if (category is SpaceCategory.Collection) {
-                        VideoOrderButton(
-                            ascending = !collectionAscending,
-                            showIcon = !compact,
-                            onClick = onToggleCollectionOrder
-                        )
-                    } else if (orders.size > 1) {
-                        VideoOrderMenu(orders, selectedOrder, compact, onOrder)
-                    }
+                    VideoOrderButton(
+                        ascending = !state.collectionAscending,
+                        showIcon = !compact,
+                        onClick = onToggleCollectionOrder
+                    )
+                } else if (state.orders.size > 1) {
+                    VideoOrderMenu(state.orders, state.selectedOrder, compact, onOrder)
                 }
             }
         }
@@ -187,7 +188,7 @@ private fun CategoryTab(category: SpaceCategory, active: SpaceCategory, onSelect
 
 @Composable
 private fun VideoActions(
-    count: Int?, canPlay: Boolean, canResume: Boolean, onPlayAll: () -> Unit, edge: Dp,
+    count: Int, canPlay: Boolean, canResume: Boolean, onPlayAll: () -> Unit, edge: Dp,
     orderMenu: @Composable (compact: Boolean) -> Unit
 ) {
     BoxWithConstraints(
@@ -198,7 +199,7 @@ private fun VideoActions(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = count?.let { "共${it}视频" }.orEmpty(),
+                    text = "共${count}视频",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,

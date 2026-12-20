@@ -36,8 +36,9 @@ data class SpaceUiState(
 ) {
     val showingDynamics: Boolean get() = selectedSection == SpaceSection.DYNAMIC
 
-    val canResume: Boolean
-        get() = selectedSection == SpaceSection.SUBMISSIONS && category == SpaceCategory.Videos && resumeAid != null
+    val canResume: Boolean get() = selectedSection == SpaceSection.SUBMISSIONS && canResumeVideo
+
+    internal val canResumeVideo: Boolean get() = category == SpaceCategory.Videos && resumeAid != null
 
     internal fun openSubmissions(target: SpaceCategory): SpaceUiState =
         copy(
@@ -72,9 +73,11 @@ data class SpaceUiState(
     val activeVideos: SpaceFeed<SpaceVideo>
         get() = if (category is SpaceCategory.Collection) collectionVideos else videos
 
-    val videoCount: Int?
+    val videoCount: Int? get() = if (selectedSection == SpaceSection.SUBMISSIONS) submissionVideoCount else null
+
+    internal val submissionVideoCount: Int?
         get() {
-            if (selectedSection != SpaceSection.SUBMISSIONS || category == SpaceCategory.Opuses) return null
+            if (category == SpaceCategory.Opuses) return null
             val feed = activeVideos
             val total = if (category is SpaceCategory.Collection) {
                 feed.total ?: correctedTotals[category.key] ?: category.total
@@ -87,20 +90,13 @@ data class SpaceUiState(
             }
         }
 
-    val activeFeed: SpaceFeed<*>?
-        get() = when {
-            selectedSection == SpaceSection.HOME -> null
-            showingDynamics -> dynamics
-            category == SpaceCategory.Opuses -> opuses
-            else -> activeVideos
-        }
+    val activeFeed: SpaceFeed<*>? get() = feedFor(selectedSection)
 
-    val feedLabel: String
-        get() = when {
-            showingDynamics -> "动态"
-            category == SpaceCategory.Opuses -> "图文"
-            else -> "视频"
-        }
+    internal fun feedFor(section: SpaceSection): SpaceFeed<*>? = when (section) {
+        SpaceSection.HOME -> null
+        SpaceSection.DYNAMIC -> dynamics
+        SpaceSection.SUBMISSIONS -> if (category == SpaceCategory.Opuses) opuses else activeVideos
+    }
 }
 
 @Immutable

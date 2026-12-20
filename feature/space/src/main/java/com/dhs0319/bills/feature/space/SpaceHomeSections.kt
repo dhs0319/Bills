@@ -45,7 +45,7 @@ internal fun LazyStaggeredGridScope.homeSections(
     columns: Int,
     onOpenVideo: (VideoTarget) -> Unit,
     onOpenOpus: (String) -> Unit,
-    onLoadOpuses: () -> Unit,
+    onLoadOpuses: (() -> Unit)?,
     onRetry: () -> Unit,
     onMore: (SpaceCategory) -> Unit
 ) {
@@ -71,7 +71,7 @@ internal fun LazyStaggeredGridScope.homeSections(
     }
     if (hasPosts) {
         item(key = "home:opuses", span = StaggeredGridItemSpan.FullLine) {
-            if (opuses == null) LaunchedEffect(profile.mid) { onLoadOpuses() }
+            if (opuses == null && onLoadOpuses != null) LaunchedEffect(profile.mid) { onLoadOpuses() }
             HomeHeading(SpaceCategory.Opuses, maxOf(profile.articleCount, posts.size), onMore)
         }
         if (posts.isEmpty()) {

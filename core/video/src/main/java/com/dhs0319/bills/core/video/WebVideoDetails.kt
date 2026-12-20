@@ -55,7 +55,8 @@ class WebVideoDetails @Inject constructor(
 
     internal suspend fun fetch(
         ids: VideoRequestIds,
-        onPreview: (VideoDetailResult) -> Unit
+        onPreview: (VideoDetailResult) -> Unit,
+        onRedirect: (WebPublication) -> Unit
     ): VideoDetailResult? = coroutineScope {
         val params = when {
             ids.aid > 0 -> mapOf("aid" to ids.aid.toString())
@@ -65,7 +66,7 @@ class WebVideoDetails @Inject constructor(
         val relation = if (auth.mid > 0) async(Dispatchers.IO) {
             get("web-interface/archive/relation", params, personalized = true).getJSONObject("data")
         } else null
-        val basic = withContext(Dispatchers.IO) { mapWebDetail(ids, view(params)) }
+        val basic = withContext(Dispatchers.IO) { mapWebDetail(ids, view(params), onRedirect) }
         if (basic == null) {
             relation?.cancel()
             return@coroutineScope null
@@ -252,12 +253,23 @@ private fun JSONObject.webTeam(owner: VideoOwner): List<VideoStaff>? {
     return mapTeam(members, owner).takeIf { it.isNotEmpty() }
 }
 
-internal fun mapWebDetail(ids: VideoRequestIds, view: JSONObject): VideoDetailResult? {
-    if (view.text("redirect_url") != null || view.optInt("is_ogv") != 0) return null
+// A PGC episode's release time can differ from the upload time of the underlying video.
+internal class WebPublication(val aid: Long, val timestamp: Long)
+
+internal fun mapWebDetail(
+    ids: VideoRequestIds,
+    view: JSONObject,
+    onRedirect: ((WebPublication) -> Unit)? = null
+): VideoDetailResult? {
     val aid = view.optLong("aid").takeIf { it > 0 } ?: return null
     val bvid = view.text("bvid") ?: return null
     if (ids.aid > 0 && ids.aid != aid) return null
     if (!ids.bvid.isNullOrBlank() && bvid != ids.bvid) return null
+    if (view.text("redirect_url") != null || view.optInt("is_ogv") != 0) {
+        val pubdate = view.optLong("pubdate")
+        if (pubdate > 0) onRedirect?.invoke(WebPublication(aid, pubdate))
+        return null
+    }
     val author = view.optJSONObject("owner") ?: return null
     val owner = VideoOwner(
         mid = author.optLong("mid").takeIf { it > 0 } ?: return null,
@@ -268,21 +280,25 @@ internal fun mapWebDetail(ids: VideoRequestIds, view: JSONObject): VideoDetailRe
     )
     val team = view.webTeam(owner) ?: return null
     val stat = view.optJSONObject("stat") ?: return null
-    val pages = view.optJSONArray("pages").objects { page ->
+    val title = view.text("title") ?: return null
+    val pageCount = view.optInt("videos")
+    val rawPages = view.optJSONArray("pages") ?: return null
+    val singlePageTitle = title.takeIf { pageCount == 1 && rawPages.length() == 1 }
+    val pages = rawPages.objects { page ->
         VideoPagePart(
             cid = page.optLong("cid").takeIf { it > 0 } ?: return@objects null,
-            part = page.text("part") ?: return@objects null,
+            part = page.text("part") ?: singlePageTitle ?: return@objects null,
             durationSec = page.optLong("duration"),
             cover = page.text("first_frame")?.httpsImageUrl()?.takeIf { it.startsWith("https://") }
         )
     }
-    if (pages.isEmpty() || pages.size < view.optInt("videos")) return null
+    if (pages.isEmpty() || pages.size < pageCount) return null
     val cid = ids.cid.takeIf { it > 0 } ?: view.optLong("cid").takeIf { it > 0 } ?: pages.first().cid
     if (pages.none { it.cid == cid }) return null
     val season = view.optJSONObject("ugc_season")?.let { mapWebSeason(it) ?: return null }
     if (view.optLong("season_id") > 0 && season == null) return null
     val detail = VideoDetail(
-        title = view.text("title") ?: return null,
+        title = title,
         cover = view.text("pic")?.httpsImageUrl(),
         owner = owner,
         staffs = team,

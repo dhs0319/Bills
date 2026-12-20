@@ -1,5 +1,6 @@
 package com.dhs0319.bills.feature.space.header
 
+import androidx.compose.animation.core.animate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,7 +22,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -30,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -43,6 +47,7 @@ import com.dhs0319.bills.core.designsystem.component.AvatarImage
 import com.dhs0319.bills.core.designsystem.component.PreviewImage
 import com.dhs0319.bills.core.designsystem.component.PreviewImageDialog
 import com.dhs0319.bills.core.designsystem.component.SelectableText
+import com.dhs0319.bills.core.designsystem.theme.LocalAnimations
 import com.dhs0319.bills.core.model.SpaceProfile
 import com.dhs0319.bills.core.model.SpaceVerification
 import com.dhs0319.bills.feature.space.SpaceHeaderUiState
@@ -55,10 +60,20 @@ internal fun SpaceProfilePanel(
     onOpenRelation: (Long, Int) -> Unit,
     onToggleFollow: () -> Unit,
     onToggleBlock: () -> Unit,
-    contentModifier: Modifier = Modifier
+    animateEntry: Boolean
 ) {
     val profile = header.profile
     val background = MaterialTheme.colorScheme.background
+    val motion = LocalAnimations.current
+    var entering by remember { mutableStateOf(animateEntry && motion.enabled) }
+    val contentModifier = if (entering) {
+        var opacity by remember { mutableFloatStateOf(0f) }
+        LaunchedEffect(Unit) {
+            animate(0f, 1f, animationSpec = motion.mediumSpec) { value, _ -> opacity = value }
+            entering = false
+        }
+        Modifier.graphicsLayer { alpha = opacity }
+    } else Modifier
     Box(Modifier.fillMaxWidth()) {
         Box(Modifier.matchParentSize().padding(top = AvatarOverlap)
             .background(background, RoundedCornerShape(topStart = ProfileCorner, topEnd = ProfileCorner)))
@@ -76,15 +91,18 @@ internal fun SpaceProfilePanel(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.padding(top = 3.dp)
                     ) {
-                        SelectableText("UID ${profile.mid}", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("Lv${profile.level}", color = MaterialTheme.colorScheme.primary,
-                            style = MaterialTheme.typography.labelMedium)
-                        profile.vipLabel?.let {
-                            Text(it, color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.background(MaterialTheme.colorScheme.secondaryContainer,
-                                    MaterialTheme.shapes.extraSmall).padding(horizontal = 5.dp, vertical = 1.dp))
+                        SelectableText(
+                            "UID ${profile.mid}", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.align(Alignment.CenterVertically)
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            ProfileBadge("Lv.${profile.level}")
+                            profile.vipLabel?.let { ProfileBadge(it) }
                         }
                     }
                 }
@@ -120,6 +138,17 @@ internal fun SpaceProfilePanel(
             }
         }
     }
+}
+
+@Composable
+private fun ProfileBadge(text: String) {
+    Text(
+        text, color = MaterialTheme.colorScheme.onSecondaryContainer,
+        style = MaterialTheme.typography.labelSmall,
+        maxLines = 1, overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.background(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.shapes.extraSmall)
+            .padding(horizontal = 5.dp, vertical = 1.dp)
+    )
 }
 
 @Composable
