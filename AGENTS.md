@@ -1,6 +1,6 @@
 # Bills 开发指南
 
-适用于整个仓库。Bills 是第三方哔哩哔哩 Android 客户端，使用 Kotlin、Jetpack Compose、Material 3、Hilt 和协程。优先保持启动快、滚动流畅、资源占用低，沿用现有界面和交互习惯。
+适用于整个仓库。Bills 是第三方哔哩哔哩 Android 客户端，主打轻量和高性能，使用 Kotlin、Jetpack Compose、Material 3、Hilt 和协程。优先保持启动快、滚动流畅、资源占用低，沿用现有界面和交互习惯。
 
 ## 开始前
 
