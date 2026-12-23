@@ -1,10 +1,10 @@
 {
-  "version": "1.2.4",
-  "downloadUrl": "https://github.com/dhs0319/Bills/releases/download/v1.2.4/Bills-1.2.4-arm64-v8a-release.apk",
+  "version": "1.2.5",
+  "downloadUrl": "https://github.com/dhs0319/Bills/releases/download/v1.2.5/Bills-1.2.5-arm64-v8a-release.apk",
   "downloadUrls": {
-    "arm64-v8a": "https://github.com/dhs0319/Bills/releases/download/v1.2.4/Bills-1.2.4-arm64-v8a-release.apk",
-    "armeabi-v7a": "https://github.com/dhs0319/Bills/releases/download/v1.2.4/Bills-1.2.4-armeabi-v7a-release.apk"
+    "arm64-v8a": "https://github.com/dhs0319/Bills/releases/download/v1.2.5/Bills-1.2.5-arm64-v8a-release.apk",
+    "armeabi-v7a": "https://github.com/dhs0319/Bills/releases/download/v1.2.5/Bills-1.2.5-armeabi-v7a-release.apk"
   },
-  "releaseUrl": "https://github.com/dhs0319/Bills/releases/tag/v1.2.4",
-  "releaseNotes": "## 更新内容\n\n- 播放器支持听视频开关\n- 视频页新增音频播放器\n- 稍后再看支持一次播放全部\n- 优化视频小窗的UI\n- 修复部分已知问题"
+  "releaseUrl": "https://github.com/dhs0319/Bills/releases/tag/v1.2.5",
+  "releaseNotes": "## 更新内容\n\n- 重构个人空间页面\n- 大幅优化视频详情页获取数据的速度\n- 优化进出栈机制避免返回视频页会重新加载\n- 优化了页面间的切换动画切换更丝滑\n- 修复详情页返回上一页会短暂残留播放窗口\n- 修复番剧、国创、PV 等视频不显示UP主信息\n"
 }
