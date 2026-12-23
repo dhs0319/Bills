@@ -27,16 +27,23 @@ internal data class WatchLaterKey(
     val asc: Boolean = false
 )
 
+internal data class WatchLaterPageSnapshot(
+    val page: WatchLaterPage,
+    val hasPlayableVideo: Boolean
+)
+
 internal data class WatchLaterUiState(
     val key: WatchLaterKey = WatchLaterKey(),
-    val pages: Map<WatchLaterKey, WatchLaterPage> = emptyMap(),
+    val pages: Map<WatchLaterKey, WatchLaterPageSnapshot> = emptyMap(),
     val isLoggedIn: Boolean = false,
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
     val errorMessage: String? = null,
     val errorOnLoadMore: Boolean = false
 ) {
-    val page = pages[key]
+    private val snapshot = pages[key]
+    val page get() = snapshot?.page
+    val playablePage get() = snapshot?.takeIf { it.hasPlayableVideo }?.page
     val items get() = page?.items.orEmpty()
     val hasMore get() = page?.hasMore == true
     val canRefresh get() = isLoggedIn && !isLoading && !isLoadingMore
@@ -93,7 +100,7 @@ class WatchLaterViewModel internal constructor(
 
     fun selectSort(asc: Boolean) {
         val state = _uiState.value
-        if (state.canRefresh) select(state.key.copy(asc = asc))
+        if (state.isLoggedIn) select(state.key.copy(asc = asc))
     }
 
     private fun select(key: WatchLaterKey) {
@@ -166,8 +173,8 @@ class WatchLaterViewModel internal constructor(
                 val removedAt = maxOf(removedItems[aid] ?: Long.MIN_VALUE, item.addedAtSec)
                 removedItems[aid] = removedAt
                 val state = _uiState.value
-                val pages = state.pages.mapValues { (key, page) ->
-                    buffers.getValue(key).remove(page, aid, removedAt)
+                val pages = state.pages.mapValues { (key, snapshot) ->
+                    buffers.getValue(key).remove(snapshot, aid, removedAt)
                 }
                 _uiState.value = state.copy(pages = pages)
             } catch (e: CancellationException) {
@@ -196,22 +203,28 @@ private class WatchLaterPages {
     private val items = mutableStateListOf<WatchLaterItem>()
     private val keys = HashSet<String>()
     private val cursors = hashSetOf(WatchLaterCursor())
+    private var playableCount = 0
 
-    fun accept(page: WatchLaterPage, removed: Map<Long, Long>): WatchLaterPage {
+    fun accept(page: WatchLaterPage, removed: Map<Long, Long>): WatchLaterPageSnapshot {
         val fresh = page.items.filter { item ->
             val removedAt = removed[item.aid]
-            (removedAt == null || item.addedAtSec > removedAt) && keys.add(item.key)
+            if (removedAt != null && item.addedAtSec <= removedAt) return@filter false
+            if (!keys.add(item.key)) return@filter false
+            if (item.isOpenable) playableCount++
+            true
         }
         if (fresh.isNotEmpty()) items.addAll(fresh)
         val hasMore = page.hasMore && page.items.isNotEmpty() && cursors.add(page.cursor)
-        return page.copy(items = items.toList(), hasMore = hasMore)
+        return WatchLaterPageSnapshot(page.copy(items = items.toList(), hasMore = hasMore), playableCount > 0)
     }
 
-    fun remove(page: WatchLaterPage, aid: Long, removedAt: Long): WatchLaterPage {
+    fun remove(snapshot: WatchLaterPageSnapshot, aid: Long, removedAt: Long): WatchLaterPageSnapshot {
         val changed = items.removeAll { item ->
             if (item.aid != aid || item.addedAtSec > removedAt) return@removeAll false
+            if (item.isOpenable) playableCount--
             keys.remove(item.key)
         }
-        return if (changed) page.copy(items = items.toList()) else page
+        if (!changed) return snapshot
+        return WatchLaterPageSnapshot(snapshot.page.copy(items = items.toList()), playableCount > 0)
     }
 }

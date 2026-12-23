@@ -20,19 +20,13 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,13 +39,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Play_circle
-import com.composables.icons.materialsymbols.outlined.Sort
 import com.dhs0319.bills.core.designsystem.component.PagerSlidingTabRow
 import com.dhs0319.bills.core.designsystem.component.SlidingTabLayout
+import com.dhs0319.bills.core.designsystem.component.SortDropdownMenu
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
 import com.dhs0319.bills.core.designsystem.component.VideoOrderButton
 import com.dhs0319.bills.core.model.SpaceCategory
-import com.dhs0319.bills.core.model.SpaceOrderOption
 
 private val mainTabs = SpaceSection.entries.map { it.label }
 private val categoryPadding = 7.dp
@@ -162,7 +155,13 @@ internal fun SubmissionTabs(
                         onClick = onToggleCollectionOrder
                     )
                 } else if (state.orders.size > 1) {
-                    VideoOrderMenu(state.orders, state.selectedOrder, compact, onOrder)
+                    SortDropdownMenu(
+                        options = state.orders,
+                        selectedOption = state.orders.find { it.value == state.selectedOrder },
+                        optionLabel = { it.title },
+                        onSelect = { onOrder(it.value) },
+                        compact = compact
+                    )
                 }
             }
         }
@@ -215,36 +214,6 @@ private fun VideoActions(
                 }
             }
             orderMenu(compact)
-        }
-    }
-}
-
-@Composable
-private fun VideoOrderMenu(
-    orders: List<SpaceOrderOption>, selectedOrder: String, compact: Boolean, onOrder: (String) -> Unit
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val title = orders.find { it.value == selectedOrder }?.title ?: "排序"
-    Box(Modifier.widthIn(max = 140.dp)) {
-        if (compact) {
-            IconButton(onClick = { expanded = true }) {
-                Icon(MaterialSymbols.Outlined.Sort, "排序，$title", Modifier.size(18.dp))
-            }
-        } else {
-            VideoOrderButton(ascending = false, title = title) { expanded = true }
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            orders.forEach { order ->
-                val selected = order.value == selectedOrder
-                DropdownMenuItem(
-                    text = { Text(order.title, color = if (selected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurface) },
-                    onClick = {
-                        expanded = false
-                        if (!selected) onOrder(order.value)
-                    }
-                )
-            }
         }
     }
 }

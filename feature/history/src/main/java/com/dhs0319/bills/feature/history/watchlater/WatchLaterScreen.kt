@@ -13,17 +13,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -36,7 +33,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,7 +50,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -68,8 +63,6 @@ import com.composables.icons.materialsymbols.outlined.Play_circle
 import com.composables.icons.materialsymbols.outlined.Playlist_play
 import com.composables.icons.materialsymbols.outlined.Schedule
 import com.composables.icons.materialsymbols.outlined.Subtitles
-import com.composables.icons.materialsymbols.outlinedfilled.Arrow_drop_down
-import com.composables.icons.materialsymbols.outlinedfilled.Check
 import com.composables.icons.materialsymbols.outlinedfilled.More_vert
 import com.dhs0319.bills.core.designsystem.component.showAppToast
 import com.dhs0319.bills.core.designsystem.icon.MirroredSymbols
@@ -79,6 +72,7 @@ import com.dhs0319.bills.core.designsystem.component.BiliPullToRefreshBox
 import com.dhs0319.bills.core.designsystem.component.CollapsingTopBarScaffold
 import com.dhs0319.bills.core.designsystem.component.HorizontalVideoCard
 import com.dhs0319.bills.core.designsystem.component.HorizontalVideoCardSkeleton
+import com.dhs0319.bills.core.designsystem.component.SortDropdownMenu
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
 import com.dhs0319.bills.core.designsystem.component.LoginRequiredState
 import com.dhs0319.bills.core.designsystem.component.PageState
@@ -116,7 +110,6 @@ fun WatchLaterScreen(
     val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
     val columns = rememberHorizontalVideoCardColumnCount()
     val tabs = remember { WatchLaterTab.entries.map { it.title } }
-    val onSelectSort = remember(viewModel) { viewModel::selectSort }
     val pagerState = rememberPagerState(
         initialPage = remember(viewModel) { state.value.key.tab.ordinal },
         pageCount = { WatchLaterTab.entries.size }
@@ -143,11 +136,17 @@ fun WatchLaterScreen(
                     }
                 },
                 actions = {
-                    WatchLaterSortDropdown(
-                        asc = asc,
-                        onSelect = onSelectSort,
+                    val loggedIn by remember(state) { derivedStateOf { state.value.isLoggedIn } }
+                    SortDropdownMenu(
+                        options = remember { listOf(false, true) },
+                        selectedOption = asc,
+                        optionLabel = { if (it) "最早添加" else "最新添加" },
+                        title = if (asc) "最早添加" else "最近添加",
+                        onSelect = { ascending ->
+                            if (pagerState.isSettledOn(state.value.key.tab)) viewModel.selectSort(ascending)
+                        },
                         modifier = Modifier.padding(end = 4.dp),
-                        enabled = state.value.canRefresh && !pagerState.isScrollInProgress
+                        enabled = loggedIn
                     )
                 },
                 colors = pageBackgroundTopBarColors(),
@@ -190,18 +189,27 @@ fun WatchLaterScreen(
 }
 
 @OptIn(ExperimentalFoundationApi::class)
+private fun PagerState.isSettledOn(tab: WatchLaterTab): Boolean =
+    !isScrollInProgress && settledPage == tab.ordinal
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BoxScope.WatchLaterPlayAllButton(
     state: State<WatchLaterUiState>,
     pagerState: PagerState,
     onPlayAll: (WatchLaterTab, Boolean, WatchLaterPage) -> Unit
 ) {
-    val current = state.value
-    val page = current.page ?: return
-    val hasVideo = remember(page.items) { page.items.any { it.isOpenable } }
-    if (!hasVideo || pagerState.isScrollInProgress || current.key.tab.ordinal != pagerState.settledPage) return
+    val visible by remember(state) { derivedStateOf { state.value.playablePage != null } }
+    if (!visible) return
     ExtendedFloatingActionButton(
-        onClick = { onPlayAll(current.key.tab, current.key.asc, page) },
+        onClick = {
+            // 仅在点击时检查切页状态，避免边缘回弹时反复移除和创建按钮。
+            val current = state.value
+            val page = current.playablePage
+            if (page != null && pagerState.isSettledOn(current.key.tab)) {
+                onPlayAll(current.key.tab, current.key.asc, page)
+            }
+        },
         modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp),
         icon = { Icon(MaterialSymbols.Outlined.Playlist_play, contentDescription = null) },
         text = { Text("播放全部") }
@@ -223,12 +231,10 @@ private fun WatchLaterPage(
     onOpenVideo: (VideoTarget) -> Unit
 ) {
     val tab = pageState.key.tab
-    val isActivePage = selected && !pagerState.isScrollInProgress && tab.ordinal == pagerState.settledPage
+    val isActivePage = selected && pagerState.isSettledOn(tab)
     val onRefresh = remember(viewModel, pagerState, tab) {
         {
-            if (!pagerState.isScrollInProgress && pagerState.settledPage == tab.ordinal &&
-                viewModel.uiState.value.key.tab == tab
-            ) {
+            if (pagerState.isSettledOn(tab) && viewModel.uiState.value.key.tab == tab) {
                 viewModel.refresh()
             }
         }
@@ -365,68 +371,6 @@ private fun WatchLaterLoadingRows(columns: Int, isTablet: Boolean, cardWidth: Dp
                         isTablet = isTablet
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun WatchLaterSortDropdown(
-    asc: Boolean,
-    onSelect: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val options = remember { listOf(false to "最新添加", true to "最早添加") }
-    LaunchedEffect(enabled) {
-        if (!enabled) expanded = false
-    }
-
-    Box(modifier = modifier) {
-        TextButton(
-            onClick = { expanded = !expanded },
-            enabled = enabled,
-            contentPadding = PaddingValues(start = 12.dp, end = 8.dp),
-            colors = ButtonDefaults.textButtonColors(
-                contentColor = MaterialTheme.colorScheme.onSurface
-            ),
-            modifier = Modifier.heightIn(min = 48.dp)
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (asc) "最早添加" else "最近添加",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Icon(
-                    imageVector = MaterialSymbols.OutlinedFilled.Arrow_drop_down,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            modifier = Modifier.widthIn(min = 128.dp)
-        ) {
-            options.forEach { (option, label) ->
-                DropdownMenuItem(
-                    text = { Text(label, style = MaterialTheme.typography.bodyMedium) },
-                    onClick = {
-                        expanded = false
-                        onSelect(option)
-                    },
-                    trailingIcon = {
-                        if (option == asc) {
-                            Icon(MaterialSymbols.OutlinedFilled.Check, contentDescription = null)
-                        }
-                    },
-                    modifier = Modifier.semantics { selected = option == asc }
-                )
             }
         }
     }

@@ -41,12 +41,12 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.dhs0319.bills.core.designsystem.component.BiliPullToRefreshBox
 import com.dhs0319.bills.core.designsystem.component.LoadFailedState
 import com.dhs0319.bills.core.designsystem.component.LoginRequiredState
+import com.dhs0319.bills.core.designsystem.component.SortDropdownMenu
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
 import com.dhs0319.bills.core.designsystem.theme.LocalTopLevelNavSpace
 import com.dhs0319.bills.core.model.ImSessionItem
 import com.dhs0319.bills.core.model.ImSessionTab
 import com.dhs0319.bills.feature.im.component.ImNotificationEntries
-import com.dhs0319.bills.feature.im.component.ImSessionDropdown
 import com.dhs0319.bills.feature.im.component.ImSessionSwipeItem
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.minutes
@@ -96,9 +96,11 @@ fun ImScreen(
             TopAppBar(
                 title = { Text("消息") },
                 actions = {
-                    ImSessionDropdown(
-                        tabs = state.tabs,
-                        selectedTab = state.currentTab,
+                    SortDropdownMenu(
+                        options = state.tabs,
+                        selectedOption = state.currentTab,
+                        optionLabel = { it.title },
+                        actionLabel = "筛选",
                         onSelect = {
                             openedSessionKey = null
                             vm.selectTab(it)
