@@ -87,6 +87,7 @@ import com.dhs0319.bills.feature.history.component.LOAD_MORE_SKELETON_COUNT
 import com.dhs0319.bills.feature.history.component.formatVideoDuration
 
 private val GridSpacing = 6.dp
+private val PendingPage = WatchLaterPageState(isLoading = true)
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -99,6 +100,8 @@ fun WatchLaterScreen(
 ) {
     val state = viewModel.uiState.collectAsStateWithLifecycle()
     val asc by remember(state) { derivedStateOf { state.value.key.asc } }
+    val loggedIn by remember(state) { derivedStateOf { state.value.isLoggedIn } }
+    val selectedTab by remember(state) { derivedStateOf { state.value.key.tab } }
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
     val context = LocalContext.current
     LaunchedEffect(actionMessage) {
@@ -118,8 +121,9 @@ fun WatchLaterScreen(
         WatchLaterTab.entries.map { rememberLazyStaggeredGridState() }
     }
     LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.settledPage }.collect { page ->
-            viewModel.selectTab(WatchLaterTab.entries[page])
+        snapshotFlow { pagerState.currentPage to pagerState.settledPage }.collect { (current, settled) ->
+            if (current != settled) viewModel.prepareTab(WatchLaterTab.entries[current])
+            else viewModel.selectTab(WatchLaterTab.entries[settled])
         }
     }
 
@@ -136,7 +140,6 @@ fun WatchLaterScreen(
                     }
                 },
                 actions = {
-                    val loggedIn by remember(state) { derivedStateOf { state.value.isLoggedIn } }
                     SortDropdownMenu(
                         options = remember { listOf(false, true) },
                         selectedOption = asc,
@@ -161,17 +164,23 @@ fun WatchLaterScreen(
         ) {
             AdaptivePagerSlidingTabRow(
                 tabs = tabs,
-                pagerState = pagerState
+                pagerState = pagerState,
+                onPageRequested = { viewModel.prepareTab(WatchLaterTab.entries[it]) }
             )
 
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                 val cardWidth = (maxWidth - GridSpacing * (columns + 1)) / columns
                 HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
                     val tab = WatchLaterTab.entries[page]
-                    val current = state.value
+                    val pageKey = remember(tab, asc) { WatchLaterKey(tab, asc) }
+                    val pageState by remember(state, pageKey) {
+                        derivedStateOf { state.value.pages[pageKey] ?: PendingPage }
+                    }
                     WatchLaterPage(
-                        pageState = if (current.key.tab == tab) current else current.forKey(WatchLaterKey(tab, asc)),
-                        selected = current.key.tab == tab,
+                        tab = tab,
+                        pageState = pageState,
+                        isLoggedIn = loggedIn,
+                        selected = selectedTab == tab,
                         pagerState = pagerState,
                         gridState = gridStates[page],
                         columns = columns,
@@ -211,7 +220,7 @@ private fun BoxScope.WatchLaterPlayAllButton(
             }
         },
         modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp),
-        icon = { Icon(MaterialSymbols.Outlined.Playlist_play, contentDescription = null) },
+        icon = { Icon(MaterialSymbols.Outlined.Playlist_play, contentDescription = "播放全部") },
         text = { Text("播放全部") }
     )
 }
@@ -219,7 +228,9 @@ private fun BoxScope.WatchLaterPlayAllButton(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WatchLaterPage(
-    pageState: WatchLaterUiState,
+    tab: WatchLaterTab,
+    pageState: WatchLaterPageState,
+    isLoggedIn: Boolean,
     selected: Boolean,
     pagerState: PagerState,
     gridState: LazyStaggeredGridState,
@@ -230,7 +241,6 @@ private fun WatchLaterPage(
     onLogin: () -> Unit,
     onOpenVideo: (VideoTarget) -> Unit
 ) {
-    val tab = pageState.key.tab
     val isActivePage = selected && pagerState.isSettledOn(tab)
     val onRefresh = remember(viewModel, pagerState, tab) {
         {
@@ -242,7 +252,7 @@ private fun WatchLaterPage(
     val onLoadMore = remember(viewModel, tab) { { viewModel.loadMore(tab) } }
     val onRemoveItem = remember(viewModel) { viewModel::removeItem }
 
-    if (!pageState.isLoggedIn) {
+    if (!isLoggedIn) {
         LoginRequiredState(
             description = "登录后，查看你保存的待看视频",
             onLogin = onLogin
@@ -289,7 +299,7 @@ private fun WatchLaterPage(
         contentPadding = PaddingValues(start = GridSpacing, end = GridSpacing, bottom = 88.dp),
         loadMoreEnabled = pageState.canLoadMore &&
             pageState.errorMessage == null && isActivePage,
-        prefetchScreens = 1,
+        prefetchRows = 2,
         loadMoreError = pageState.errorMessage
             ?.takeIf { pageState.errorOnLoadMore }
             ?.ifBlank { "加载稍后再看失败" },
@@ -422,6 +432,7 @@ private fun WatchLaterItemCard(
     HorizontalVideoCard(
         title = item.title,
         coverUrl = item.cover,
+        coverCrossfade = false,
         durationText = duration,
         onClick = onClick,
         cardWidth = cardWidth,

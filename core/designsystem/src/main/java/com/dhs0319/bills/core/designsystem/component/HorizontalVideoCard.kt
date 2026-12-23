@@ -60,6 +60,7 @@ fun HorizontalVideoCard(
     coverBottomContent: (@Composable BoxScope.() -> Unit)? = null,
     titleInlineContent: Map<String, InlineTextContent> = emptyMap(),
     compact: Boolean = false,
+    coverCrossfade: Boolean? = null,
     metadata: @Composable (cardWidth: Dp) -> Unit
 ) {
     val annotatedTitle = remember(title) { AnnotatedString(title) }
@@ -77,6 +78,7 @@ fun HorizontalVideoCard(
         coverBottomContent = coverBottomContent,
         titleInlineContent = titleInlineContent,
         compact = compact,
+        coverCrossfade = coverCrossfade,
         metadata = metadata
     )
 }
@@ -98,6 +100,7 @@ fun HorizontalVideoCard(
     titleInlineContent: Map<String, InlineTextContent> = emptyMap(),
     compact: Boolean = false,
     alignCoverToContent: Boolean = false,
+    coverCrossfade: Boolean? = null,
     metadata: @Composable (cardWidth: Dp) -> Unit
 ) {
     val cardContent: @Composable () -> Unit = {
@@ -115,6 +118,7 @@ fun HorizontalVideoCard(
                 titleInlineContent = titleInlineContent,
                 compact = compact,
                 alignCoverToContent = alignCoverToContent,
+                coverCrossfade = coverCrossfade,
                 metadata = metadata
             )
         } else {
@@ -132,6 +136,7 @@ fun HorizontalVideoCard(
                     titleInlineContent = titleInlineContent,
                     compact = compact,
                     alignCoverToContent = alignCoverToContent,
+                    coverCrossfade = coverCrossfade,
                     metadata = metadata
                 )
             }
@@ -175,6 +180,7 @@ private fun HorizontalVideoCardContent(
     titleInlineContent: Map<String, InlineTextContent>,
     compact: Boolean,
     alignCoverToContent: Boolean,
+    coverCrossfade: Boolean?,
     metadata: @Composable (cardWidth: Dp) -> Unit
 ) {
     val alignCover = compact && alignCoverToContent && coverSize == null
@@ -196,7 +202,8 @@ private fun HorizontalVideoCardContent(
             contentDescription = title.text,
             modifier = modifier,
             shape = MaterialTheme.shapes.small,
-            placeholderContent = coverPlaceholder
+            placeholderContent = coverPlaceholder,
+            crossfade = coverCrossfade
         ) {
             durationText?.takeIf(String::isNotBlank)?.let { duration ->
                 Text(

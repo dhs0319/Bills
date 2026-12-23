@@ -1,5 +1,6 @@
 package com.dhs0319.bills.core.history
 
+import android.os.SystemClock
 import com.dhs0319.bills.core.common.BiliConstants
 import com.dhs0319.bills.core.common.compactCount
 import com.dhs0319.bills.core.common.media.httpsImageUrlOrNull
@@ -16,6 +17,7 @@ import com.dhs0319.bills.infra.network.BiliRestProfile
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -25,6 +27,9 @@ class WatchLaterRepository @Inject constructor(
     private val restParamBuilder: BiliRestParamBuilder,
     private val authStore: AuthStore
 ) {
+    private val firstPageCache = WatchLaterFirstPageCache(SystemClock::elapsedRealtime)
+
+    fun cachedFirstPage(mid: Long): WatchLaterPage? = firstPageCache.get(mid)
 
     suspend fun addVideo(aid: Long) {
         check(aid > 0L) { "视频信息无效" }
@@ -39,6 +44,7 @@ class WatchLaterRepository @Inject constructor(
             ) + mapOf("aid" to aid.toString()),
             profile = BiliRestProfile.APP
         )
+        firstPageCache.invalidate()
     }
 
     suspend fun removeVideo(aid: Long) {
@@ -63,6 +69,7 @@ class WatchLaterRepository @Inject constructor(
             ),
             profile = BiliRestProfile.APP
         )
+        firstPageCache.invalidate()
     }
 
     suspend fun fetchPage(
@@ -70,6 +77,10 @@ class WatchLaterRepository @Inject constructor(
         asc: Boolean,
         cursor: WatchLaterCursor = WatchLaterCursor()
     ): WatchLaterPage = withContext(Dispatchers.Default) {
+        val cacheFirstPage = tab == WatchLaterTab.UNFINISHED && !asc &&
+            cursor.startKey.isEmpty() && cursor.splitKey.isEmpty()
+        val mid = if (cacheFirstPage) authStore.mid else 0L
+        val version = if (cacheFirstPage) firstPageCache.invalidate() else null
         val accessToken = authStore.accessToken
         check(accessToken.isNotBlank()) { "请先登录" }
         val ts = System.currentTimeMillis() / 1000
@@ -87,7 +98,7 @@ class WatchLaterRepository @Inject constructor(
         val data = json.getJSONObject("data")
         val nextKey = data.optString("next_key")
         val nextSplitKey = data.optString("split_key")
-        WatchLaterPage(
+        val page = WatchLaterPage(
             items = buildList {
                 val list = data.optJSONArray("list") ?: return@buildList
                 for (i in 0 until list.length()) {
@@ -97,6 +108,11 @@ class WatchLaterRepository @Inject constructor(
             cursor = WatchLaterCursor(startKey = nextKey, splitKey = nextSplitKey),
             hasMore = data.optBoolean("has_more")
         )
+        if (version != null && mid == authStore.mid) {
+            ensureActive()
+            firstPageCache.put(version, mid, page)
+        }
+        page
     }
 
     private fun mapItem(item: JSONObject?): WatchLaterItem? {

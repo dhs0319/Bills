@@ -363,13 +363,15 @@ fun AdaptivePagerSlidingTabRow(
     tabs: List<String>,
     pagerState: PagerState,
     modifier: Modifier = Modifier,
-    layout: SlidingTabLayout = SlidingTabLayout.Content
+    layout: SlidingTabLayout = SlidingTabLayout.Content,
+    onPageRequested: ((Int) -> Unit)? = null
 ) {
     AdaptiveTabLayout(layout, modifier) { tabModifier ->
         PagerSlidingTabRow(
             tabs = tabs,
             pagerState = pagerState,
             layout = layout,
+            onPageRequested = onPageRequested,
             modifier = tabModifier
         )
     }
@@ -395,11 +397,13 @@ fun PagerSlidingTabRow(
     onReselect: (Int) -> Unit = {},
     tabTextStyle: TextStyle = MaterialTheme.typography.titleMedium,
     layout: SlidingTabLayout = SlidingTabLayout.Equal,
-    badges: List<String?> = emptyList()
+    badges: List<String?> = emptyList(),
+    onPageRequested: ((Int) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
     val baseDurationMillis = LocalAnimations.current.medium
     val currentOnReselect = rememberUpdatedState(onReselect)
+    val currentOnPageRequested = rememberUpdatedState(onPageRequested)
     val position = remember(pagerState) { { pagerState.currentPage + pagerState.currentPageOffsetFraction } }
     val onSelect: (Int) -> Unit = remember(pagerState, scope, baseDurationMillis) {
         var scrollJob: Job? = null
@@ -413,6 +417,7 @@ fun PagerSlidingTabRow(
             } else {
                 scrollJob?.cancel()
                 requestedPage = page
+                currentOnPageRequested.value?.invoke(page)
                 scrollJob = scope.launch { pagerState.animateScrollContinuouslyToPage(page, baseDurationMillis) }
             }
         }
