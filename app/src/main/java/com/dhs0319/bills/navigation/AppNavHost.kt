@@ -572,11 +572,10 @@ private fun MainTabsScaffold(
     var homeRefreshRequest by remember { mutableIntStateOf(0) }
     var dynamicRefreshRequest by remember { mutableIntStateOf(0) }
     var messageRefreshRequest by remember { mutableIntStateOf(0) }
-    val messageUnreadViewModel: MessageUnreadViewModel = hiltViewModel()
-    val dynamicUnreadViewModel: DynamicUnreadViewModel = hiltViewModel()
+    val unreadViewModel: TopLevelUnreadViewModel = hiltViewModel()
     val selectTab: (TopLevelRoute) -> Unit = { tab ->
         if (tab == TopLevelRoute.MESSAGE) {
-            messageUnreadViewModel.dismissBadge()
+            unreadViewModel.dismissMessage()
         }
         if (tab != currentTab) {
             when (currentTab) {
@@ -597,21 +596,19 @@ private fun MainTabsScaffold(
     }
     val userViewModel: UserViewModel = hiltViewModel()
     val userState by userViewModel.uiState.collectAsStateWithLifecycle()
-    val messageUnreadBadge = messageUnreadViewModel.badge.collectAsStateWithLifecycle()
-    val dynamicUnreadBadge = dynamicUnreadViewModel.badge.collectAsStateWithLifecycle()
+    val messageUnreadBadge = unreadViewModel.messageBadge.collectAsStateWithLifecycle()
+    val dynamicUnreadBadge = unreadViewModel.dynamicBadge.collectAsStateWithLifecycle()
     val unreadBadges = remember(dynamicUnreadBadge, messageUnreadBadge) {
         TopLevelUnreadBadges(dynamic = dynamicUnreadBadge, message = messageUnreadBadge)
     }
-    // A quick pop followed by another push never needs to restart badge polling.
-    LifecycleResumeEffect(messageUnreadViewModel) {
-        messageUnreadViewModel.setActive(true)
-        onPauseOrDispose { messageUnreadViewModel.setActive(false) }
+    LifecycleResumeEffect(unreadViewModel) {
+        unreadViewModel.setMessageActive(true)
+        onPauseOrDispose { unreadViewModel.setMessageActive(false) }
     }
     val isDynamicSelected = currentTab == TopLevelRoute.DYNAMIC
-    LifecycleResumeEffect(dynamicUnreadViewModel, isDynamicSelected) {
-        dynamicUnreadViewModel.setActive(!isDynamicSelected)
-        if (isDynamicSelected) dynamicUnreadViewModel.dismissBadge()
-        onPauseOrDispose { dynamicUnreadViewModel.setActive(false) }
+    LifecycleResumeEffect(unreadViewModel, isDynamicSelected) {
+        unreadViewModel.setDynamicActive(visible = true, selected = isDynamicSelected)
+        onPauseOrDispose { unreadViewModel.setDynamicActive(false) }
     }
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE

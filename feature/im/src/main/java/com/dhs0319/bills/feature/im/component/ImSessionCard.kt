@@ -52,11 +52,6 @@ internal fun ImSessionCard(
         ) {
             buildSummary(item)
         }
-        val unread = when (val text = item.unreadText) {
-            null -> ImUnreadBadge.None
-            "•" -> ImUnreadBadge.Dot
-            else -> ImUnreadBadge.Count(item.unreadCount, text)
-        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -103,8 +98,8 @@ internal fun ImSessionCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     ImUnreadBadgeIndicator(
-                        unread = unread,
-                        modifier = if (unread is ImUnreadBadge.Count) {
+                        unread = item.unread,
+                        modifier = if (item.unread is ImUnreadBadge.Count) {
                             Modifier.sizeIn(minWidth = 20.dp, minHeight = 20.dp)
                         } else Modifier
                     )

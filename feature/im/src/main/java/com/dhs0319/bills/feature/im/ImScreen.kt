@@ -49,7 +49,6 @@ import com.dhs0319.bills.feature.im.component.ImNotificationEntries
 import com.dhs0319.bills.feature.im.component.ImSessionDropdown
 import com.dhs0319.bills.feature.im.component.ImSessionSwipeItem
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.time.Duration.Companion.minutes
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -79,7 +78,6 @@ fun ImScreen(
 
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress }
-            .distinctUntilChanged()
             .collect { scrolling -> if (scrolling) openedSessionKey = null }
     }
 
@@ -165,7 +163,6 @@ fun ImScreen(
                             total > 0 &&
                             last >= total - 4
                     }
-                        .distinctUntilChanged()
                         .collect { shouldLoadMore ->
                             if (shouldLoadMore) vm.loadMore()
                         }
@@ -186,8 +183,9 @@ fun ImScreen(
                     ) {
                         if (!state.connectionFailed) {
                             item(key = "im_notification_entries") {
+                                val badges by vm.notificationBadges.collectAsStateWithLifecycle()
                                 ImNotificationEntries(
-                                    badges = state.notificationBadges,
+                                    badges = badges,
                                     onOpenReplyAndMentions = onOpenMsgFeed,
                                     onOpenReceivedLikes = onOpenReceivedLikes,
                                     onOpenNewFollowers = onOpenNewFollowers

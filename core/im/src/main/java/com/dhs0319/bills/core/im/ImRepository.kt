@@ -8,8 +8,6 @@ import com.bapis.bilibili.app.im.v1.DeleteSessionReq
 import com.bapis.bilibili.app.im.v1.FoldId
 import com.bapis.bilibili.app.im.v1.GetQuickLinkUnreadReply
 import com.bapis.bilibili.app.im.v1.GetQuickLinkUnreadReq
-import com.bapis.bilibili.app.im.v1.GetTotalUnreadReply
-import com.bapis.bilibili.app.im.v1.GetTotalUnreadReq
 import com.bapis.bilibili.app.im.v1.GroupId
 import com.bapis.bilibili.app.im.v1.MsgSummary
 import com.bapis.bilibili.app.im.v1.Offset
@@ -29,16 +27,16 @@ import com.bapis.bilibili.app.im.v1.SessionType
 import com.bapis.bilibili.app.im.v1.SystemId
 import com.bapis.bilibili.app.im.v1.UnPinSessionReply
 import com.bapis.bilibili.app.im.v1.UnPinSessionReq
-import com.bapis.bilibili.app.im.v1.Unread
-import com.bapis.bilibili.app.im.v1.UnreadStyle
 import com.bapis.bilibili.dagw.component.avatar.common.ResourceSource
 import com.bapis.bilibili.dagw.component.avatar.v1.AvatarItem
 import com.bapis.bilibili.im.interfaces.v1.EmotionInfo
 import com.bapis.bilibili.im.interfaces.v1.ReqSendMsg
 import com.bapis.bilibili.im.interfaces.v1.ReqSessionMsg
+import com.bapis.bilibili.im.interfaces.v1.ReqTotalUnread
 import com.bapis.bilibili.im.interfaces.v1.ReqUpdateAck
 import com.bapis.bilibili.im.interfaces.v1.RspSendMsg
 import com.bapis.bilibili.im.interfaces.v1.RspSessionMsg
+import com.bapis.bilibili.im.interfaces.v1.RspTotalUnread
 import com.bapis.bilibili.im.type.Msg
 import com.google.protobuf.MessageLite
 import com.google.protobuf.Parser
@@ -123,19 +121,28 @@ class ImRepository @Inject constructor(
 
     private val _sessionListVersion = MutableStateFlow(0L)
     val sessionListVersion: StateFlow<Long> = _sessionListVersion.asStateFlow()
+    private val _unreadVersion = MutableStateFlow(0L)
+    val unreadVersion: StateFlow<Long> = _unreadVersion.asStateFlow()
 
-    fun notifySessionListChanged() {
+    private fun notifySessionListChanged(unreadChanged: Boolean) {
         _sessionListVersion.update { it + 1L }
+        if (unreadChanged) _unreadVersion.update { it + 1L }
     }
 
     suspend fun fetchTotalUnread(): ImUnreadBadge {
         require(authProvider.mid > 0L) { "请先登录" }
         val reply = grpcClient.call(
             endpoint = TOTAL_UNREAD_ENDPOINT,
-            requestBytes = GetTotalUnreadReq.getDefaultInstance().toByteArray(),
-            parser = GetTotalUnreadReply.parser()
+            requestBytes = ReqTotalUnread.newBuilder()
+                .setShowUnfollowList(1)
+                .setSingleunreadOn(1)
+                .setMsgfeedOn(1)
+                .build()
+                .toByteArray(),
+            parser = RspTotalUnread.parser(),
+            cancelWithCaller = true
         )
-        return reply.total.toImUnreadBadge()
+        return reply.toImUnreadBadge()
     }
 
     suspend fun fetchNotificationBadges(): ImNotificationBadges {
@@ -266,7 +273,7 @@ class ImRepository @Inject constructor(
             requestBytes = req.toByteArray(),
             parser = RspSendMsg.parser()
         )
-        notifySessionListChanged()
+        notifySessionListChanged(unreadChanged = false)
         return withContext(Dispatchers.Default) {
             reply.toSentMessage(message, cliMsgId)
         }
@@ -288,7 +295,7 @@ class ImRepository @Inject constructor(
                 .toByteArray(),
             parser = com.bapis.bilibili.im.interfaces.v1.DummyRsp.parser()
         )
-        notifySessionListChanged()
+        notifySessionListChanged(unreadChanged = true)
     }
 
     suspend fun setSessionPinned(sessionId: ImSessionId, pinned: Boolean) {
@@ -312,7 +319,7 @@ class ImRepository @Inject constructor(
                 parser = UnPinSessionReply.parser()
             )
         }
-        notifySessionListChanged()
+        notifySessionListChanged(unreadChanged = false)
     }
 
     suspend fun deleteSession(sessionId: ImSessionId) {
@@ -324,7 +331,7 @@ class ImRepository @Inject constructor(
             requestBytes = req.toByteArray(),
             parser = DeleteSessionReply.parser()
         )
-        notifySessionListChanged()
+        notifySessionListChanged(unreadChanged = true)
     }
 
     suspend fun fetchMsgFeedList(
@@ -481,7 +488,8 @@ class ImRepository @Inject constructor(
         val reply = grpcClient.call(
             endpoint = endpoint,
             requestBytes = requestBytes,
-            parser = parser
+            parser = parser,
+            cancelWithCaller = true
         )
         return withContext(Dispatchers.Default) {
             ImPage(
@@ -508,8 +516,7 @@ class ImRepository @Inject constructor(
             avatar = session.sessionInfo.avatar.avatarUrl(),
             summary = session.msgSummary.summaryText(),
             latestMessageIsAutoReply = session.msgSummary.isAutoReplySummary(),
-            unreadText = session.unread.unreadText(),
-            unreadCount = session.unread.number,
+            unread = session.unread.toImUnreadBadge(session = true),
             timeMicros = session.timestamp,
             isPinned = session.isPinned,
             isMuted = session.isMuted,
@@ -815,18 +822,6 @@ class ImRepository @Inject constructor(
         return summaryText().startsWith(AUTO_REPLY_MARKER)
     }
 
-    private fun Unread.unreadText(): String? {
-        if (style == UnreadStyle.UNREAD_STYLE_DOT) return "•"
-        if (number <= 0L) return null
-        return numberShow.ifBlank {
-            if (number > MAX_UNREAD_COUNT) {
-                "${MAX_UNREAD_COUNT}+"
-            } else {
-                number.toString()
-            }
-        }
-    }
-
     private fun AvatarItem.avatarUrl(): String? {
         layersList.firstNotNullOfOrNull { it.imageUrl() }?.let { return it }
         fallbackLayers.imageUrl()?.let { return it }
@@ -889,7 +884,7 @@ class ImRepository @Inject constructor(
     }
 
     private companion object {
-        const val TOTAL_UNREAD_ENDPOINT = "bilibili.app.im.v1.im/GetTotalUnread"
+        const val TOTAL_UNREAD_ENDPOINT = "bilibili.im.interface.v1.ImInterface/GetTotalUnread"
         const val QUICK_LINK_UNREAD_ENDPOINT = "bilibili.app.im.v1.im/GetQuickLinkUnread"
         const val MAIN_ENDPOINT = "bilibili.app.im.v1.im/SessionMain"
         const val SECONDARY_ENDPOINT = "bilibili.app.im.v1.im/SessionSecondary"
@@ -900,7 +895,6 @@ class ImRepository @Inject constructor(
         const val SEND_MSG_ENDPOINT = "bilibili.im.interface.v1.ImInterface/SendMsg"
         const val UPDATE_ACK_ENDPOINT = "bilibili.im.interface.v1.ImInterface/UpdateAck"
         const val MSG_FEED_LIST_ENDPOINT = "bilibili.im.gateway.interface.v1.ImGatewayApi/MsgFeedMsgList"
-        const val MAX_UNREAD_COUNT = 99
         const val DEFAULT_PAGE_SIZE = 20
         const val ORDER_DESC = 0
         const val CONVERSATION_TYPE_SINGLE = 1
