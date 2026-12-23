@@ -147,6 +147,7 @@ import com.dhs0319.bills.feature.live.LiveViewModel
 import com.dhs0319.bills.feature.search.navigation.navigateToSearch
 import com.dhs0319.bills.feature.search.navigation.searchScreen
 import com.dhs0319.bills.feature.space.navigation.navigateToSpace
+import com.dhs0319.bills.feature.space.navigation.navigateToSpaceSearch
 import com.dhs0319.bills.feature.space.navigation.spaceScreen
 import com.dhs0319.bills.feature.space.navigation.spaceRelationScreen
 import com.dhs0319.bills.feature.space.navigation.navigateToSpaceRelation
@@ -436,6 +437,7 @@ fun AppNavHost(
                 )
             }
             spaceScreen(
+                onSearch = rootNavController::navigateToSpaceSearch,
                 onPlayAll = { videoViewModel.playSpacePlaylist(it)?.let(openPlaylist) },
                 onBack = { rootNavController.popBackStack() },
                 onOpenSpace = rootNavController::navigateToSpace,

@@ -251,7 +251,8 @@ private fun RelationButton(header: SpaceHeaderUiState, onFollow: () -> Unit, onU
         enabled = header.canModify,
         modifier = Modifier.padding(top = AvatarOverlap),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-        colors = if (followed || blocked) ButtonDefaults.filledTonalButtonColors() else ButtonDefaults.buttonColors()
+        shape = ButtonDefaults.shape,
+        colors = if (followed) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors()
     ) {
         Text(label, style = MaterialTheme.typography.labelLarge)
     }

@@ -64,16 +64,22 @@ internal fun SpaceVideoCard(
 }
 
 @Composable
-internal fun SpaceOpusCard(opus: SpaceOpus, cardWidth: Dp, isTablet: Boolean, onOpen: (String) -> Unit) {
+internal fun SpaceOpusCard(
+    opus: SpaceOpus,
+    cardWidth: Dp,
+    isTablet: Boolean,
+    onOpen: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val open = { onOpen(opus.id) }
     if (opus.cover != null) {
         HorizontalVideoCard(
             title = opus.title, coverUrl = opus.cover, durationText = null,
-            cardWidth = cardWidth, isTablet = isTablet, onClick = open
+            cardWidth = cardWidth, isTablet = isTablet, onClick = open, modifier = modifier
         ) { OpusMetadata(opus) }
     } else {
         Card(
-            onClick = open, modifier = Modifier.fillMaxWidth(),
+            onClick = open, modifier = modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
         ) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

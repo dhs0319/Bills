@@ -1,4 +1,4 @@
-package com.dhs0319.bills.feature.space.dynamic
+package com.dhs0319.bills.feature.dynamic.card
 
 import android.content.ClipData
 import androidx.compose.foundation.background
@@ -45,39 +45,43 @@ import com.dhs0319.bills.core.model.CommentUser
 import com.dhs0319.bills.core.model.DynamicBody
 import com.dhs0319.bills.core.model.DynamicItem
 import com.dhs0319.bills.core.model.LiveRoute
-import com.dhs0319.bills.core.model.SpaceProfile
 import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.feature.comment.component.CommentRichText
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun SpaceDynamicCard(
+fun DynamicPostCard(
     item: DynamicItem,
-    profile: SpaceProfile,
     onOpenDynamic: (String) -> Unit,
     onOpenLive: (LiveRoute) -> Unit,
     onOpenVideo: (VideoTarget) -> Unit,
     onOpenSpace: (SpaceRoute) -> Unit,
     modifier: Modifier = Modifier,
-    wide: Boolean = false
+    wide: Boolean = false,
+    host: SpaceRoute? = null,
+    hostAvatar: String? = null
 ) {
-    val open = {
-        val live = item.liveRoute
-        val video = item.videoTarget
-        when {
-            live != null -> onOpenLive(live)
-            video != null -> onOpenVideo(video)
-            else -> onOpenDynamic(item.id)
+    val open = remember(item, onOpenDynamic, onOpenLive, onOpenVideo) {
+        {
+            val live = item.liveRoute
+            val video = item.videoTarget
+            when {
+                live != null -> onOpenLive(live)
+                video != null -> onOpenVideo(video)
+                else -> onOpenDynamic(item.id)
+            }
         }
     }
-    val openSpace: (SpaceRoute) -> Unit = { route ->
-        val current = if (route.mid > 0L && profile.mid > 0L) {
-            route.mid == profile.mid
-        } else {
-            route.name == profile.name
+    val openSpace = remember(host, onOpenSpace) {
+        { route: SpaceRoute ->
+            val current = host != null && if (route.mid > 0L && host.mid > 0L) {
+                route.mid == host.mid
+            } else {
+                !route.name.isNullOrBlank() && route.name == host.name
+            }
+            if (!current) onOpenSpace(route)
         }
-        if (!current) onOpenSpace(route)
     }
     val colors = MaterialTheme.colorScheme
     Surface(
@@ -90,7 +94,7 @@ internal fun SpaceDynamicCard(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            PostHeader(item, profile)
+            PostHeader(item, host?.name, hostAvatar)
             val text = remember(item) { item.postText() }
             item.topic?.trim('#', ' ')?.takeIf { it.isNotBlank() && text?.startsWith("#$it") != true }?.let {
                 Text("# $it", style = MaterialTheme.typography.titleSmall, color = colors.primary,
@@ -120,14 +124,15 @@ internal fun SpaceDynamicCard(
 }
 
 @Composable
-private fun PostHeader(item: DynamicItem, profile: SpaceProfile) {
+private fun PostHeader(item: DynamicItem, hostName: String?, hostAvatar: String?) {
     val colors = MaterialTheme.colorScheme
     val author = item.author
+    val name = author?.name ?: hostName ?: "未知作者"
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        AvatarImage(author?.avatar ?: profile.face, author?.name ?: profile.name, Modifier.size(40.dp))
+        AvatarImage(author?.avatar ?: hostAvatar, name, Modifier.size(40.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                author?.name ?: profile.name, style = MaterialTheme.typography.titleSmall,
+                name, style = MaterialTheme.typography.titleSmall,
                 color = colors.primary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
             )
             val meta = remember(item) {

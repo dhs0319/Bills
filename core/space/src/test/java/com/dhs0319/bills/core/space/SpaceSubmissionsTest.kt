@@ -1,5 +1,10 @@
 package com.dhs0319.bills.core.space
 
+import com.bapis.bilibili.app.archive.v1.Arc
+import com.bapis.bilibili.app.archive.v1.Author
+import com.bapis.bilibili.app.archive.v1.Stat
+import com.bapis.bilibili.app.interfaces.v1.Arc as SearchArc
+import com.bapis.bilibili.app.interfaces.v1.SearchArchiveReply
 import com.dhs0319.bills.core.model.SpaceCategory.Collection
 import com.dhs0319.bills.core.model.SpaceVideo
 import com.dhs0319.bills.core.model.VideoQueuePage
@@ -13,6 +18,30 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SpaceSubmissionsTest {
+    @Test fun searchResultsKeepVideoMetadataAndUseServerTotalForPagination() {
+        val arc = Arc.newBuilder().setAid(12).setFirstCid(34).setTitle("""新<em class="keyword">视频</em>""")
+            .setPic("http://example.com/cover.jpg").setTypeName("科技").setDuration(120)
+            .setAuthor(Author.newBuilder().setName("作者"))
+            .setStat(Stat.newBuilder().setView(12345).setDanmaku(56))
+        val reply = SearchArchiveReply.newBuilder().setTotal(21)
+            .addArchives(SearchArc.getDefaultInstance())
+            .addArchives(SearchArc.newBuilder().setArchive(arc).setPublishTimeText("昨天"))
+            .build()
+        val first = reply.toSpaceVideos(1, 20)
+        val video = first.items.single()
+        assertEquals(12L, video.target.aid)
+        assertEquals(34L, video.target.cid)
+        assertEquals("新视频", video.target.src.titleHint)
+        assertEquals("作者", video.target.src.ownerNameHint)
+        assertEquals("https://example.com/cover.jpg", video.cover)
+        assertEquals("12345", video.viewText)
+        assertEquals("56", video.danmakuText)
+        assertEquals("昨天", video.publishTimeText)
+        assertTrue(first.hasMore)
+        assertFalse(reply.toSpaceVideos(2, 20).hasMore)
+        assertFalse(reply.toBuilder().clearArchives().build().toSpaceVideos(1, 20).hasMore)
+    }
+
     @Test fun timedPlaylistStartsAtEitherEndAndUsesTheLastAidForPaging() = runBlocking {
         val latest = playlistParams(10, oldestFirst = false, after = null, size = 20)
         assertEquals("true", latest["desc"])

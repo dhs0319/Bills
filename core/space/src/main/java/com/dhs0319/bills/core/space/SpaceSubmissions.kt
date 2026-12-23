@@ -1,5 +1,6 @@
 package com.dhs0319.bills.core.space
 
+import com.bapis.bilibili.app.interfaces.v1.SearchArchiveReply
 import com.dhs0319.bills.core.common.media.httpsImageUrl
 import com.dhs0319.bills.core.model.SpaceCategory.Collection
 import com.dhs0319.bills.core.model.SpaceCollectionVideoPage
@@ -169,6 +170,40 @@ internal fun parseMediaPage(data: JSONObject, after: Long?, load: suspend (Long)
     return VideoQueuePage(items) { load(last) }
 }
 
+private val keywordTag = Regex("""</?em(?:\s+class=["']keyword["'])?>""")
+
+internal fun SearchArchiveReply.toSpaceVideos(page: Int, pageSize: Int): SpaceListPage<SpaceVideo> {
+    val date by lazy { SimpleDateFormat("yyyy-MM-dd", Locale.ROOT) }
+    val videos = archivesList.mapNotNull { result ->
+        val arc = result.archive
+        val aid = arc.aid.takeIf { it > 0 } ?: VideoTargetTool.aid(result.uri)?.takeIf { it > 0 }
+            ?: return@mapNotNull null
+        val cid = arc.firstCid.takeIf { it > 0 } ?: VideoTargetTool.cid(result.uri) ?: 0L
+        val title = arc.title.replace(keywordTag, "").trim().ifEmpty { return@mapNotNull null }
+        val cover = arc.pic.httpsImageUrl()
+        val author = arc.author.name.takeIf { it.isNotBlank() }
+        val published = arc.pubdate.takeIf { it > 0 } ?: arc.ctime
+        SpaceVideo(
+            aid = aid, cid = cid,
+            target = spaceTarget(aid, cid, VideoTargetTool.bvid(result.uri), title, author, cover),
+            title = title, cover = cover, author = author, categoryName = arc.typeName.takeIf { it.isNotBlank() },
+            durationSec = arc.duration.coerceAtLeast(0),
+            viewText = result.viewContent.ifBlank { arc.stat.view.toString() },
+            danmakuText = arc.stat.danmaku.takeIf { it > 0 }?.toString(),
+            publishTimeText = result.publishTimeText.takeIf { it.isNotBlank() }
+                ?: published.takeIf { it > 0 }?.let { date.format(it * 1000) },
+            publishTimeSec = published
+        )
+    }
+    return SpaceListPage(videos, videos.isNotEmpty() && page.toLong() * pageSize < total)
+}
+
+private fun spaceTarget(aid: Long, cid: Long, bvid: String?, title: String, author: String?, cover: String) =
+    VideoTarget.Ugc(
+        aid, cid, bvid,
+        src = VideoTargetTool.space().copy(titleHint = title, ownerNameHint = author, coverHint = cover)
+    )
+
 internal fun parseSpaceVideos(items: JSONArray?, mediaList: Boolean = false): List<SpaceVideo> = buildList {
     val date by lazy { SimpleDateFormat("yyyy-MM-dd", Locale.ROOT) }
     items.forEachObject { item ->
@@ -186,9 +221,9 @@ internal fun parseSpaceVideos(items: JSONArray?, mediaList: Boolean = false): Li
         val author = item.text("author") ?: item.optJSONObject("upper")?.text("name")
         val stat = item.optJSONObject(if (mediaList) "cnt_info" else "stat")
         val published = if (mediaList) item.optLong("pubtime") else item.optLong("pubdate", item.optLong("ctime"))
-        val target = VideoTarget.Ugc(
+        val target = spaceTarget(
             aid, cid, item.text(if (mediaList) "bv_id" else "bvid") ?: VideoTargetTool.bvid(uri),
-            src = VideoTargetTool.space().copy(titleHint = title, ownerNameHint = author, coverHint = cover)
+            title, author, cover
         )
         add(SpaceVideo(
             aid = aid, cid = cid, target = target, title = title, cover = cover, author = author,

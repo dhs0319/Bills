@@ -12,6 +12,7 @@ import com.dhs0319.bills.core.model.SpaceRouteTool
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.navigation.billsPage
 import com.dhs0319.bills.feature.space.SpaceScreen
+import com.dhs0319.bills.feature.space.SpaceSearchScreen
 
 const val SPACE_MID_ARG = "mid"
 const val SPACE_NAME_ARG = "name"
@@ -33,8 +34,13 @@ fun NavController.navigateToSpace(route: SpaceRoute) {
     )
 }
 
+fun NavController.navigateToSpaceSearch(host: SpaceRoute) {
+    navigate("space_search/${host.mid}?$SPACE_NAME_ARG=${Uri.encode(host.name.orEmpty())}")
+}
+
 fun NavGraphBuilder.spaceScreen(
     onBack: () -> Unit,
+    onSearch: (SpaceRoute) -> Unit,
     onOpenVideo: (VideoTarget) -> Unit,
     onPlayAll: (SpacePlaylist) -> Unit,
     onOpenSpace: (SpaceRoute) -> Unit,
@@ -66,6 +72,7 @@ fun NavGraphBuilder.spaceScreen(
     ) {
         SpaceScreen(
             onBack = onBack,
+            onSearch = onSearch,
             onOpenVideo = onOpenVideo,
             onPlayAll = onPlayAll,
             onOpenSpace = onOpenSpace,
@@ -74,6 +81,15 @@ fun NavGraphBuilder.spaceScreen(
             onOpenIm = onOpenIm,
             onOpenRelation = onOpenRelation
         )
+    }
+    billsPage(
+        route = "space_search/{$SPACE_MID_ARG}?$SPACE_NAME_ARG={$SPACE_NAME_ARG}",
+        arguments = listOf(
+            navArgument(SPACE_MID_ARG) { type = NavType.LongType },
+            navArgument(SPACE_NAME_ARG) { type = NavType.StringType; defaultValue = "" }
+        )
+    ) {
+        SpaceSearchScreen(onBack, onOpenVideo, onOpenDynamic, onOpenLive, onOpenSpace)
     }
 }
 

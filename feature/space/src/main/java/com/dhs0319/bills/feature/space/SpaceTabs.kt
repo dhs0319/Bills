@@ -53,7 +53,7 @@ import com.dhs0319.bills.core.designsystem.component.VideoOrderButton
 import com.dhs0319.bills.core.model.SpaceCategory
 import com.dhs0319.bills.core.model.SpaceOrderOption
 
-private val tabs = SpaceSection.entries.map { it.label }
+private val mainTabs = SpaceSection.entries.map { it.label }
 private val categoryPadding = 7.dp
 private val categoryRowPadding = 6.dp
 
@@ -80,7 +80,8 @@ internal fun SpaceTabs(
     pager: PagerState,
     height: Dp,
     edge: Dp,
-    onReselect: () -> Unit
+    onReselect: () -> Unit,
+    tabs: List<String> = mainTabs
 ) {
     Box(
         Modifier.fillMaxWidth().height(height).background(MaterialTheme.colorScheme.background)
@@ -249,14 +250,16 @@ private fun VideoOrderMenu(
 }
 
 @Composable
-internal fun FeedStatus(feed: SpaceFeed<*>, label: String, edge: Dp, onRetry: () -> Unit) {
+internal fun FeedStatus(
+    feed: SpaceFeed<*>, label: String, edge: Dp, onRetry: () -> Unit, emptyMessage: String = "这个空间还没有$label"
+) {
     val topPadding = if (feed.items.isEmpty() && !feed.loading && feed.error == null) 64.dp else 20.dp
     Box(Modifier.fillMaxWidth().padding(start = edge, end = edge, top = topPadding, bottom = 20.dp), Alignment.Center) {
         when {
             feed.loading -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
             feed.error != null -> StateMessageCard(feed.error, isError = true, actionText = "重试", onAction = onRetry)
             else -> Text(
-                if (feed.items.isEmpty()) "这个空间还没有$label" else "没有更多${label}了",
+                if (feed.items.isEmpty()) emptyMessage else "没有更多${label}了",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }

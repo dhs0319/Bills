@@ -26,10 +26,9 @@ import com.dhs0319.bills.core.model.DynamicForwardItem
 import com.dhs0319.bills.core.model.DynamicImage
 import com.dhs0319.bills.core.model.DynamicItem
 import com.dhs0319.bills.core.model.DynamicStats
-import com.dhs0319.bills.core.model.SpaceProfile
 import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.VideoTarget
-import com.dhs0319.bills.feature.space.dynamic.SpaceDynamicCard
+import com.dhs0319.bills.feature.dynamic.card.DynamicPostCard
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -38,9 +37,7 @@ import org.junit.Test
 class SpaceDynamicCardTest {
     @get:Rule val compose = createComposeRule()
 
-    private val profile = SpaceProfile(
-        1, "示例作者", null, "", 6, null, 0, 0, 0, 0, 0, 0, 0, emptyList()
-    )
+    private val profile = SpaceRoute(1, "示例作者")
     private val post = DynamicItem(
         id = "123", type = "draw", author = null, publishedText = "12月2日",
         body = DynamicBody.Draw("第一行\n第二行\n第三行\n第四行\n第五行\n第六行", emptyList()),
@@ -55,7 +52,7 @@ class SpaceDynamicCardTest {
         compose.setContent {
             BiliTheme(ThemeConfig(themeMode = ThemeMode.DARK)) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    SpaceDynamicCard(item, profile, { opened = it }, {}, { opened = it }, { opened = it })
+                    DynamicPostCard(item, { opened = it }, {}, { opened = it }, { opened = it }, host = profile)
                 }
             }
         }
