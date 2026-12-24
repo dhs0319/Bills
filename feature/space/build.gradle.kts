@@ -36,7 +36,7 @@ dependencies {
     implementation(project(":core:dynamic"))
     implementation(project(":core:common"))
     implementation(project(":core:designsystem"))
-    implementation(project(":feature:comment"))
+    implementation(project(":feature:dynamic-card"))
 
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
@@ -52,6 +52,7 @@ dependencies {
     implementation(libs.coil.compose)
 
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.test.runner)

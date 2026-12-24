@@ -19,6 +19,7 @@ fun CoverImage(
     shape: Shape? = MaterialTheme.shapes.medium,
     fallbackContent: (@Composable BoxScope.() -> Unit)? = null,
     placeholderContent: (@Composable BoxScope.() -> Unit)? = null,
+    crossfade: Boolean? = null,
     content: (@Composable BoxScope.() -> Unit)? = null
 ) {
     val bgColor = MaterialTheme.colorScheme.surfaceVariant
@@ -41,7 +42,8 @@ fun CoverImage(
                 url = url,
                 contentDescription = contentDescription,
                 modifier = Modifier.fillMaxSize(),
-                variant = BiliImageVariant.CardCover
+                variant = BiliImageVariant.CardCover,
+                crossfade = crossfade
             )
         } else {
             fallbackContent?.invoke(this)

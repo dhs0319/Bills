@@ -6,21 +6,20 @@ import com.dhs0319.bills.core.common.log.Logger
 import com.dhs0319.bills.core.common.network.isNetworkConnectionFailure
 import com.dhs0319.bills.core.auth.AuthRepository
 import com.dhs0319.bills.core.im.ImRepository
+import com.dhs0319.bills.core.im.collectUnreadRefreshes
+import com.dhs0319.bills.core.model.ImNotificationBadges
 import com.dhs0319.bills.core.model.ImPaginationParams
 import com.dhs0319.bills.core.model.ImSessionItem
 import com.dhs0319.bills.core.model.ImSessionTab
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -37,9 +36,11 @@ class ImViewModel @Inject constructor(
     private val cache = mutableMapOf<ImSessionTab, ImTabCache>()
     private var reqId = 0L
     private var authVersion = 0L
-    private var handledSessionListVersion = 0L
+    private var loadedSessionVersion = 0L
     private val isScreenVisible = MutableStateFlow(false)
     private val notificationRefreshVersion = MutableStateFlow(0L)
+    private val _notificationBadges = MutableStateFlow(ImNotificationBadges())
+    val notificationBadges = _notificationBadges.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -47,17 +48,22 @@ class ImViewModel @Inject constructor(
                 reqId += 1L
                 authVersion += 1L
                 cache.clear()
+                _notificationBadges.value = ImNotificationBadges()
                 _uiState.value = ImUiState(
                     currentTab = _uiState.value.currentTab,
                     isLoggedIn = mid > 0L
                 )
                 if (mid <= 0L) return@collectLatest
+                loadedSessionVersion = imRepo.sessionListVersion.value
                 refresh(forceLoading = true)
-                observeNotificationBadges(mid)
+                isScreenVisible.collectLatest screen@{ visible ->
+                    if (!visible) return@screen
+                    coroutineScope {
+                        launch { observeSessionChanges() }
+                        observeNotificationBadges(mid)
+                    }
+                }
             }
-        }
-        viewModelScope.launch {
-            imRepo.sessionListVersion.collect { refreshIfSessionListChanged() }
         }
     }
 
@@ -65,28 +71,28 @@ class ImViewModel @Inject constructor(
         isScreenVisible.value = visible
     }
 
+    private suspend fun observeSessionChanges() {
+        // 离开消息页时仅保留版本，返回后按最新状态补刷，避免每条私信都重拉列表。
+        imRepo.sessionListVersion.collect { version ->
+            if (loadedSessionVersion == version) return@collect
+            val state = uiState.first { !it.isLoading && !it.isRefreshing && !it.isLoadingMore }
+            if (!state.isLoggedIn || loadedSessionVersion == imRepo.sessionListVersion.value) return@collect
+            reqId += 1L
+            load(state.currentTab, null, true, silent = true)
+        }
+    }
+
     private suspend fun observeNotificationBadges(mid: Long) {
-        isScreenVisible.collectLatest { visible ->
-            if (!visible) return@collectLatest
-            merge(
-                notificationRefreshVersion.map { Unit },
-                flow {
-                    while (true) {
-                        delay(NOTIFICATION_REFRESH_INTERVAL_MILLIS)
-                        emit(Unit)
-                    }
+        notificationRefreshVersion.collectUnreadRefreshes {
+            try {
+                val badges = imRepo.fetchNotificationBadges()
+                if (isScreenVisible.value && authRepo.currentMidFlow.value == mid) {
+                    _notificationBadges.value = badges
                 }
-            ).conflate().collect {
-                try {
-                    val badges = imRepo.fetchNotificationBadges()
-                    if (authRepo.currentMidFlow.value == mid) {
-                        _uiState.update { it.copy(notificationBadges = badges) }
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    Logger.e(TAG, error) { "刷新互动消息未读数失败" }
-                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Logger.e(TAG, error) { "刷新互动消息未读数失败" }
             }
         }
     }
@@ -94,7 +100,7 @@ class ImViewModel @Inject constructor(
     fun selectTab(tab: ImSessionTab) {
         val state = _uiState.value
         if (!state.isLoggedIn || state.currentTab == tab || state.isLoading || state.isRefreshing || state.isLoadingMore) return
-        cache[tab]?.let { cached ->
+        cache[tab]?.takeIf { loadedSessionVersion == imRepo.sessionListVersion.value }?.let { cached ->
             _uiState.value = state.copy(
                 tabs = ImSessionTab.entries,
                 currentTab = tab,
@@ -129,9 +135,8 @@ class ImViewModel @Inject constructor(
 
     fun refresh(forceLoading: Boolean = false) {
         val state = _uiState.value
-        if (!state.isLoggedIn) return
+        if (!state.isLoggedIn || state.isLoading || state.isRefreshing || state.isLoadingMore) return
         notificationRefreshVersion.update { it + 1L }
-        if (state.isLoading || state.isRefreshing || state.isLoadingMore) return
         reqId += 1L
         _uiState.update {
             it.copy(
@@ -144,22 +149,6 @@ class ImViewModel @Inject constructor(
         }
         viewModelScope.launch {
             load(state.currentTab, null, true)
-        }
-    }
-
-    fun refreshIfSessionListChanged() {
-        val version = imRepo.sessionListVersion.value
-        if (version == handledSessionListVersion) return
-        handledSessionListVersion = version
-        refreshSilently()
-    }
-
-    private fun refreshSilently() {
-        val state = _uiState.value
-        if (!state.isLoggedIn || state.isLoading || state.isRefreshing || state.isLoadingMore) return
-        reqId += 1L
-        viewModelScope.launch {
-            load(state.currentTab, null, true, silent = true)
         }
     }
 
@@ -271,14 +260,19 @@ class ImViewModel @Inject constructor(
         silent: Boolean = false
     ) {
         val callId = reqId
+        val sessionVersion = imRepo.sessionListVersion.value
         try {
             val page = imRepo.fetchSessions(
                 tab = tab,
                 paginationParams = paginationParams
             )
-            if (callId != reqId) return
+            if (callId != reqId || tab != _uiState.value.currentTab) return
+            if (reset && sessionVersion != loadedSessionVersion) {
+                // 同一会话可能出现在多个分类中，读过后不能复用其他分类的旧角标。
+                cache.clear()
+                loadedSessionVersion = sessionVersion
+            }
             _uiState.update { state ->
-                if (state.currentTab != tab) return@update state
                 val sessions = mergeSessions(state.sessions, page.sessions, reset)
                 cache[tab] = ImTabCache(
                     sessions = sessions,
@@ -298,6 +292,8 @@ class ImViewModel @Inject constructor(
                     connectionFailed = false
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             if (callId != reqId) return
             val msg = e.userMessage(
@@ -346,7 +342,6 @@ class ImViewModel @Inject constructor(
     )
 
     private companion object {
-        const val NOTIFICATION_REFRESH_INTERVAL_MILLIS = 120_000L
         const val TAG = "ImViewModel"
         const val PIN_ERR = "置顶操作失败"
         const val DELETE_ERR = "删除会话失败"

@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.dhs0319.bills.core.model.GeetestResult
+import org.json.JSONException
 import org.json.JSONObject
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -43,13 +44,24 @@ fun GeetestDialog(
                         addJavascriptInterface(object {
                             @JavascriptInterface
                             fun onSuccess(jsonStr: String) {
-                                val obj = JSONObject(jsonStr)
+                                val obj = try {
+                                    JSONObject(jsonStr)
+                                } catch (_: JSONException) {
+                                    post { onDismiss() }
+                                    return
+                                }
                                 val result = GeetestResult(
                                     validate = obj.optString("geetest_validate", ""),
                                     seccode = obj.optString("geetest_seccode", ""),
                                     challenge = obj.optString("geetest_challenge", "")
                                 )
-                                post { onResult(result) }
+                                post {
+                                    if (result.validate.isBlank() || result.seccode.isBlank() || result.challenge.isBlank()) {
+                                        onDismiss()
+                                    } else {
+                                        onResult(result)
+                                    }
+                                }
                             }
 
                             @Suppress("UNUSED_PARAMETER")
@@ -75,12 +87,12 @@ fun GeetestDialog(
                                 <script src="https://static.geetest.com/static/js/gt.0.4.9.js"></script>
                                 <script>
                                     initGeetest({
-                                        gt: "$gt",
-                                        challenge: "$challenge",
+                                        gt: ${JSONObject.quote(gt)},
+                                        challenge: ${JSONObject.quote(challenge)},
                                         offline: false,
                                         new_captcha: true,
                                         product: "bind",
-                                        width: "100%%",
+                                        width: "100%",
                                         https: true,
                                         protocol: "https://"
                                     }, function(captchaObj) {
@@ -108,6 +120,11 @@ fun GeetestDialog(
                             null
                         )
                     }
+                },
+                onRelease = { webView ->
+                    webView.stopLoading()
+                    webView.removeJavascriptInterface("GeetestBridge")
+                    webView.destroy()
                 }
             )
         }

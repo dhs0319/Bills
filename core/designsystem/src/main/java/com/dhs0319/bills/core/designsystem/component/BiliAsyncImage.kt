@@ -1,5 +1,6 @@
 package com.dhs0319.bills.core.designsystem.component
 
+import androidx.compose.foundation.Image
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -86,13 +87,24 @@ fun BiliAsyncImage(
     modifier: Modifier = Modifier,
     variant: BiliImageVariant = BiliImageVariant.CardCover,
     contentScale: ContentScale = ContentScale.Crop,
-    alignment: Alignment = Alignment.Center
+    alignment: Alignment = Alignment.Center,
+    crossfade: Boolean? = null
 ) {
-    val request = rememberBiliImageRequest(url = url, variant = variant)
+    val request = rememberBiliImageRequest(url = url, variant = variant, crossfade = crossfade)
     val avatarPlaceholder = if (variant == BiliImageVariant.Avatar) {
         painterResource(R.drawable.noface)
     } else {
         null
+    }
+    if (request == null && avatarPlaceholder != null) {
+        Image(
+            painter = avatarPlaceholder,
+            contentDescription = contentDescription,
+            modifier = modifier,
+            contentScale = contentScale,
+            alignment = alignment
+        )
+        return
     }
     AsyncImage(
         model = request,

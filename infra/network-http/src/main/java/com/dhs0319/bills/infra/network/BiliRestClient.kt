@@ -44,16 +44,16 @@ class BiliRestClient @Inject constructor(
         url: String,
         params: Map<String, String>,
         headerName: String,
-        profile: BiliRestProfile = BiliRestProfile.APP
+        profile: BiliRestProfile = BiliRestProfile.APP,
+        checkCode: Boolean = true
     ): Pair<JSONObject, String> {
         val signedBody = AppSigner.sign(params, profile.appKey, profile.appSec)
         val requestBody = signedBody.toRequestBody(null)
-        return withContext(Dispatchers.IO) {
-            val resp = okHttpClient.newCall(
-                Request.Builder().url(url).post(requestBody).withHeaders(profile).build()
-            ).execute()
-            val json = JSONObject(resp.body?.string() ?: throw BiliApiException(-1, "Empty response"))
-            requireSuccess(json) to resp.header(headerName).orEmpty()
+        val request = Request.Builder().url(url).post(requestBody).withHeaders(profile).build()
+        return okHttpClient.newCall(request).executeCancellable { response ->
+            val json = JSONObject(response.body?.string() ?: throw BiliApiException(-1, "Empty response"))
+            if (checkCode) requireSuccess(json)
+            json to response.header(headerName).orEmpty()
         }
     }
 
@@ -85,7 +85,11 @@ class BiliRestClient @Inject constructor(
     ): JSONObject {
         val signedBody = AppSigner.sign(params, profile.appKey, profile.appSec)
         val requestBody = signedBody.toRequestBody(null)
-        return executeJson(Request.Builder().url(url).post(requestBody).withHeaders(profile).build())
+        val request = Request.Builder().url(url).post(requestBody).withHeaders(profile).build()
+        return executeJson(
+            request,
+            cancelWithCaller = profile == BiliRestProfile.QR_LOGIN || profile == BiliRestProfile.SMS
+        )
     }
 
     /**

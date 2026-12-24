@@ -147,6 +147,7 @@ import com.dhs0319.bills.feature.live.LiveViewModel
 import com.dhs0319.bills.feature.search.navigation.navigateToSearch
 import com.dhs0319.bills.feature.search.navigation.searchScreen
 import com.dhs0319.bills.feature.space.navigation.navigateToSpace
+import com.dhs0319.bills.feature.space.navigation.navigateToSpaceSearch
 import com.dhs0319.bills.feature.space.navigation.spaceScreen
 import com.dhs0319.bills.feature.space.navigation.spaceRelationScreen
 import com.dhs0319.bills.feature.space.navigation.navigateToSpaceRelation
@@ -436,6 +437,7 @@ fun AppNavHost(
                 )
             }
             spaceScreen(
+                onSearch = rootNavController::navigateToSpaceSearch,
                 onPlayAll = { videoViewModel.playSpacePlaylist(it)?.let(openPlaylist) },
                 onBack = { rootNavController.popBackStack() },
                 onOpenSpace = rootNavController::navigateToSpace,
@@ -570,11 +572,10 @@ private fun MainTabsScaffold(
     var homeRefreshRequest by remember { mutableIntStateOf(0) }
     var dynamicRefreshRequest by remember { mutableIntStateOf(0) }
     var messageRefreshRequest by remember { mutableIntStateOf(0) }
-    val messageUnreadViewModel: MessageUnreadViewModel = hiltViewModel()
-    val dynamicUnreadViewModel: DynamicUnreadViewModel = hiltViewModel()
+    val unreadViewModel: TopLevelUnreadViewModel = hiltViewModel()
     val selectTab: (TopLevelRoute) -> Unit = { tab ->
         if (tab == TopLevelRoute.MESSAGE) {
-            messageUnreadViewModel.dismissBadge()
+            unreadViewModel.dismissMessage()
         }
         if (tab != currentTab) {
             when (currentTab) {
@@ -594,22 +595,23 @@ private fun MainTabsScaffold(
         }
     }
     val userViewModel: UserViewModel = hiltViewModel()
-    val userState by userViewModel.uiState.collectAsStateWithLifecycle()
-    val messageUnreadBadge = messageUnreadViewModel.badge.collectAsStateWithLifecycle()
-    val dynamicUnreadBadge = dynamicUnreadViewModel.badge.collectAsStateWithLifecycle()
+    val userState = userViewModel.uiState.collectAsStateWithLifecycle()
+    val profileAvatar by remember(userState) {
+        derivedStateOf { userState.value.profile.user?.avatar }
+    }
+    val messageUnreadBadge = unreadViewModel.messageBadge.collectAsStateWithLifecycle()
+    val dynamicUnreadBadge = unreadViewModel.dynamicBadge.collectAsStateWithLifecycle()
     val unreadBadges = remember(dynamicUnreadBadge, messageUnreadBadge) {
         TopLevelUnreadBadges(dynamic = dynamicUnreadBadge, message = messageUnreadBadge)
     }
-    // A quick pop followed by another push never needs to restart badge polling.
-    LifecycleResumeEffect(messageUnreadViewModel) {
-        messageUnreadViewModel.setActive(true)
-        onPauseOrDispose { messageUnreadViewModel.setActive(false) }
+    LifecycleResumeEffect(unreadViewModel) {
+        unreadViewModel.setMessageActive(true)
+        onPauseOrDispose { unreadViewModel.setMessageActive(false) }
     }
     val isDynamicSelected = currentTab == TopLevelRoute.DYNAMIC
-    LifecycleResumeEffect(dynamicUnreadViewModel, isDynamicSelected) {
-        dynamicUnreadViewModel.setActive(!isDynamicSelected)
-        if (isDynamicSelected) dynamicUnreadViewModel.dismissBadge()
-        onPauseOrDispose { dynamicUnreadViewModel.setActive(false) }
+    LifecycleResumeEffect(unreadViewModel, isDynamicSelected) {
+        unreadViewModel.setDynamicActive(visible = true, selected = isDynamicSelected)
+        onPauseOrDispose { unreadViewModel.setDynamicActive(false) }
     }
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -668,7 +670,7 @@ private fun MainTabsScaffold(
                             onNavigateToSearch = onNavigateToSearch,
                             onNavigateToSearchWithDefaultWord = onNavigateToSearchWithDefaultWord,
                             onNavigateToProfile = { selectTab(TopLevelRoute.PROFILE) },
-                            profileAvatar = userState.user?.avatar,
+                            profileAvatar = profileAvatar,
                             showTopActions = !isLandscape,
                             onOpenVideo = onNavigateToVideo,
                             onOpenLive = onNavigateToLive,
@@ -694,6 +696,7 @@ private fun MainTabsScaffold(
                             refreshRequest = messageRefreshRequest
                         )
                         TopLevelRoute.PROFILE -> UserScreen(
+                            vm = userViewModel,
                             onNavigateToAccount = onNavigateToAccount,
                             onNavigateToSettings = onNavigateToSettings,
                             onNavigate = onNavigateFromUser,
@@ -728,7 +731,7 @@ private fun MainTabsScaffold(
             TopLevelSideNavigation(
                 currentTab = currentTab,
                 unreadBadges = unreadBadges,
-                profileAvatar = userState.user?.avatar,
+                profileAvatar = profileAvatar,
                 onTabChange = selectTab,
                 onNavigateToSearch = onNavigateToSearch
             )

@@ -31,6 +31,8 @@ import com.bapis.bilibili.app.dynamic.v2.OpusDetailReq
 import com.bapis.bilibili.app.dynamic.v2.OpusDetailResp
 import com.bapis.bilibili.app.dynamic.v2.Refresh
 import com.bapis.bilibili.app.dynamic.v2.TextNode
+import com.bapis.bilibili.app.interfaces.v1.SearchDynamicReply
+import com.bapis.bilibili.app.interfaces.v1.SearchDynamicReq
 import com.dhs0319.bills.core.common.media.httpsImageUrlOrNull
 import com.dhs0319.bills.core.model.DynamicAuthor
 import com.dhs0319.bills.core.model.DynamicBody
@@ -50,6 +52,7 @@ import com.dhs0319.bills.core.model.DynamicUpList
 import com.dhs0319.bills.core.model.ImUnreadBadge
 import com.dhs0319.bills.core.model.LiveRoute
 import com.dhs0319.bills.core.model.LiveRouteTool
+import com.dhs0319.bills.core.model.SpaceListPage
 import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.model.VideoTargetTool
@@ -141,6 +144,23 @@ class DynamicRepository @Inject constructor(
             mapDetail(reply.opusItem)
         }
     }
+
+    suspend fun searchSpace(mid: Long, keyword: String, page: Int): SpaceListPage<DynamicFeedItem> =
+        withContext(Dispatchers.Default) {
+            val pageSize = 20L
+            val request = SearchDynamicReq.newBuilder()
+                .setMid(mid).setKeyword(keyword).setPn(page.toLong()).setPs(pageSize)
+                .build()
+            val reply = grpcClient.call(
+                endpoint = "bilibili.app.interface.v1.Space/SearchDynamic",
+                requestBytes = request.toByteArray(),
+                parser = SearchDynamicReply.parser(),
+                cancelWithCaller = true,
+                checkStatus = true
+            )
+            val items = reply.dynamicsList.mapNotNull { mapItem(it.dynamic, forSpace = true) }
+            SpaceListPage(items, items.isNotEmpty() && page * pageSize < reply.total)
+        }
 
     suspend fun fetchSpace(
         hostUid: Long,

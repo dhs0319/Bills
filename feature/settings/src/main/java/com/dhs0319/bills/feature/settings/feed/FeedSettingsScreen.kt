@@ -21,18 +21,12 @@ fun FeedSettingsScreen(
     onNavigateToInterest: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
-    val hdFeed by viewModel.hdFeed.collectAsStateWithLifecycle()
-    val hdFeedAvailable by viewModel.hdFeedAvailable.collectAsStateWithLifecycle()
     val personalizedRcmd by viewModel.personalizedRcmd.collectAsStateWithLifecycle()
     val lessonsMode by viewModel.lessonsMode.collectAsStateWithLifecycle()
     val teenagersMode by viewModel.teenagersMode.collectAsStateWithLifecycle()
     val teenagersAge by viewModel.teenagersAge.collectAsStateWithLifecycle()
     var teenagersAgeDraft by remember(teenagersAge) { mutableFloatStateOf(teenagersAge.toFloat()) }
     val teenagersAgeText = teenagersAgeDraft.roundToInt().coerceIn(1, 17).toString()
-
-    LaunchedEffect(Unit) {
-        viewModel.refreshHdFeedAvailable()
-    }
 
     CollapsingTopBarScaffold(
         topBar = { scrollBehavior ->
@@ -55,36 +49,6 @@ fun FeedSettingsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("HD 推荐模式", style = MaterialTheme.typography.titleMedium)
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                if (hdFeedAvailable) {
-                                    "切换 HD 推荐接口，每页返回更多条目"
-                                } else {
-                                    "需先扫码绑定当前账号 HD key"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = hdFeed,
-                            enabled = hdFeedAvailable,
-                            onCheckedChange = viewModel::updateHdFeed
-                        )
-                    }
-                }
-            }
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Row(

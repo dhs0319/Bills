@@ -13,45 +13,16 @@ import javax.inject.Inject
 
 @HiltViewModel
 class UserViewModel @Inject constructor(
-    private val authRepo: AuthRepository
+    authRepo: AuthRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(UserUiState())
     val uiState: StateFlow<UserUiState> = _uiState.asStateFlow()
 
     init {
-        _uiState.update { it.copy(user = authRepo.getUserInfo()) }
         viewModelScope.launch {
-            authRepo.currentMidFlow
-                .collect { mid ->
-                    if (mid > 0) {
-                        fetchMineInfo()
-                    } else {
-                        _uiState.value = UserUiState()
-                    }
-                }
-        }
-    }
-
-    fun fetchMineInfo() {
-        val credential = authRepo.getSavedCredential() ?: return
-        viewModelScope.launch {
-            authRepo.fetchMineInfo(credential).onSuccess {
-                if (it.mid == 0L) {
-                    _uiState.update { state ->
-                        state.copy(
-                            user = null,
-                            showAccountExpiredDialog = true
-                        )
-                    }
-                } else {
-                    _uiState.update { state ->
-                        state.copy(
-                            user = it,
-                            showAccountExpiredDialog = false
-                        )
-                    }
-                }
+            authRepo.mineProfiles.collect { profile ->
+                _uiState.value = UserUiState(profile)
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.dhs0319.bills.feature.home.paging
 
+import androidx.compose.runtime.mutableStateListOf
 import com.dhs0319.bills.core.common.network.isNetworkConnectionFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -44,10 +45,23 @@ internal class HomePager<T, K : Any>(
     private val _state = MutableStateFlow(HomePagingState<T>())
     val state = _state.asStateFlow()
     private var nextKey: K? = null
-    private var acceptedItemKeys = mutableSetOf<Any>()
+    // 与个人空间页一致，追加时复用历史数据，只向外发布不可变快照。
+    private val items = mutableStateListOf<T>()
+    private val acceptedItemKeys = HashSet<Any>()
     private var request: Job? = null
     private var generation = 0
     private var handledRefreshRequest = 0
+
+    // 切换账号时同时清空旧列表、去重记录和翻页位置，等页面激活再请求。
+    fun reset() {
+        generation++
+        request?.cancel()
+        request = null
+        nextKey = null
+        items.clear()
+        acceptedItemKeys.clear()
+        publish(HomePagingState())
+    }
 
     fun activate(refreshRequest: Int): Boolean {
         if (refreshRequest > handledRefreshRequest) {
@@ -64,18 +78,16 @@ internal class HomePager<T, K : Any>(
         start(refresh = true, key = initialKey())
     }
 
-    fun loadMore() {
+    fun loadMore() = append(retry = false)
+
+    fun retryLoadMore() = append(retry = true)
+
+    private fun append(retry: Boolean) {
         val current = state.value
         if (!current.hasLoaded || !current.hasMore || current.isRefreshing ||
-            current.isLoadingMore || current.errorMessage != null || current.loadMoreError != null
+            current.isLoadingMore || current.errorMessage != null || (!retry && current.loadMoreError != null)
         ) return
         start(refresh = false, key = nextKey ?: return)
-    }
-
-    fun retryLoadMore() {
-        if (state.value.isRefreshing || state.value.isLoadingMore) return
-        publish(state.value.copy(loadMoreError = null))
-        loadMore()
     }
 
     private fun publish(value: HomePagingState<T>) {
@@ -85,9 +97,7 @@ internal class HomePager<T, K : Any>(
 
     private fun start(refresh: Boolean, key: K) {
         val version = ++generation
-        val oldItems = if (refresh && prependOnRefresh) state.value.items else emptyList()
-        val keepOldCursor = oldItems.isNotEmpty()
-        val oldNextKey = if (keepOldCursor) nextKey else null
+        val keepOldCursor = refresh && prependOnRefresh && items.isNotEmpty()
         request?.cancel()
         // Set the guard before launching, including with a queued dispatcher.
         publish(state.value.copy(
@@ -100,51 +110,47 @@ internal class HomePager<T, K : Any>(
         ))
         request = scope.launch {
             var acceptedPage = false
-            var refreshedItems = emptyList<T>()
             try {
                 var cursor = key
                 var addedCount = 0
-                // Reuse the keys accepted by previous pages so appends never scan
-                // the entire feed on the UI thread as the list grows.
-                val seenKeys = if (refresh && !prependOnRefresh) mutableSetOf() else acceptedItemKeys
-                val visitedCursors = mutableSetOf<K>()
+                val visitedCursors = HashSet<K>(maxPagesPerLoad)
                 for (pageIndex in 0 until maxPagesPerLoad) {
                     visitedCursors.add(cursor)
                     val page = loadPage(cursor)
                     currentCoroutineContext().ensureActive()
                     if (version != generation) return@launch
-                    val pageKeys = mutableSetOf<Any>()
-                    val additions = page.items.filter { item ->
-                        val key = itemKey(item)
-                        key !in seenKeys && pageKeys.add(key)
+                    page.onAccepted()
+                    if (refresh && !acceptedPage && !prependOnRefresh) {
+                        items.clear()
+                        acceptedItemKeys.clear()
                     }
-                    addedCount += additions.size
-                    nextKey = page.nextKey?.takeUnless { it in visitedCursors }
-                    val items = when {
-                        refresh && prependOnRefresh -> {
-                            refreshedItems = refreshedItems + additions
-                            refreshedItems + oldItems
-                        }
-                        refresh && !acceptedPage -> additions
-                        else -> state.value.items + additions
+                    val additions = page.items.filterTo(ArrayList(page.items.size)) {
+                        acceptedItemKeys.add(itemKey(it))
+                    }
+                    if (additions.isNotEmpty()) {
+                        // 连续补页时，新卡片按返回顺序插到旧列表前。
+                        if (keepOldCursor) items.addAll(addedCount, additions) else items.addAll(additions)
+                        addedCount += additions.size
                     }
                     acceptedPage = true
-                    page.onAccepted()
-                    seenKeys.addAll(pageKeys)
-                    acceptedItemKeys = seenKeys
-                    // Publish each successful page immediately, while filling the buffer.
-                    publish(state.value.copy(items = items, hasLoaded = true,
-                        refreshBoundaryIndex = if (refresh && prependOnRefresh && refreshedItems.isNotEmpty()) {
-                            refreshedItems.size.takeIf { it < items.size }
-                        } else {
-                            state.value.refreshBoundaryIndex
-                        },
-                        hasMore = if (keepOldCursor) oldNextKey != null else nextKey != null))
-                    if (addedCount >= batchSize) break
-                    cursor = nextKey ?: break
-                }
-                if (addedCount == 0 && nextKey != null && !keepOldCursor) {
-                    publish(state.value.copy(loadMoreError = "暂未获取到新内容，请点击重试"))
+                    val next = page.nextKey?.takeUnless { it in visitedCursors }
+                    if (!keepOldCursor) nextKey = next
+                    val moreInBatch = next != null && addedCount < batchSize && pageIndex + 1 < maxPagesPerLoad
+                    val noContent = !moreInBatch && addedCount == 0 && next != null && !keepOldCursor
+                    // 末页与加载结束合并发布，避免界面短暂出现追加占位。
+                    publish(state.value.copy(
+                        items = items.toList(),
+                        hasLoaded = true,
+                        hasMore = nextKey != null,
+                        isRefreshing = refresh && moreInBatch,
+                        isInitialLoading = state.value.isInitialLoading && moreInBatch,
+                        isLoadingMore = !refresh && moreInBatch,
+                        loadMoreError = if (noContent) "暂未获取到新内容，请点击重试" else null,
+                        refreshBoundaryIndex = if (keepOldCursor && addedCount > 0) addedCount
+                            else state.value.refreshBoundaryIndex
+                    ))
+                    if (!moreInBatch) break
+                    cursor = next ?: break
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -152,13 +158,14 @@ internal class HomePager<T, K : Any>(
                 if (version != generation) return@launch
                 onError(e)
                 val message = e.message?.takeIf { it.isNotBlank() } ?: "加载失败，请重试"
-                val failed = state.value.copy(connectionFailed = e.isNetworkConnectionFailure())
+                val failed = state.value.copy(
+                    connectionFailed = e.isNetworkConnectionFailure(),
+                    isRefreshing = false, isLoadingMore = false, isInitialLoading = false
+                )
                 publish(if (refresh && (!acceptedPage || keepOldCursor)) failed.copy(errorMessage = message)
                     else failed.copy(loadMoreError = message))
             } finally {
-                if (version == generation) {
-                    // The visible tail is still the old list, so continue paging from its cursor.
-                    if (keepOldCursor) nextKey = oldNextKey
+                if (version == generation && (state.value.isRefreshing || state.value.isLoadingMore)) {
                     publish(state.value.copy(isRefreshing = false, isLoadingMore = false, isInitialLoading = false))
                 }
             }

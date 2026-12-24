@@ -53,6 +53,7 @@ import com.dhs0319.bills.core.model.SpaceCategory
 import com.dhs0319.bills.core.model.SpaceOpus
 import com.dhs0319.bills.core.model.SpaceOrderOption
 import com.dhs0319.bills.core.model.SpaceProfile
+import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.SpaceVerification
 import com.dhs0319.bills.core.model.SpaceVideo
 import com.dhs0319.bills.core.model.VideoTarget
@@ -95,6 +96,7 @@ class SpaceContentTest {
         retry: () -> Unit = {},
         block: () -> Unit = {},
         openOpus: (String) -> Unit = {},
+        search: (SpaceRoute) -> Unit = {},
         playAll: () -> Unit = {},
         loadCollections: () -> Unit = {},
         previewDynamics: () -> Unit = {},
@@ -125,6 +127,7 @@ class SpaceContentTest {
                     Box(bounds) {
                         SpaceContent(
                             state = data.value, onBack = {}, onOpenVideo = {}, onOpenDynamic = openOpus, onOpenLive = {},
+                            onSearch = search,
                             onOpenIm = { _, _, _ -> }, onOpenRelation = { _, _ -> }, onOpenSpace = {},
                             onSelectSection = {
                                 val current = data.value
@@ -145,6 +148,21 @@ class SpaceContentTest {
             }
         }
         if (restoration == null) compose.setContent(content) else restoration.setContent(content)
+    }
+
+    @Test fun searchOpensTheDisplayedSpaceAndRemainsAvailableWithoutChat() {
+        var host: SpaceRoute? = null
+        show(search = { host = it })
+        val button = compose.onNodeWithContentDescription("搜索空间")
+        val chat = compose.onNodeWithContentDescription("聊天")
+        assertTrue(button.fetchSemanticsNode().boundsInRoot.right <= chat.fetchSemanticsNode().boundsInRoot.left)
+        button.performClick()
+        compose.runOnIdle {
+            assertEquals(SpaceRoute(123456789, "城市漫游"), host)
+            data.value = data.value.copy(header = data.value.header!!.copy(isSelf = true))
+        }
+        chat.assertDoesNotExist()
+        button.assertIsDisplayed()
     }
 
     @Test fun restoresTheCurrentGridAfterVisitingAnotherPage() {

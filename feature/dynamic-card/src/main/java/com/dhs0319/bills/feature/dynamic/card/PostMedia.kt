@@ -1,4 +1,4 @@
-package com.dhs0319.bills.feature.space.dynamic
+package com.dhs0319.bills.feature.dynamic.card
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background

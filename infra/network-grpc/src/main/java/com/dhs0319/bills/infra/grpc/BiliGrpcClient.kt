@@ -31,6 +31,7 @@ class BiliGrpcClient @Inject constructor(
      * @param parser protobuf 响应解析器 (Response.parser())
      * @param extraDeviceBin 自定义 device-bin（不传则使用默认）
      * @param cancelWithCaller 在调用协程取消时中止 HTTP 请求
+     * @param checkStatus 检查业务状态和响应帧，避免把失败解析成空列表
      * @return 解析后的 protobuf 响应对象
      */
     suspend fun <Resp : MessageLite> call(
@@ -38,7 +39,8 @@ class BiliGrpcClient @Inject constructor(
         requestBytes: ByteArray,
         parser: Parser<Resp>,
         extraDeviceBin: ByteArray? = null,
-        cancelWithCaller: Boolean = false
+        cancelWithCaller: Boolean = false,
+        checkStatus: Boolean = false
     ): Resp {
         val encodeResult = GrpcFrameCodec.encode(requestBytes)
 
@@ -57,22 +59,27 @@ class BiliGrpcClient @Inject constructor(
         return withContext(Dispatchers.IO) {
             val call = okHttpClient.newCall(requestBuilder.build())
             val (responseBytes, grpcEncoding) = if (cancelWithCaller) {
-                call.executeCancellable(::readResponse)
+                call.executeCancellable { readGrpcResponse(it, checkStatus) }
             } else {
-                readResponse(call.execute())
+                call.execute().use { readGrpcResponse(it, checkStatus) }
             }
             val payload = GrpcFrameCodec.decode(responseBytes, grpcEncoding)
             parser.parseFrom(payload)
         }
     }
+}
 
-    private fun readResponse(response: Response): Pair<ByteArray, String?> {
-        if (response.code != 200) {
-            throw BiliApiException(response.code, "HTTP ${response.code}: ${response.message}")
-        }
-
-        val body = response.body?.bytes()
-            ?: throw BiliApiException(-1, "Empty gRPC response")
-        return body to response.header("grpc-encoding")
+internal fun readGrpcResponse(response: Response, checkStatus: Boolean): Pair<ByteArray, String?> {
+    if (response.code != 200) {
+        throw BiliApiException(response.code, "HTTP ${response.code}: ${response.message}")
     }
+    val body = response.body?.bytes()
+        ?: throw BiliApiException(-1, "Empty gRPC response")
+    if (checkStatus) {
+        val status = response.header("grpc-status")?.toIntOrNull()
+        if (status != null && status != 0) throw BiliApiException(status, "gRPC 请求失败（$status）")
+        // 合法的空消息仍有压缩标志和四字节长度。
+        if (body.size < 5) throw BiliApiException(-1, "gRPC 响应帧不完整")
+    }
+    return body to response.header("grpc-encoding")
 }

@@ -2,7 +2,6 @@ package com.dhs0319.bills.feature.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.dhs0319.bills.core.auth.AuthRepository
 import com.dhs0319.bills.core.settings.AppSettings
 import com.dhs0319.bills.core.designsystem.theme.AnimationSpeed
 import com.dhs0319.bills.core.designsystem.theme.FrameRateMode
@@ -14,7 +13,6 @@ import com.dhs0319.bills.core.model.DanmakuCanvasMode
 import com.dhs0319.bills.core.model.DanmakuConfig
 import androidx.compose.ui.graphics.Color
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -22,22 +20,13 @@ import javax.inject.Inject
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
-    private val appSettings: AppSettings,
-    private val authRepo: AuthRepository
+    private val appSettings: AppSettings
 ) : ViewModel() {
-
-    val hdFeedAvailable = MutableStateFlow(false)
 
     val themeConfig = appSettings.themeConfig.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
         ThemeConfig()
-    )
-
-    val hdFeed = appSettings.hdFeed.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000),
-        false
     )
 
     val personalizedRcmd = appSettings.personalizedRcmd.stateIn(
@@ -187,17 +176,6 @@ class SettingsViewModel @Inject constructor(
     fun updateFrameRateMode(mode: FrameRateMode) {
         viewModelScope.launch {
             appSettings.updateFrameRateMode(mode)
-        }
-    }
-
-    fun updateHdFeed(enabled: Boolean) {
-        viewModelScope.launch {
-            refreshHdFeedAvailable()
-            if (enabled && !hdFeedAvailable.value) {
-                appSettings.updateHdFeed(false)
-            } else {
-                appSettings.updateHdFeed(enabled)
-            }
         }
     }
 
@@ -366,16 +344,6 @@ class SettingsViewModel @Inject constructor(
     fun updateUseBottomMenu(enabled: Boolean) {
         viewModelScope.launch {
             appSettings.updateUseBottomMenu(enabled)
-        }
-    }
-
-    fun refreshHdFeedAvailable() {
-        val available = authRepo.hasHdAccessKeyForCurrent()
-        hdFeedAvailable.value = available
-        if (!available) {
-            viewModelScope.launch {
-                appSettings.updateHdFeed(false)
-            }
         }
     }
 

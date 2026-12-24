@@ -115,10 +115,10 @@ class DanmakuRenderingTest {
         }
     }
 
-    @Test fun softwareLetterboxSurvivesSurfaceRecreation() = letterbox(false)
-    @Test fun hardwareLetterboxSurvivesSurfaceRecreation() = letterbox(true)
+    @Test fun softwareOverlayStaysTransparentAcrossResizeAndRecreation() = transparentOverlay(false)
+    @Test fun hardwareOverlayStaysTransparentAcrossResizeAndRecreation() = transparentOverlay(true)
 
-    private fun letterbox(hardware: Boolean) = fixture(hardware, initiallyEnabled = false) { f ->
+    private fun transparentOverlay(hardware: Boolean) = fixture(hardware, initiallyEnabled = false) { f ->
         withPlayerView(f) { playerView, _ ->
             lateinit var frame: AspectRatioFrameLayout
             f.onMain {
@@ -127,33 +127,30 @@ class DanmakuRenderingTest {
                 frame.setAspectRatio(9f / 16f)
             }
             await { f.view.isViewReady && f.view.width == 640 && frame.width in 201..203 }
-            fun hasBars(pixels: IntArray = pixels(f.view)): Boolean {
-                val row = 320 * 640
-                return pixels[row + frame.left - 1] == Color.BLACK && pixels[row + frame.left] == 0 &&
-                    pixels[row + frame.right - 1] == 0 && pixels[row + frame.right] == Color.BLACK
-            }
-            await(2_000) { hasBars() }
+            await { !hasInk(f.view) }
             f.sync(true)
             await {
                 val pixels = pixels(f.view)
-                // Scrolling text must remain visible on the opaque right bar.
-                hasBars(pixels) && pixels.indices.any { i ->
+                // 弹幕仍能从视频右侧的透明区域滚入。
+                pixels.indices.any { i ->
                     i % 640 >= frame.right && Color.alpha(pixels[i]) == 255 && Color.red(pixels[i]) > 0
                 }
             }
             f.sync(false)
-            await { f.view.isPaused && hasBars() && pixels(f.view).all { it == Color.BLACK || it == 0 } }
+            await { f.view.isPaused && !hasInk(f.view) }
             f.scenario.onActivity { it.host.removeView(playerView) }
             await { !f.view.isViewReady }
             f.scenario.onActivity { it.host.addView(playerView) }
-            await { f.view.isViewReady && hasBars() }
-            f.onMain { frame.setAspectRatio(32f / 9f) }
-            await {
-                val pixels = pixels(f.view)
-                pixels[320] == Color.BLACK && pixels[pixels.lastIndex - 320] == Color.BLACK && pixels[180 * 640] == 0
+            await { f.view.isViewReady && !hasInk(f.view) }
+
+            // 横版视频进入竖屏全屏后再退出，上下留白不能残留在弹幕层。
+            fun resize(width: Int, height: Int) {
+                f.onMain { playerView.layoutParams = FrameLayout.LayoutParams(width, height) }
+                await { f.view.width == width && f.view.height == height && !hasInk(f.view) }
             }
             f.onMain { frame.setAspectRatio(16f / 9f) }
-            await { !hasInk(f.view) }
+            resize(360, 640)
+            resize(640, 360)
             assertBackend(f.view, hardware)
         }
     }

@@ -3,15 +3,15 @@ package com.dhs0319.bills.core.model
 sealed class SmsLoginState {
     data object Idle : SmsLoginState()
     data object SendingSms : SmsLoginState()
-    data class SmsSent(val captchaKey: String) : SmsLoginState()
+    data object SmsSent : SmsLoginState()
     data class NeedGeetest(
         val gt: String,
         val challenge: String,
         val token: String
     ) : SmsLoginState()
     data object Logging : SmsLoginState()
-    data class Success(val credential: LoginCredential) : SmsLoginState()
-    data class Error(val msg: String) : SmsLoginState()
+    data object Success : SmsLoginState()
+    data class Error(val msg: String, val canRetryLogin: Boolean = false) : SmsLoginState()
 }
 
 data class GeetestResult(
@@ -20,7 +20,8 @@ data class GeetestResult(
     val challenge: String
 )
 
-data class SmsCodeResult(
+class SmsCodeResult(
+    val loginSessionId: String = "",
     val captchaKey: String = "",
     val needGeetest: Boolean = false,
     val geeGt: String = "",

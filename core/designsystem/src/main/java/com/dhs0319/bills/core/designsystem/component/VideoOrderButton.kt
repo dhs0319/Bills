@@ -3,6 +3,7 @@ package com.dhs0319.bills.core.designsystem.component
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -20,18 +21,24 @@ fun VideoOrderButton(
     ascending: Boolean,
     title: String = if (ascending) "正序" else "倒序",
     showIcon: Boolean = true,
+    enabled: Boolean = true,
+    iconDescription: String = "排序",
     onClick: () -> Unit
 ) {
-    TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 4.dp)) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 4.dp),
+        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+    ) {
         if (showIcon) {
             Icon(
-                MaterialSymbols.Outlined.Sort, "排序",
-                Modifier.size(18.dp).scale(1f, if (ascending) -1f else 1f),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                MaterialSymbols.Outlined.Sort, iconDescription,
+                Modifier.size(18.dp).scale(1f, if (ascending) -1f else 1f)
             )
         }
         Text(
-            title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            title, style = MaterialTheme.typography.bodyMedium,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(start = if (showIcon) 6.dp else 0.dp).weight(1f, fill = false)
         )

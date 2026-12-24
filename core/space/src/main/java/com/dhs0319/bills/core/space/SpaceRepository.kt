@@ -1,5 +1,7 @@
 package com.dhs0319.bills.core.space
 
+import com.bapis.bilibili.app.interfaces.v1.SearchArchiveReply
+import com.bapis.bilibili.app.interfaces.v1.SearchArchiveReq
 import com.bapis.bilibili.relation.interfaces.Act
 import com.bapis.bilibili.relation.interfaces.FollowingReq
 import com.bapis.bilibili.relation.interfaces.ModifyRelationReply
@@ -92,6 +94,21 @@ class SpaceRepository @Inject constructor(
         )
         parseHome(route, json)
     }
+
+    suspend fun searchArchive(mid: Long, keyword: String, page: Int): SpaceListPage<SpaceVideo> =
+        withContext(Dispatchers.Default) {
+            val request = SearchArchiveReq.newBuilder()
+                .setMid(mid).setKeyword(keyword).setPn(page.toLong()).setPs(PAGE_SIZE.toLong())
+                .build()
+            val reply = grpcClient.call(
+                endpoint = "bilibili.app.interface.v1.Space/SearchArchive",
+                requestBytes = request.toByteArray(),
+                parser = SearchArchiveReply.parser(),
+                cancelWithCaller = true,
+                checkStatus = true
+            )
+            reply.toSpaceVideos(page, PAGE_SIZE)
+        }
 
     suspend fun fetchArchive(
         mid: Long,

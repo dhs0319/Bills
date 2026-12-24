@@ -47,15 +47,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
-import androidx.media3.ui.R as Media3UiR
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.composables.icons.materialsymbols.MaterialSymbols
@@ -79,7 +76,6 @@ import com.dhs0319.bills.core.designsystem.component.rememberBiliImageRequest
 import com.dhs0319.bills.core.designsystem.R as DesignSystemR
 import com.dhs0319.bills.infra.player.danmaku.DanmakuLayer
 import com.dhs0319.bills.infra.player.danmaku.rememberDanmakuOverlayState
-import com.dhs0319.bills.infra.player.BindPlayerView
 import com.dhs0319.bills.core.designsystem.component.PlayerGestureLayer
 import com.dhs0319.bills.core.designsystem.component.PlayerGestureState
 import com.dhs0319.bills.core.designsystem.component.DragType
@@ -232,24 +228,22 @@ internal fun VideoPlayerPane(
 
         PlayerDialog.Subtitle, null -> null
     }
-    val resizeMode = when (if (isFull) videoResizeMode else PlayerVideoResizeMode.Fit) {
-        PlayerVideoResizeMode.Fit -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-        PlayerVideoResizeMode.Zoom -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-        PlayerVideoResizeMode.Fill -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-    }
 
     Box(
         modifier = modifier
             .background(if (returnCoverVisible && waiting) Color.Transparent else Color.Black)
     ) {
-        if (!waiting && playbackSurfaceVisible()) {
-            VideoPlaybackSurface(
-                viewModel = viewModel,
-                player = player,
-                state = state,
-                settingsState = settingsState,
-                resizeMode = resizeMode
-            )
+        if (player != null && playbackSurfaceVisible()) {
+            VideoPlaybackSurface(player, state, isFull, videoResizeMode) { playerView ->
+                VideoDanmakuLayer(
+                    viewModel = viewModel,
+                    state = state,
+                    danmakuConfig = settingsState.danmaku,
+                    canvasMode = settingsState.danmakuCanvasMode,
+                    player = player,
+                    playerView = playerView
+                )
+            }
         }
 
         if (!settingsVisible && (!returnCoverVisible || waiting)) {
@@ -622,69 +616,16 @@ internal fun BoxScope.VideoCoverOverlay(
 
 @UnstableApi
 @Composable
-private fun VideoPlaybackSurface(
-    viewModel: VideoViewModel,
-    player: Player?,
-    state: VideoPlaybackState,
-    settingsState: PlayerSettingsState,
-    resizeMode: Int
-) {
-    val context = LocalContext.current
-    val playerView = remember(context) {
-        PlayerView(context).apply {
-            useController = false
-            setEnableComposeSurfaceSyncWorkaround(true)
-            setKeepContentOnPlayerReset(true)
-        }
-    }
-    var lastWarmAspect by remember(playerView) { mutableStateOf<Float?>(null) }
-
-    val contentFrame = remember(playerView) {
-        playerView.findViewById<AspectRatioFrameLayout>(Media3UiR.id.exo_content_frame)
-    }
-    val videoAspect = remember(state.currentStream) {
-        val width = state.currentStream?.width?.takeIf { it > 0 } ?: return@remember null
-        val height = state.currentStream?.height?.takeIf { it > 0 } ?: return@remember null
-        width.toFloat() / height.toFloat()
-    }
-    val keepScreenOn = state.playRequested
-    BindPlayerView(playerView, player)
-
-    AndroidView(
-        factory = { playerView },
-        update = { view ->
-            view.keepScreenOn = keepScreenOn
-            if (contentFrame != null) {
-                contentFrame.resizeMode = resizeMode
-                if (lastWarmAspect != videoAspect) {
-                    contentFrame.setAspectRatio(videoAspect ?: 0f)
-                    lastWarmAspect = videoAspect
-                }
-            }
-        },
-        modifier = Modifier.fillMaxSize()
-    )
-
-    VideoDanmakuLayer(
-        viewModel = viewModel,
-        state = state,
-        danmakuConfig = settingsState.danmaku,
-        canvasMode = settingsState.danmakuCanvasMode,
-        playerView = playerView
-    )
-}
-
-@UnstableApi
-@Composable
 private fun VideoDanmakuLayer(
     viewModel: VideoViewModel,
     state: VideoPlaybackState,
     danmakuConfig: DanmakuConfig,
     canvasMode: DanmakuCanvasMode,
+    player: Player,
     playerView: PlayerView
 ) {
     val danmakuState by viewModel.danmakuState.collectAsStateWithLifecycle()
-    val positionMs = viewModel.playbackProgress.value.positionMs
+    val positionMs = player.currentPosition.coerceAtLeast(0L)
     val overlayState = rememberDanmakuOverlayState(
         initialConfig = danmakuConfig,
         initialPositionMs = positionMs,

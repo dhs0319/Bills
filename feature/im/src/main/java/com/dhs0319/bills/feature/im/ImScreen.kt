@@ -41,15 +41,14 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.dhs0319.bills.core.designsystem.component.BiliPullToRefreshBox
 import com.dhs0319.bills.core.designsystem.component.LoadFailedState
 import com.dhs0319.bills.core.designsystem.component.LoginRequiredState
+import com.dhs0319.bills.core.designsystem.component.SortDropdownMenu
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
 import com.dhs0319.bills.core.designsystem.theme.LocalTopLevelNavSpace
 import com.dhs0319.bills.core.model.ImSessionItem
 import com.dhs0319.bills.core.model.ImSessionTab
 import com.dhs0319.bills.feature.im.component.ImNotificationEntries
-import com.dhs0319.bills.feature.im.component.ImSessionDropdown
 import com.dhs0319.bills.feature.im.component.ImSessionSwipeItem
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.time.Duration.Companion.minutes
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -79,7 +78,6 @@ fun ImScreen(
 
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress }
-            .distinctUntilChanged()
             .collect { scrolling -> if (scrolling) openedSessionKey = null }
     }
 
@@ -98,9 +96,11 @@ fun ImScreen(
             TopAppBar(
                 title = { Text("消息") },
                 actions = {
-                    ImSessionDropdown(
-                        tabs = state.tabs,
-                        selectedTab = state.currentTab,
+                    SortDropdownMenu(
+                        options = state.tabs,
+                        selectedOption = state.currentTab,
+                        optionLabel = { it.title },
+                        actionLabel = "筛选",
                         onSelect = {
                             openedSessionKey = null
                             vm.selectTab(it)
@@ -165,7 +165,6 @@ fun ImScreen(
                             total > 0 &&
                             last >= total - 4
                     }
-                        .distinctUntilChanged()
                         .collect { shouldLoadMore ->
                             if (shouldLoadMore) vm.loadMore()
                         }
@@ -186,8 +185,9 @@ fun ImScreen(
                     ) {
                         if (!state.connectionFailed) {
                             item(key = "im_notification_entries") {
+                                val badges by vm.notificationBadges.collectAsStateWithLifecycle()
                                 ImNotificationEntries(
-                                    badges = state.notificationBadges,
+                                    badges = badges,
                                     onOpenReplyAndMentions = onOpenMsgFeed,
                                     onOpenReceivedLikes = onOpenReceivedLikes,
                                     onOpenNewFollowers = onOpenNewFollowers

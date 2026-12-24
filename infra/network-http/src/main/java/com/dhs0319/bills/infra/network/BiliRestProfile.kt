@@ -24,7 +24,17 @@ enum class BiliRestProfile(
         mobiApp = BiliConstants.MOBI_APP,
         statistics = BiliConstants.STATISTICS_JSON
     ),
-    HD(
+    // 推荐沿用当前账号与普通 App 签名，查询参数和请求头使用平板标识以增加首批卡片数。
+    FEED(
+        appKey = BiliConstants.APP_KEY,
+        appSec = BiliConstants.APP_SEC,
+        appKeyName = BiliConstants.APP_KEY_NAME_HD,
+        build = "8430300",
+        mobiApp = BiliConstants.MOBI_APP_HD,
+        statistics = """{"appId":1,"platform":3,"version":"8.43.0","abtest":""}"""
+    ),
+    // 扫码协议单独签名，登录后使用与短信登录相同的账号存储。
+    QR_LOGIN(
         appKey = BiliConstants.APP_KEY_HD,
         appSec = BiliConstants.APP_SEC_HD,
         appKeyName = BiliConstants.APP_KEY_NAME_HD,

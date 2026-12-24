@@ -37,6 +37,7 @@ internal fun <T> HomeMediaGrid(
     key: (Int, T) -> Any,
     contentType: (Int, T) -> Any? = { _, _ -> null },
     columns: Int = rememberAdaptiveGridColumnCount(),
+    prefetchRows: Int? = null,
     estimatedRowHeight: Dp? = null,
     skeletonStyle: VideoGridCardSkeletonStyle = VideoGridCardSkeletonStyle.VIDEO,
     loadingContent: @Composable LazyStaggeredGridItemScope.() -> Unit = { VideoGridCardSkeleton(style = skeletonStyle) },
@@ -71,15 +72,12 @@ internal fun <T> HomeMediaGrid(
         return
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        // Use the skeleton's own typography and layout metrics, including font/UI scaling.
-        // An extra row covers partial rows and differences in real card heights.
-        val cardWidth = ((maxWidth.value - 12f - (columns - 1) * 6f) / columns).coerceAtLeast(1f)
-        val rowHeight = estimatedRowHeight?.value ?: (videoGridCardSkeletonHeight(cardWidth.dp, skeletonStyle) + 6.dp).value
-        val placeholderCount = (ceil(maxHeight.value / rowHeight).toInt() + 1) * columns
-        if (paging.items.isEmpty() && awaitingContent) {
-            // Skeletons must never participate in the real grid's lane assignment
-            // or scroll anchor. Reveal real cards as soon as the first page arrives.
+    if (paging.items.isEmpty() && awaitingContent) {
+        // 仅骨架屏需要额外测量，独立网格避免占位卡影响真实列表的列分配和滚动位置。
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val cardWidth = ((maxWidth.value - 12f - (columns - 1) * 6f) / columns).coerceAtLeast(1f)
+            val rowHeight = estimatedRowHeight?.value ?: (videoGridCardSkeletonHeight(cardWidth.dp, skeletonStyle) + 6.dp).value
+            val placeholderCount = (ceil(maxHeight.value / rowHeight).toInt() + 1) * columns
             LazyVerticalStaggeredGrid(
                 columns = StaggeredGridCells.Fixed(columns),
                 modifier = Modifier.fillMaxSize(),
@@ -90,44 +88,44 @@ internal fun <T> HomeMediaGrid(
             ) {
                 items(placeholderCount, contentType = { "loading" }) { loadingContent() }
             }
-        } else {
-            AdaptiveMediaGrid(
-                items = paging.items,
-                isRefreshing = paging.isRefreshing && !paging.isInitialLoading,
-                isLoadingMore = paging.isLoadingMore || paging.isInitialLoading,
-                onRefresh = refresh,
-                onLoadMore = onLoadMore,
-                modifier = Modifier.fillMaxSize(),
-                state = gridState,
-                columns = columns,
-                loadingPlaceholderCount = placeholderCount,
-                errorMessage = paging.errorMessage.takeUnless { paging.connectionFailed },
-                loadMoreEnabled = isActive && paging.hasLoaded && paging.hasMore &&
-                    paging.errorMessage == null && paging.loadMoreError == null,
-                prefetchScreens = 1,
-                loadMoreError = paging.loadMoreError,
-                showLoadMoreErrorMessage = !paging.connectionFailed,
-                onRetryLoadMore = onRetryLoadMore,
-                endReached = paging.hasLoaded && !paging.hasMore,
-                key = key,
-                contentType = contentType,
-                loadingContent = loadingContent,
-                headerContent = headerContent,
-                separatorIndex = separatorIndex,
-                separatorContent = separatorContent,
-                emptyContent = {
-                    StateMessageCard(
-                        text = "暂无内容，下拉试试重新获取",
-                        actionText = "重试",
-                        onAction = refresh,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 48.dp)
-                    )
-                },
-                errorContent = { message ->
-                    StateMessageCard(text = message, isError = true, actionText = "重试", onAction = refresh)
-                },
-                itemContent = itemContent
-            )
         }
+        return
     }
+    AdaptiveMediaGrid(
+        items = paging.items,
+        isRefreshing = paging.isRefreshing && !paging.isInitialLoading,
+        isLoadingMore = paging.isLoadingMore || paging.isInitialLoading,
+        onRefresh = refresh,
+        onLoadMore = onLoadMore,
+        modifier = Modifier.fillMaxSize(),
+        state = gridState,
+        columns = columns,
+        errorMessage = paging.errorMessage.takeUnless { paging.connectionFailed },
+        loadMoreEnabled = isActive && paging.hasLoaded && paging.hasMore &&
+            paging.errorMessage == null,
+        prefetchScreens = if (prefetchRows == null) 1 else 0,
+        prefetchRows = prefetchRows,
+        loadMoreError = paging.loadMoreError,
+        showLoadMoreErrorMessage = !paging.connectionFailed,
+        onRetryLoadMore = onRetryLoadMore,
+        endReached = paging.hasLoaded && !paging.hasMore,
+        key = key,
+        contentType = contentType,
+        loadingContent = loadingContent,
+        headerContent = headerContent,
+        separatorIndex = separatorIndex,
+        separatorContent = separatorContent,
+        emptyContent = {
+            StateMessageCard(
+                text = "暂无内容，下拉试试重新获取",
+                actionText = "重试",
+                onAction = refresh,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 48.dp)
+            )
+        },
+        errorContent = { message ->
+            StateMessageCard(text = message, isError = true, actionText = "重试", onAction = refresh)
+        },
+        itemContent = itemContent
+    )
 }

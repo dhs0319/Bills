@@ -6,7 +6,15 @@ import androidx.compose.runtime.Immutable
 sealed interface ImUnreadBadge {
     data object None : ImUnreadBadge
     data object Dot : ImUnreadBadge
-    data class Count(val count: Long, val text: String) : ImUnreadBadge
+    data class Count(
+        val count: Long,
+        val text: String = if (count > 99L) "99+" else count.toString()
+    ) : ImUnreadBadge {
+        companion object {
+            fun from(count: Long, text: String): Count =
+                if (text.isBlank()) Count(count) else Count(count, text)
+        }
+    }
 }
 
 @Immutable

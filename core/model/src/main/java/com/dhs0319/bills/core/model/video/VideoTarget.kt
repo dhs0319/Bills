@@ -291,60 +291,49 @@ object VideoTargetTool {
         )
     }
 
-    fun aid(uri: String): Long? {
-        val path = runCatching { URI(uri).path }
-            .getOrNull()
-            .orEmpty()
-            .trimEnd('/')
-        return path.substringAfterLast('/')
-            .blankToNull()
-            ?.toLongOrNull()
-    }
+    fun aid(uri: String): Long? = ParsedUri(uri).aid()
+    fun bvid(uri: String): String? = ParsedUri(uri).bvid()
+    fun cid(uri: String): Long? = ParsedUri(uri).cid()
+    fun epId(uri: String): Long? = ParsedUri(uri).epId()
+    fun arg(uri: String, key: String): String? = ParsedUri(uri).arg(key)
 
-    fun bvid(uri: String): String? {
-        val path = runCatching { URI(uri).path }
-            .getOrNull()
-            .orEmpty()
-        val bv = BV_REGEX.find(path)?.value
-            ?: arg(uri, "bvid")
-            ?: arg(uri, "BVID")
-        return bv.blankToNull()
-    }
+    // 同一张卡片的多个回退字段共用解析结果，不在列表中保留原始链接。
+    class ParsedUri(uri: String) {
+        private val parsed = runCatching { URI(uri) }.getOrNull()
 
-    fun cid(uri: String): Long? {
-        return arg(uri, "cid")?.toLongOrNull()
-    }
+        fun aid(): Long? = parsed?.path?.trimEnd('/')?.substringAfterLast('/')?.toLongOrNull()
 
-    fun epId(uri: String): Long? {
-        val path = runCatching { URI(uri).path }
-            .getOrNull()
-            .orEmpty()
-            .trimEnd('/')
-        val last = path.substringAfterLast('/')
-        return when {
-            last.startsWith("ep") -> last.removePrefix("ep").toLongOrNull()
-            else -> arg(uri, "ep_id")?.toLongOrNull()
+        fun bvid(): String? = parsed?.path?.let { BV_REGEX.find(it)?.value } ?: arg("bvid") ?: arg("BVID")
+
+        fun cid(): Long? = arg("cid")?.toLongOrNull()
+
+        fun epId(): Long? {
+            val last = parsed?.path.orEmpty().trimEnd('/').substringAfterLast('/')
+            return if (last.startsWith("ep")) last.substring(2).toLongOrNull() else arg("ep_id")?.toLongOrNull()
         }
-    }
 
-    fun arg(
-        uri: String,
-        key: String
-    ): String? {
-        val raw = runCatching { URI(uri).rawQuery }.getOrNull().orEmpty()
-        if (raw.isBlank()) return null
-        return raw.split('&')
-            .asSequence()
-            .mapNotNull { part ->
-                val idx = part.indexOf('=')
-                val name = if (idx >= 0) part.substring(0, idx) else part
-                if (name.isBlank()) return@mapNotNull null
-                val value = if (idx >= 0) part.substring(idx + 1) else ""
-                URLDecoder.decode(name, UTF_8) to URLDecoder.decode(value, UTF_8)
+        fun arg(key: String): String? {
+            val raw = parsed?.rawQuery ?: return null
+            var start = 0
+            while (start < raw.length) {
+                val end = raw.indexOf('&', start).let { if (it < 0) raw.length else it }
+                var split = start
+                var encoded = false
+                while (split < end && raw[split] != '=') {
+                    if (raw[split] == '%' || raw[split] == '+') encoded = true
+                    split++
+                }
+                // 只解码命中的值，保留同名参数首个值优先的语义。
+                val matches = if (encoded) URLDecoder.decode(raw.substring(start, split), UTF_8) == key
+                    else split - start == key.length && raw.regionMatches(start, key, 0, key.length)
+                if (matches && split > start) {
+                    if (split == end) return null
+                    return URLDecoder.decode(raw.substring(split + 1, end), UTF_8).blankToNull()
+                }
+                start = end + 1
             }
-            .firstOrNull { it.first == key }
-            ?.second
-            .blankToNull()
+            return null
+        }
     }
 
     private fun String?.blankToNull(): String? {

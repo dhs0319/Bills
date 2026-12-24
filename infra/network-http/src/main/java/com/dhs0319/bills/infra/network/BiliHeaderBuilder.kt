@@ -30,9 +30,14 @@ class BiliHeaderBuilder @Inject constructor(
     private val userAgent by lazy {
         UserAgentBuilder.buildRestfulUserAgent(deviceIdentity.model, deviceIdentity.osVer)
     }
+    private val hdUserAgent by lazy {
+        UserAgentBuilder.buildRestfulUserAgent(BiliConstants.MOBI_APP_HD, deviceIdentity.osVer, hd = true)
+    }
 
     fun build(profile: BiliRestProfile = BiliRestProfile.APP): Map<String, String> {
-        val mid = authProvider.mid
+        // 添加账号时二维码属于待登录的用户，不能附带当前账号的信息。
+        val login = profile == BiliRestProfile.QR_LOGIN
+        val mid = if (login) 0L else authProvider.mid
         return buildMap {
             put("accept", "*/*")
             put("app-key", profile.appKeyName)
@@ -50,7 +55,7 @@ class BiliHeaderBuilder @Inject constructor(
             if (sessionId.isNotEmpty()) {
                 put("session_id", sessionId)
             }
-            put("user-agent", userAgent)
+            put("user-agent", if (login || profile == BiliRestProfile.FEED) hdUserAgent else userAgent)
             if (mid > 0) {
                 put("x-bili-aurora-eid", AuroraEidGenerator.generate(mid))
             }
@@ -64,7 +69,7 @@ class BiliHeaderBuilder @Inject constructor(
                 put("x-bili-mid", mid.toString())
             }
             put("x-bili-network-bin", metadataBuilder.buildNetworkBase64())
-            val ticket = ticketGenerator.getTicketForHeader(mid, authProvider.accessToken)
+            val ticket = if (login) "" else ticketGenerator.getTicketForHeader(mid, authProvider.accessToken)
             if (ticket.isNotEmpty()) {
                 put("x-bili-ticket", ticket)
             }

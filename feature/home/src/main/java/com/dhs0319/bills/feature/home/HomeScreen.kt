@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -115,7 +116,10 @@ fun HomeScreen(
     refreshRequest: Int = 0,
     viewModel: HomeViewModel = hiltViewModel()
 ) {
-    val state = viewModel.uiState.collectAsStateWithLifecycle().value
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    // 分页只更新推荐页，搜索框与兴趣弹窗仅订阅各自的变化。
+    val interest by remember(viewModel) { derivedStateOf { state.interestChoose } }
+    val searchWord by remember(viewModel) { derivedStateOf { state.searchDefaultWord } }
     val pagerState = rememberPagerState(initialPage = homeDefaultPage, pageCount = { homeTabs.size })
     val grids = rememberSaveable(saver = HomeGridStates.saver) { HomeGridStates() }
     val scope = rememberCoroutineScope()
@@ -143,7 +147,7 @@ fun HomeScreen(
             }
         }
     }
-    state.interestChoose?.let { interestChoose ->
+    interest?.let { interestChoose ->
         InterestDialog(
             data = interestChoose,
             onDismiss = viewModel::dismissInterest,
@@ -163,8 +167,8 @@ fun HomeScreen(
             HomeTopBar(
                 scrollBehavior = scrollBehavior,
                 pagerState = pagerState,
-                defaultWord = state.searchDefaultWord,
-                onNavigateToSearch = { onNavigateToSearchWithDefaultWord(state.searchDefaultWord) },
+                defaultWord = searchWord,
+                onNavigateToSearch = { onNavigateToSearchWithDefaultWord(searchWord) },
                 onNavigateToProfile = onNavigateToProfile,
                 profileAvatar = profileAvatar,
                 showTopActions = showTopActions,
@@ -211,6 +215,7 @@ fun HomeScreen(
 
                 2 -> HomeVideoPage(
                     paging = state.paging,
+                    feedGeneration = state.feedGeneration,
                     isActive = pagerState.currentPage == page,
                     onActivate = viewModel::activate,
                     onRetryLoadMore = viewModel::retryLoadMore,

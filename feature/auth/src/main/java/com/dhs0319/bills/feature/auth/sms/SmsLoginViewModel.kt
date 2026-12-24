@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.dhs0319.bills.core.auth.AuthRepository
 import com.dhs0319.bills.core.model.CountryCode
 import com.dhs0319.bills.core.model.GeetestResult
+import com.dhs0319.bills.core.model.SmsCodeResult
 import com.dhs0319.bills.core.model.SmsLoginState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -14,6 +15,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+
+internal fun canSendSms(tel: String, cid: Int, state: SmsLoginState, countdown: Int): Boolean =
+    countdown == 0 && tel.isNotBlank() && (cid != 86 || tel.length == 11) &&
+        (state is SmsLoginState.Idle || state is SmsLoginState.SmsSent || state is SmsLoginState.Error)
+
+internal fun SmsLoginState.canSubmitCode() =
+    this is SmsLoginState.SmsSent || (this is SmsLoginState.Error && canRetryLogin)
 
 @HiltViewModel
 class SmsLoginViewModel @Inject constructor(
@@ -27,12 +35,8 @@ class SmsLoginViewModel @Inject constructor(
     val countdown: StateFlow<Int> = _countdown.asStateFlow()
 
     private var countdownJob: Job? = null
-    private val _lastCaptchaKey = MutableStateFlow("")
-    val lastCaptchaKey: StateFlow<String> = _lastCaptchaKey.asStateFlow()
-
-    // 暂存极验重试时需要的参数
+    private var sentCode: SmsCodeResult? = null
     private var pendingTel = ""
-    private var pendingCid = 86
 
     private val _countryList = MutableStateFlow<List<CountryCode>>(emptyList())
     val countryList: StateFlow<List<CountryCode>> = _countryList.asStateFlow()
@@ -44,13 +48,13 @@ class SmsLoginViewModel @Inject constructor(
     val loadingCountries: StateFlow<Boolean> = _loadingCountries.asStateFlow()
 
     fun fetchCountryCodes() {
-        if (_countryList.value.isNotEmpty()) return
+        if (_loadingCountries.value || _countryList.value.isNotEmpty()) return
         viewModelScope.launch {
             _loadingCountries.value = true
             authRepo.getCountryCodes()
                 .onSuccess { response ->
                     _countryList.value = response.list
-                    _selectedCountry.value = response.default
+                    if (pendingTel.isEmpty()) _selectedCountry.value = response.default
                 }
                 .onFailure { /* 失败保持默认 +86 */ }
             _loadingCountries.value = false
@@ -58,13 +62,16 @@ class SmsLoginViewModel @Inject constructor(
     }
 
     fun selectCountry(country: CountryCode) {
+        if (country.countryCode == _selectedCountry.value.countryCode) return
+        resetState()
         _selectedCountry.value = country
     }
 
     fun sendSms(tel: String) {
         val cid = _selectedCountry.value.countryCode
+        if (!canSendSms(tel, cid, _state.value, _countdown.value)) return
+        sentCode = null
         pendingTel = tel
-        pendingCid = cid
         doSendSms(tel, cid)
     }
 
@@ -85,8 +92,8 @@ class SmsLoginViewModel @Inject constructor(
                             token = result.recaptchaToken
                         )
                     } else {
-                        _lastCaptchaKey.value = result.captchaKey
-                        _state.value = SmsLoginState.SmsSent(result.captchaKey)
+                        sentCode = result
+                        _state.value = SmsLoginState.SmsSent
                         startCountdown()
                     }
                 }
@@ -96,41 +103,42 @@ class SmsLoginViewModel @Inject constructor(
         }
     }
 
-    fun onGeetestResult(result: GeetestResult, recaptchaToken: String) {
+    fun onGeetestResult(result: GeetestResult, challenge: SmsLoginState.NeedGeetest) {
+        if (_state.value !== challenge) return
         doSendSms(
             tel = pendingTel,
-            cid = pendingCid,
+            cid = _selectedCountry.value.countryCode,
             geeValidate = result.validate,
             geeSeccode = result.seccode,
             geeChallenge = result.challenge,
-            recaptchaToken = recaptchaToken
+            recaptchaToken = challenge.token
         )
     }
 
     fun login(tel: String, code: String) {
         val cid = _selectedCountry.value.countryCode
-        val captchaKey = (_state.value as? SmsLoginState.SmsSent)?.captchaKey ?: _lastCaptchaKey.value
-        if (captchaKey.isEmpty()) return
+        val sent = sentCode ?: return
+        if (tel != pendingTel || code.length != 6 || !_state.value.canSubmitCode()) return
         viewModelScope.launch {
             _state.value = SmsLoginState.Logging
 
-            authRepo.loginBySms(tel, cid, code, captchaKey)
+            authRepo.loginBySms(tel, cid, code, sent)
                 .onSuccess { credential ->
-                    authRepo.guestMode = false
                     authRepo.saveCredential(credential)
-                    authRepo.fetchMyInfo(credential)
-                    _state.value = SmsLoginState.Success(credential)
+                    authRepo.syncLoginProfile(credential)
+                    sentCode = null
+                    _state.value = SmsLoginState.Success
                 }
                 .onFailure { e ->
-                    _state.value = SmsLoginState.Error(e.message ?: "登录失败")
+                    _state.value = SmsLoginState.Error(e.message ?: "登录失败", canRetryLogin = true)
                 }
         }
     }
 
     fun resetState() {
+        sentCode = null
+        pendingTel = ""
         _state.value = SmsLoginState.Idle
-        countdownJob?.cancel()
-        _countdown.value = 0
     }
 
     private fun startCountdown() {

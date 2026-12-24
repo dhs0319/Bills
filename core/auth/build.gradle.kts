@@ -33,4 +33,10 @@ dependencies {
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.coil.core)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.org.json)
+    testImplementation(libs.kotlinx.coroutines.test)
+    androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.androidx.test.runner)
 }

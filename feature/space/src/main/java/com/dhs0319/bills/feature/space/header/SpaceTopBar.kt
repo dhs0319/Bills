@@ -40,7 +40,9 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Mail
 import com.composables.icons.materialsymbols.outlined.More_vert
+import com.composables.icons.materialsymbols.outlinedfilled.Search
 import com.dhs0319.bills.core.designsystem.icon.MirroredSymbols
+import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.feature.space.SpaceHeaderUiState
 
 internal val ToolbarHeight = 52.dp
@@ -50,6 +52,7 @@ internal fun SpaceTopBar(
     header: SpaceHeaderUiState?,
     scroll: SpaceBannerScroll,
     onBack: () -> Unit,
+    onSearch: (SpaceRoute) -> Unit,
     onOpenIm: ((Long, String, String?) -> Unit)?,
     onToggleBlock: () -> Unit
 ) {
@@ -88,6 +91,11 @@ internal fun SpaceTopBar(
             )
         } else {
             Spacer(Modifier.weight(1f))
+        }
+        if (profile.mid > 0) {
+            ToolbarButton(MaterialSymbols.OutlinedFilled.Search, "搜索空间", solid) {
+                onSearch(SpaceRoute(profile.mid, profile.name))
+            }
         }
         if (profile.mid > 0 && !header.isSelf && onOpenIm != null) {
             ToolbarButton(MaterialSymbols.Outlined.Mail, "聊天", solid) {
