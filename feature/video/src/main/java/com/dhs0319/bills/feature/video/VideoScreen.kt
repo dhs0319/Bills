@@ -31,6 +31,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.view.WindowInsetsCompat
@@ -68,8 +70,10 @@ import com.dhs0319.bills.feature.video.player.VideoAudioPane
 import com.dhs0319.bills.feature.video.player.VideoPlayerPane
 import com.dhs0319.bills.feature.video.player.VideoPlaybackSidebar
 import com.dhs0319.bills.feature.video.player.VideoReturnCover
+import com.dhs0319.bills.feature.video.player.hasLandscapeVideo
 import com.dhs0319.bills.feature.video.player.playerCover
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 @Suppress("UnsafeOptInUsageError")
 @UnstableApi
@@ -136,19 +140,19 @@ fun VideoScreen(
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val isExpandedWidth = configuration.screenWidthDp >= 840
+    val isExpandedWidth = LocalWindowInfo.current.containerSize.width >= with(LocalDensity.current) { 840.dp.roundToPx() }
     val insetPlayer = isLandscape || isExpandedWidth
     val themeUsesDarkSystemBarIcons = MaterialTheme.colorScheme.background.luminance() > 0.5f
     var isFull by rememberSaveable { mutableStateOf(false) }
     var downloadSheetOn by rememberSaveable { mutableStateOf(false) }
     val audioOnly = liveState?.isAudioOnly ?: page.wasAudioOnly(viewer)
-    val fullOn = isFull && !audioOnly
+    val fullOn = videoFullscreen(
+        requested = isFull && !audioOnly,
+        autoRotate = pageActive && !audioOnly && settingsState.playback.autoRotateFullscreen,
+        state = videoState
+    )
     var showPlaybackSettings by remember(fullOn, videoState.waitingForPlay) {
         mutableStateOf(false)
-    }
-    val isPortraitVideo = remember(videoState.currentStream) {
-        val stream = videoState.currentStream ?: return@remember false
-        (stream.width ?: 0) in 1..<(stream.height ?: 0)
     }
     // Keep completed requests when fullscreen temporarily removes the detail pane.
     val extras = if (displayDetail?.needsWebExtras == true && displayIds.aid > 0) {
@@ -169,7 +173,7 @@ fun VideoScreen(
     val loadPageCovers = remember(viewModel) { viewModel::loadPageCovers }
     val downloadClick = remember { { downloadSheetOn = true } }
     val handleBack: () -> Unit = {
-        if (fullOn) isFull = false
+        if (isFull || fullOn) isFull = false
         else if (!canInteract || !viewModel.popPage()) onBack()
     }
 
@@ -211,18 +215,6 @@ fun VideoScreen(
                 ctrl.isAppearanceLightNavigationBars = restoreLightSystemBars
                 ctrl.show(WindowInsetsCompat.Type.systemBars())
             }
-        }
-    }
-
-    val requestedOrientation = if (fullOn && settingsState.playback.autoRotateFullscreen && !isPortraitVideo) {
-        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-    } else {
-        ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-    }
-    if (pageActive) {
-        DisposableEffect(act, requestedOrientation) {
-            act?.requestedOrientation = requestedOrientation
-            onDispose { }
         }
     }
 
@@ -371,6 +363,61 @@ fun VideoScreen(
 private val EMPTY_VIDEO_ACTIONS = VideoActionUiState()
 private val EMPTY_VIDEO_STATE = VideoPlaybackState(biz = PlayBiz.UGC, detailLoading = true)
 private val DEFAULT_VIDEO_SETTINGS = PlayerSettingsState()
+
+@Composable
+internal fun videoFullscreen(requested: Boolean, autoRotate: Boolean, state: VideoPlaybackState): Boolean {
+    if (!autoRotate || !state.hasLandscapeVideo) return requested
+    val activity = LocalActivity.current ?: return requested
+    if (activity.isInMultiWindowMode) return requested
+    if (requested) {
+        DisposableEffect(activity) {
+            val previousOrientation = activity.requestedOrientation
+            val target = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            if (previousOrientation != target) activity.requestedOrientation = target
+            onDispose {
+                if (previousOrientation != target && activity.requestedOrientation == target) {
+                    activity.requestedOrientation = previousOrientation
+                }
+            }
+        }
+    }
+    val configuration = LocalConfiguration.current
+    if (configuration.smallestScreenWidthDp >= 600) return requested
+    val bounds = LocalWindowInfo.current.containerSize
+    return videoFullscreenReady(
+        requested,
+        landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE,
+        wideWindow = bounds.width > bounds.height
+    )
+}
+
+internal enum class VideoFullscreenPhase {
+    Inline, Entering, Rotated, AlreadyLandscape, Exiting;
+
+    // 配置和窗口可能分两帧到达。只有从竖屏完成了横转，退出才需要避开中间的横屏分栏。
+    fun next(requested: Boolean, landscape: Boolean, wideWindow: Boolean): VideoFullscreenPhase = when {
+        !requested -> if (wideWindow && (this == Rotated || this == Exiting)) Exiting else Inline
+        !landscape || !wideWindow -> Entering
+        this == Inline || this == AlreadyLandscape -> AlreadyLandscape
+        else -> Rotated
+    }
+}
+
+@Composable
+internal fun videoFullscreenReady(requested: Boolean, landscape: Boolean, wideWindow: Boolean): Boolean {
+    var previous by remember { mutableStateOf(VideoFullscreenPhase.Inline) }
+    val phase = previous.next(requested, landscape, wideWindow)
+    if (phase != previous) SideEffect { previous = phase }
+    if (phase != VideoFullscreenPhase.Entering && phase != VideoFullscreenPhase.Exiting) return requested
+    // 反向点击时丢弃上一次等待。系统忽略方向请求时，仍允许在当前窗口进出全屏。
+    var timedOut by remember(phase) { mutableStateOf(false) }
+    LaunchedEffect(phase) {
+        delay(500)
+        timedOut = true
+        if (!requested) previous = VideoFullscreenPhase.Inline
+    }
+    return if (timedOut) requested else !requested
+}
 
 @Composable
 private fun VideoFeedback(viewModel: VideoViewModel, actions: State<VideoActionUiState>) {

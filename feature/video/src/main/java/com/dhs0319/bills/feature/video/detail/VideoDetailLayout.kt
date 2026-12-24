@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -57,22 +57,24 @@ internal fun VideoDetailLayout(
 ) {
     val widePortrait = isExpandedWidth && !isLandscape
     val phoneLandscape = !playerOnly && isLandscape && isPhoneLandscape()
-    val windowPadding = when {
-        playerOnly -> Modifier
+    val windowInsets = when {
+        playerOnly -> WindowInsets()
         // Reserve the space for system bars while they slide back in after fullscreen playback.
-        isLandscape -> Modifier.windowInsetsPadding(
-            WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout).union(WindowInsets.ime)
-        )
-        widePortrait -> Modifier.statusBarsPadding().padding(16.dp)
-        else -> Modifier
+        isLandscape -> WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout).union(WindowInsets.ime)
+        widePortrait -> WindowInsets.statusBars
+        else -> WindowInsets()
     }
     val playerFrame = when {
         playerOnly -> Modifier
         isLandscape -> Modifier.background(Color.Black)
         widePortrait -> Modifier.clip(MaterialTheme.shapes.extraLarge)
         audioOnly -> Modifier
-        else -> Modifier.background(Color.Black).statusBarsPadding()
+        else -> Modifier.background(Color.Black)
     }
+    // 全屏切换时保留同一个布局节点，避免原生视频层沿用上一帧的状态栏偏移。
+    val playerInsets = if (!playerOnly && !isLandscape && !widePortrait && !audioOnly) {
+        WindowInsets.statusBars
+    } else WindowInsets()
     val playerSize = if (playerOnly || widePortrait || audioOnly) Modifier.fillMaxSize() else Modifier.aspectRatio(PLAYER_ASPECT)
 
     // Replay the last placed layers on pop. The outgoing pager and lists leave hit testing
@@ -91,12 +93,13 @@ internal fun VideoDetailLayout(
     Layout(
         modifier = Modifier.fillMaxSize()
             .background(if (playerOnly) Color.Black else MaterialTheme.colorScheme.background)
-            .then(windowPadding)
+            .windowInsetsPadding(windowInsets)
+            .padding(if (widePortrait && !playerOnly) 16.dp else 0.dp)
             .then(exitDrawing),
         content = {
             // Keep the AndroidView attached when only the player's bounds change.
             if (!exiting || !audioOnly) {
-                Box(playerFrame, contentAlignment = Alignment.Center) {
+                Box(playerFrame.windowInsetsPadding(playerInsets), contentAlignment = Alignment.Center) {
                     player(playerSize)
                 }
             }
