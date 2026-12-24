@@ -25,8 +25,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -36,22 +36,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlinedfilled.Add
 import com.composables.icons.materialsymbols.outlinedfilled.Check_circle
 import com.composables.icons.materialsymbols.outlinedfilled.Delete
-import com.composables.icons.materialsymbols.outlinedfilled.Person
 import com.dhs0319.bills.core.designsystem.icon.MirroredSymbols
 import com.dhs0319.bills.core.designsystem.component.AvatarImage
 import com.dhs0319.bills.core.designsystem.component.CollapsingTopBarScaffold
-import com.dhs0319.bills.core.model.LoginCredential
-import com.dhs0319.bills.core.model.User
+import com.dhs0319.bills.core.auth.AccountProfile
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AccountScreen(
     viewModel: AccountViewModel = hiltViewModel(),
@@ -61,21 +55,32 @@ fun AccountScreen(
 ) {
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     val currentMid by viewModel.currentMid.collectAsStateWithLifecycle()
-    val userInfoMap by viewModel.userInfoMap.collectAsStateWithLifecycle()
-    var pendingRemoveAccount by remember { mutableStateOf<LoginCredential?>(null) }
-    val lifecycleOwner = LocalLifecycleOwner.current
+    AccountContent(
+        accounts = accounts,
+        currentMid = currentMid,
+        onBack = onBack,
+        onAddAccount = onAddAccount,
+        onSwitch = { mid ->
+            if (mid == 0L) viewModel.switchToGuest() else viewModel.switchAccount(mid)
+            onSwitched()
+        },
+        onRemove = viewModel::removeAccount,
+        onLogout = viewModel::logout
+    )
+}
 
-    DisposableEffect(lifecycleOwner, viewModel) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refresh()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
-    }
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AccountContent(
+    accounts: Map<Long, AccountProfile?>?,
+    currentMid: Long,
+    onBack: () -> Unit,
+    onAddAccount: () -> Unit,
+    onSwitch: (Long) -> Unit,
+    onRemove: (Long) -> Unit,
+    onLogout: (Long) -> Unit
+) {
+    var pendingRemoveAccount by remember { mutableStateOf<Long?>(null) }
 
     CollapsingTopBarScaffold(
         topBar = { scrollBehavior ->
@@ -90,6 +95,8 @@ fun AccountScreen(
             )
         }
     ) { padding ->
+        // 首次读取完成前不提前摆放游客卡片和按钮，避免账号出现时整体下移。
+        if (accounts == null) return@CollapsingTopBarScaffold
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -97,22 +104,23 @@ fun AccountScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
-            accounts.forEach { account ->
+            accounts.forEach { (mid, user) ->
+                key(mid) {
                     AccountCard(
-                        account = account,
-                        isCurrent = account.mid == currentMid,
-                        userInfo = userInfoMap[account.mid],
-                        onSwitch = { viewModel.switchAccount(account.mid); onSwitched() },
-                        onRemove = { pendingRemoveAccount = account },
-                        onLogout = { pendingRemoveAccount = account }
+                        mid = mid,
+                        isCurrent = mid == currentMid,
+                        userInfo = user,
+                        onSwitch = { onSwitch(mid) },
+                        onRemove = { pendingRemoveAccount = mid }
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                 }
+            }
 
-                GuestCard(
-                    isCurrent = currentMid == 0L,
-                    onSwitch = { viewModel.switchToGuest(); onSwitched() }
-                )
+            GuestCard(
+                isCurrent = currentMid == 0L,
+                onSwitch = { onSwitch(0L) }
+            )
 
             Spacer(modifier = Modifier.height(16.dp))
 
@@ -127,8 +135,8 @@ fun AccountScreen(
         }
     }
 
-    pendingRemoveAccount?.let { account ->
-        val isCurrent = account.mid == currentMid
+    pendingRemoveAccount?.let { mid ->
+        val isCurrent = mid == currentMid
         AlertDialog(
             onDismissRequest = { pendingRemoveAccount = null },
             title = { Text(if (isCurrent) "退出当前账号" else "删除账号") },
@@ -146,9 +154,9 @@ fun AccountScreen(
                     onClick = {
                         pendingRemoveAccount = null
                         if (isCurrent) {
-                            viewModel.logout(account)
+                            onLogout(mid)
                         } else {
-                            viewModel.removeAccount(account.mid)
+                            onRemove(mid)
                         }
                     }
                 ) {
@@ -216,39 +224,13 @@ private fun GuestCard(
     }
 }
 
-//@Composable
-//private fun EmptyState() {
-//    Box(
-//        modifier = Modifier
-//            .fillMaxWidth()
-//            .padding(vertical = 48.dp),
-//        contentAlignment = Alignment.Center
-//    ) {
-//        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-//            Icon(
-//                MaterialSymbols.OutlinedFilled.Person,
-//                contentDescription = null,
-//                modifier = Modifier.size(64.dp),
-//                tint = MaterialTheme.colorScheme.onSurfaceVariant
-//            )
-//          Spacer(modifier = Modifier.height(12.dp))
-//            Text(
-//                text = "暂无账号",
-//                style = MaterialTheme.typography.bodyLarge,
-//                color = MaterialTheme.colorScheme.onSurfaceVariant
-//            )
-//      }
-//    }
-//}
-
 @Composable
 private fun AccountCard(
-    account: LoginCredential,
+    mid: Long,
     isCurrent: Boolean,
-    userInfo: User?,
+    userInfo: AccountProfile?,
     onSwitch: () -> Unit,
-    onRemove: () -> Unit,
-    onLogout: () -> Unit
+    onRemove: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -267,7 +249,7 @@ private fun AccountCard(
             // 头像
             AvatarImage(
                 url = userInfo?.avatar?.takeIf(String::isNotBlank),
-                contentDescription = userInfo?.name ?: "UID: ${account.mid}",
+                contentDescription = userInfo?.name ?: "UID: $mid",
                 modifier = Modifier.size(56.dp)
             )
 
@@ -279,7 +261,7 @@ private fun AccountCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = userInfo?.name ?: "UID: ${account.mid}",
+                        text = userInfo?.name ?: "UID: $mid",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
@@ -311,7 +293,7 @@ private fun AccountCard(
                     }
                 } else {
                     Text(
-                        text = "UID: ${account.mid}",
+                        text = "UID: $mid",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -328,7 +310,7 @@ private fun AccountCard(
                 }
             }
 
-            IconButton(onClick = if (isCurrent) onLogout else onRemove) {
+            IconButton(onClick = onRemove) {
                 Icon(
                     MaterialSymbols.OutlinedFilled.Delete,
                     contentDescription = if (isCurrent) "退出登录" else "移除",

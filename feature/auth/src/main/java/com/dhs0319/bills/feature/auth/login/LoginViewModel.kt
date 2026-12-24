@@ -106,8 +106,19 @@ class LoginViewModel @Inject constructor(
 
 internal fun generateQrCode(content: String): Bitmap {
     val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, 640, 640)
-    val pixels = IntArray(matrix.width * matrix.height) { index ->
-        if (matrix[index % matrix.width, index / matrix.width]) Color.BLACK else Color.WHITE
+    val bitmap = Bitmap.createBitmap(matrix.width, matrix.height, Bitmap.Config.RGB_565)
+    // 分块写入，避免为整张二维码额外分配一份 ARGB 像素数组。
+    val rows = 32
+    val pixels = IntArray(matrix.width * rows)
+    for (top in 0 until matrix.height step rows) {
+        val height = minOf(rows, matrix.height - top)
+        var index = 0
+        for (y in top until top + height) {
+            for (x in 0 until matrix.width) {
+                pixels[index++] = if (matrix[x, y]) Color.BLACK else Color.WHITE
+            }
+        }
+        bitmap.setPixels(pixels, 0, matrix.width, 0, top, matrix.width, height)
     }
-    return Bitmap.createBitmap(pixels, matrix.width, matrix.height, Bitmap.Config.RGB_565)
+    return bitmap
 }

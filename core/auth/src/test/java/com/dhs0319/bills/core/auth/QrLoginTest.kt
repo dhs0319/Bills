@@ -68,20 +68,20 @@ class QrLoginTest {
 
     @Test
     fun scanRequiresConfirmationAndPollingStopsAtSuccess() = runTest {
-        var scanned = false
+        var scanned = 0
         var count = 0
-        val result = awaitQrConfirmation(30_000, { scanned = true }) {
+        val result = awaitQrConfirmation(30_000, { scanned++ }) {
             when (++count) {
                 1 -> parseQrPoll(JSONObject().put("code", 86039), "")
-                2 -> parseQrPoll(JSONObject().put("code", 86090), "")
+                2, 3 -> parseQrPoll(JSONObject().put("code", 86090), "")
                 else -> {
-                    assertTrue(scanned)
+                    assertEquals(1, scanned)
                     parseQrPoll(response(), "")
                 }
             }
         }
         assertTrue(result is QrPollResult.Confirmed)
-        assertEquals(3, count)
+        assertEquals(4, count)
     }
 
     @Test

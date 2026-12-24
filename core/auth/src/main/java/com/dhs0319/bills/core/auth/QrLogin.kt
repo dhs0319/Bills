@@ -38,10 +38,14 @@ internal suspend fun awaitQrConfirmation(
     poll: suspend () -> QrPollResult
 ): QrPollResult = withTimeoutOrNull(remainingMillis) {
     var status: QrPollResult = QrPollResult.Waiting
+    var scanned = false
     while (status == QrPollResult.Waiting || status == QrPollResult.Scanned) {
         delay(2_000)
         status = poll()
-        if (status == QrPollResult.Scanned) onScanned()
+        if (status == QrPollResult.Scanned && !scanned) {
+            scanned = true
+            onScanned()
+        }
     }
     status
 } ?: QrPollResult.Expired

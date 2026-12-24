@@ -86,7 +86,10 @@ class BiliRestClient @Inject constructor(
         val signedBody = AppSigner.sign(params, profile.appKey, profile.appSec)
         val requestBody = signedBody.toRequestBody(null)
         val request = Request.Builder().url(url).post(requestBody).withHeaders(profile).build()
-        return executeJson(request, cancelWithCaller = profile == BiliRestProfile.QR_LOGIN)
+        return executeJson(
+            request,
+            cancelWithCaller = profile == BiliRestProfile.QR_LOGIN || profile == BiliRestProfile.SMS
+        )
     }
 
     /**

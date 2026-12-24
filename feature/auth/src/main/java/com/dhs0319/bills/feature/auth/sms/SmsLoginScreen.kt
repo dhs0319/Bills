@@ -29,8 +29,6 @@ fun SmsLoginScreen(
     onSwitchToQr: () -> Unit = {}
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val countdown by viewModel.countdown.collectAsStateWithLifecycle()
-    val lastCaptchaKey by viewModel.lastCaptchaKey.collectAsStateWithLifecycle()
     val countryList by viewModel.countryList.collectAsStateWithLifecycle()
     val selectedCountry by viewModel.selectedCountry.collectAsStateWithLifecycle()
     val loadingCountries by viewModel.loadingCountries.collectAsStateWithLifecycle()
@@ -39,8 +37,8 @@ fun SmsLoginScreen(
     var smsCode by rememberSaveable { mutableStateOf("") }
     var countryDropdownExpanded by remember { mutableStateOf(false) }
 
-    // 极验弹窗需要的 token
-    var geetestToken by remember { mutableStateOf("") }
+    val logging = state is SmsLoginState.Logging
+    val editable = !logging && state !is SmsLoginState.SendingSms && state !is SmsLoginState.Success
 
     LaunchedEffect(state) {
         if (state is SmsLoginState.Success) {
@@ -51,15 +49,14 @@ fun SmsLoginScreen(
     // 极验弹窗
     val geetestState = state
     if (geetestState is SmsLoginState.NeedGeetest) {
-        geetestToken = geetestState.token
         GeetestDialog(
             gt = geetestState.gt,
             challenge = geetestState.challenge,
             onResult = { result ->
-                viewModel.onGeetestResult(result, geetestToken)
+                viewModel.onGeetestResult(result, geetestState)
             },
             onDismiss = {
-                viewModel.resetState()
+                if (viewModel.state.value === geetestState) viewModel.resetState()
             }
         )
     }
@@ -90,12 +87,20 @@ fun SmsLoginScreen(
             Box {
                 OutlinedTextField(
                     value = phone,
-                    onValueChange = { phone = it.filter { c -> c.isDigit() } },
+                    onValueChange = { value ->
+                        val digits = value.filter { it.isDigit() }
+                        if (phone != digits) {
+                            phone = digits
+                            smsCode = ""
+                            viewModel.resetState()
+                        }
+                    },
+                    enabled = editable,
                     label = { Text("手机号") },
                     shape = MaterialTheme.shapes.medium,
                     prefix = {
                         Row(
-                            modifier = Modifier.clickable {
+                            modifier = Modifier.clickable(enabled = editable) {
                                 countryDropdownExpanded = true
                                 viewModel.fetchCountryCodes()
                             },
@@ -134,6 +139,7 @@ fun SmsLoginScreen(
                                     Text("+${country.countryCode} ${country.cname}")
                                 },
                                 onClick = {
+                                    if (country.countryCode != selectedCountry.countryCode) smsCode = ""
                                     viewModel.selectCountry(country)
                                     countryDropdownExpanded = false
                                 }
@@ -151,6 +157,7 @@ fun SmsLoginScreen(
             ) {
                 OutlinedTextField(
                     value = smsCode,
+                    enabled = editable,
                     onValueChange = { smsCode = it.filter { c -> c.isDigit() }.take(6) },
                     label = { Text("验证码") },
                     shape = MaterialTheme.shapes.medium,
@@ -161,35 +168,14 @@ fun SmsLoginScreen(
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                val smsSent = state is SmsLoginState.SmsSent
-                val sending = state is SmsLoginState.SendingSms
-                val canSend = selectedCountry.countryCode != 86 || phone.length >= 11
-                val sendEnabled = canSend && countdown == 0 && !sending
-
-                Button(
-                    onClick = { viewModel.sendSms(phone) },
-                    enabled = sendEnabled,
-                    modifier = Modifier.height(56.dp)
-                ) {
-                    Text(
-                        when {
-                            sending -> "发送中..."
-                            countdown > 0 -> "${countdown}s"
-                            smsSent -> "重新发送"
-                            else -> "获取验证码"
-                        }
-                    )
-                }
+                SendCodeButton(viewModel, phone, selectedCountry.countryCode, state)
             }
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            val canLogin = smsCode.length == 6 && (state is SmsLoginState.SmsSent || (state is SmsLoginState.Error && lastCaptchaKey.isNotEmpty()))
-            val logging = state is SmsLoginState.Logging
-
             Button(
                 onClick = { viewModel.login(phone, code = smsCode) },
-                enabled = canLogin && !logging,
+                enabled = smsCode.length == 6 && state.canSubmitCode(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
@@ -231,5 +217,24 @@ fun SmsLoginScreen(
                 Text("扫码登录")
             }
         }
+    }
+}
+
+@Composable
+private fun SendCodeButton(viewModel: SmsLoginViewModel, phone: String, cid: Int, state: SmsLoginState) {
+    val countdown by viewModel.countdown.collectAsStateWithLifecycle()
+    Button(
+        onClick = { viewModel.sendSms(phone) },
+        enabled = canSendSms(phone, cid, state, countdown),
+        modifier = Modifier.height(56.dp)
+    ) {
+        Text(
+            when {
+                state is SmsLoginState.SendingSms -> "发送中..."
+                countdown > 0 -> "${countdown}s"
+                state.canSubmitCode() -> "重新发送"
+                else -> "获取验证码"
+            }
+        )
     }
 }

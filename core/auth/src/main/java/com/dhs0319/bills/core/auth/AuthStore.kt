@@ -26,6 +26,8 @@ class AuthStore @Inject constructor(
     }
 
     private val prefs = context.getSharedPreferences("auth", Context.MODE_PRIVATE)
+    private val profileCache = AccountProfileCache()
+    internal val accountProfiles = profileCache.profiles
 
     // 当前凭证
 
@@ -49,6 +51,7 @@ class AuthStore @Inject constructor(
             putLong("login_time", System.currentTimeMillis())
             putString("cookies_json", cookies.toString())
         }
+        profileCache.add(credential.mid)
     }
 
     fun getSavedCredential(): LoginCredential? {
@@ -65,12 +68,6 @@ class AuthStore @Inject constructor(
     }
 
     // 多账号
-
-    private fun saveToAccountList(credential: LoginCredential) {
-        prefs.edit {
-            putString("account_${credential.mid}", credentialToJson(credential).toString())
-        }
-    }
 
     fun getAllAccounts(): List<LoginCredential> {
         return prefs.all.entries
@@ -101,6 +98,7 @@ class AuthStore @Inject constructor(
                 remove("cookies_json")
             }
         }
+        profileCache.remove(mid)
     }
 
     fun exportAllAccounts(): String {
@@ -115,12 +113,16 @@ class AuthStore @Inject constructor(
         } catch (e: JSONException) {
             return emptyList()
         }
-        val result = mutableListOf<LoginCredential>()
-        for (i in 0 until arr.length()) {
-            credentialFromJson(arr.optJSONObject(i)?.toString())?.let {
-                saveToAccountList(it)
-                result.add(it)
+        val result = (0 until arr.length()).mapNotNull { i ->
+            credentialFromJson(arr.optJSONObject(i)?.toString())
+        }
+        if (result.isNotEmpty()) {
+            prefs.edit {
+                for (credential in result) {
+                    putString("account_${credential.mid}", credentialToJson(credential).toString())
+                }
             }
+            profileCache.addAll(result.asSequence().map { it.mid })
         }
         return result
     }
@@ -203,17 +205,29 @@ class AuthStore @Inject constructor(
         prefs.edit {
             putString(userInfoKey(user.mid), userToJson(user))
         }
+        profileCache.save(user)
     }
 
-    fun getAllUserInfos(): Map<Long, User> {
-        return prefs.all.entries
-            .filter { it.key.startsWith("uinfo_") }
-            .mapNotNull { entry ->
-                val mid = entry.key.removePrefix("uinfo_").toLongOrNull() ?: return@mapNotNull null
-                val user = userFromJson(entry.value as? String) ?: return@mapNotNull null
-                mid to user
+    internal suspend fun loadAccountProfiles() = profileCache.load {
+        val entries = prefs.all
+        buildMap {
+            for (key in entries.keys) {
+                if (!key.startsWith("account_")) continue
+                val mid = key.substringAfter("account_").toLongOrNull() ?: continue
+                if (mid <= 0L) continue
+                val user = userFromJson(entries[userInfoKey(mid)] as? String)
+                put(mid, user?.takeIf { it.mid == mid }?.let(::AccountProfile))
             }
-            .toMap()
+        }
+    }
+
+    internal fun matchesAccount(mid: Long, accessToken: String): Boolean {
+        val json = prefs.getString("account_$mid", null) ?: return false
+        return try {
+            JSONObject(json).optString("access_token") == accessToken
+        } catch (_: JSONException) {
+            false
+        }
     }
 
     fun getUserInfo(): User? {
@@ -254,7 +268,7 @@ class AuthStore @Inject constructor(
                 avatar = o.optString("avatar"),
                 sign = o.optString("sign"),
                 level = o.optInt("level"),
-                coins = o.optDouble("coins"),
+                coins = o.optDouble("coins", 0.0),
                 sex = o.optInt("sex"),
                 birthday = o.optString("birthday"),
                 vipType = o.optInt("vip_type"),

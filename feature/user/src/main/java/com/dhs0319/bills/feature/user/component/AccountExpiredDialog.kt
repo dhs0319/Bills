@@ -9,8 +9,8 @@ import androidx.compose.runtime.Composable
 fun AccountExpiredDialog(onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("账号已过期") },
-        text = { Text("当前账号已经过期，请务必删除此账号!!!") },
+        title = { Text("请重新登录") },
+        text = { Text("当前登录已失效，请在账号管理中重新登录。") },
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text("知道了")

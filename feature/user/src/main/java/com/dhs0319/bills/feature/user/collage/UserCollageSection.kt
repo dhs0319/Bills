@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,7 +40,7 @@ import com.composables.icons.materialsymbols.outlined.Schedule
 import com.composables.icons.materialsymbols.outlined.Star
 import com.dhs0319.bills.core.designsystem.component.AvatarImage
 import com.dhs0319.bills.core.model.SpaceRoute
-import com.dhs0319.bills.core.model.User
+import com.dhs0319.bills.core.auth.MineProfile
 import com.dhs0319.bills.feature.user.UserDest
 
 @Immutable
@@ -58,6 +59,7 @@ internal data class UserCollagePalette(
 internal fun rememberUserCollagePalette(): UserCollagePalette {
     val colors = MaterialTheme.colorScheme
     return remember(
+        colors.primary,
         colors.primaryContainer,
         colors.surfaceContainer,
         colors.surface,
@@ -89,7 +91,7 @@ internal fun rememberUserCollageBackgroundBrush(palette: UserCollagePalette): Br
  * persisted offsets, which made the page difficult to scan and inconsistent after rotation. */
 @Composable
 internal fun UserCollageSection(
-    user: User?,
+    profile: MineProfile,
     onNavigateToAccount: () -> Unit,
     onOpenSpace: (SpaceRoute) -> Unit,
     onNavigate: (UserDest) -> Unit,
@@ -97,29 +99,31 @@ internal fun UserCollageSection(
     palette: UserCollagePalette,
     modifier: Modifier = Modifier
 ) {
-    val spaceRoute = user
-        ?.takeUnless { it.mid <= 0L && it.name.isBlank() }
-        ?.let { SpaceRoute(mid = it.mid, name = it.name.takeIf(String::isNotBlank)) }
+    val spaceRoute = remember(profile.mid, profile.user?.name) {
+        if (profile.mid > 0L) SpaceRoute(mid = profile.mid, name = profile.user?.name?.takeIf(String::isNotBlank))
+        else null
+    }
 
     androidx.compose.foundation.layout.BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
-        val landscape = maxWidth > maxHeight
+        val landscape = maxWidth > maxHeight && maxWidth >= 600.dp
         if (landscape) {
             Row(
                 modifier = Modifier.fillMaxSize(),
                 horizontalArrangement = Arrangement.spacedBy(24.dp)
             ) {
                 AccountPanel(
-                    user = user,
+                    profile = profile,
                     onNavigateToAccount = onNavigateToAccount,
                     palette = palette,
                     onOpenSpace = spaceRoute?.let { { onOpenSpace(it) } },
                     modifier = Modifier
                         .weight(0.43f)
                         .fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
                 )
                 EntryPanel(
                     onNavigateToDownload = onNavigateToDownload,
@@ -139,7 +143,7 @@ internal fun UserCollageSection(
                 verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
                 AccountPanel(
-                    user = user,
+                    profile = profile,
                     onNavigateToAccount = onNavigateToAccount,
                     palette = palette,
                     onOpenSpace = spaceRoute?.let { { onOpenSpace(it) } },
@@ -158,12 +162,16 @@ internal fun UserCollageSection(
 
 @Composable
 private fun AccountPanel(
-    user: User?,
+    profile: MineProfile,
     onNavigateToAccount: () -> Unit,
     palette: UserCollagePalette,
     onOpenSpace: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
+    val user = profile.user
+    val loggedOut = profile.mid <= 0L
+    val title = user?.name?.takeIf(String::isNotBlank)
+        ?: if (loggedOut) "点击登录" else "UID: ${profile.mid}"
     Column(
         modifier = modifier.padding(horizontal = 4.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
@@ -178,15 +186,14 @@ private fun AccountPanel(
             ) {
                 AvatarImage(
                     url = user?.avatar?.takeIf(String::isNotBlank),
-                    contentDescription = user?.name ?: "未登录",
+                    contentDescription = if (loggedOut) "未登录" else title,
                     modifier = Modifier.fillMaxSize()
                 )
             }
             Spacer(Modifier.width(18.dp))
             Column(modifier = Modifier.weight(1f)) {
-                val loggedOut = user == null
                 Text(
-                    text = user?.name?.takeIf(String::isNotBlank) ?: "点击登录",
+                    text = title,
                     style = if (loggedOut) {
                         MaterialTheme.typography.titleMedium
                     } else {
@@ -203,7 +210,11 @@ private fun AccountPanel(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (user == null) "登录后同步你的观看记录" else user.sign.ifBlank { "这个人很神秘，什么都没有写" },
+                    text = when {
+                        loggedOut -> "登录后同步你的观看记录"
+                        user == null -> "暂无账号资料"
+                        else -> user.sign.ifBlank { "这个人很神秘，什么都没有写" }
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
@@ -211,7 +222,7 @@ private fun AccountPanel(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "硬币 ${user?.coins?.takeUnless { it == 0.0 } ?: "--"}   Lv${user?.level ?: 0}",
+                    text = "硬币 ${user?.coins?.takeIf { it.isFinite() } ?: "--"}   Lv${user?.level ?: 0}",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.SemiBold
@@ -222,9 +233,10 @@ private fun AccountPanel(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            AccountStat("动态", user?.dynamic?.toString() ?: "--", Modifier.weight(1f))
-            AccountStat("关注", user?.following?.toString() ?: "--", Modifier.weight(1f))
-            AccountStat("粉丝", user?.follower?.toString() ?: "--", Modifier.weight(1f))
+            val stats = user.takeIf { profile.hasStats }
+            AccountStat("动态", stats?.dynamic?.toString() ?: "--", Modifier.weight(1f))
+            AccountStat("关注", stats?.following?.toString() ?: "--", Modifier.weight(1f))
+            AccountStat("粉丝", stats?.follower?.toString() ?: "--", Modifier.weight(1f))
         }
     }
 }
@@ -311,14 +323,14 @@ private fun EntryTile(
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.height(minHeight),
+        modifier = modifier.heightIn(min = minHeight),
         shape = MaterialTheme.shapes.large,
         color = color,
         tonalElevation = 1.dp
     ) {
         Row(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)

@@ -595,7 +595,10 @@ private fun MainTabsScaffold(
         }
     }
     val userViewModel: UserViewModel = hiltViewModel()
-    val userState by userViewModel.uiState.collectAsStateWithLifecycle()
+    val userState = userViewModel.uiState.collectAsStateWithLifecycle()
+    val profileAvatar by remember(userState) {
+        derivedStateOf { userState.value.profile.user?.avatar }
+    }
     val messageUnreadBadge = unreadViewModel.messageBadge.collectAsStateWithLifecycle()
     val dynamicUnreadBadge = unreadViewModel.dynamicBadge.collectAsStateWithLifecycle()
     val unreadBadges = remember(dynamicUnreadBadge, messageUnreadBadge) {
@@ -667,7 +670,7 @@ private fun MainTabsScaffold(
                             onNavigateToSearch = onNavigateToSearch,
                             onNavigateToSearchWithDefaultWord = onNavigateToSearchWithDefaultWord,
                             onNavigateToProfile = { selectTab(TopLevelRoute.PROFILE) },
-                            profileAvatar = userState.user?.avatar,
+                            profileAvatar = profileAvatar,
                             showTopActions = !isLandscape,
                             onOpenVideo = onNavigateToVideo,
                             onOpenLive = onNavigateToLive,
@@ -693,6 +696,7 @@ private fun MainTabsScaffold(
                             refreshRequest = messageRefreshRequest
                         )
                         TopLevelRoute.PROFILE -> UserScreen(
+                            vm = userViewModel,
                             onNavigateToAccount = onNavigateToAccount,
                             onNavigateToSettings = onNavigateToSettings,
                             onNavigate = onNavigateFromUser,
@@ -727,7 +731,7 @@ private fun MainTabsScaffold(
             TopLevelSideNavigation(
                 currentTab = currentTab,
                 unreadBadges = unreadBadges,
-                profileAvatar = userState.user?.avatar,
+                profileAvatar = profileAvatar,
                 onTabChange = selectTab,
                 onNavigateToSearch = onNavigateToSearch
             )

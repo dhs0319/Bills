@@ -36,7 +36,6 @@ enum class UserDest {
     WatchLater
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UserScreen(
     onNavigateToAccount: () -> Unit,
@@ -49,6 +48,32 @@ fun UserScreen(
     vm: UserViewModel = hiltViewModel()
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
+    UserContent(
+        state = state,
+        onDismissExpired = vm::dismissAccountExpiredDialog,
+        onNavigateToAccount = onNavigateToAccount,
+        onNavigateToSettings = onNavigateToSettings,
+        onNavigate = onNavigate,
+        onNavigateToDownload = onNavigateToDownload,
+        themeMode = themeMode,
+        onThemeModeChange = onThemeModeChange,
+        onOpenSpace = onOpenSpace
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun UserContent(
+    state: UserUiState,
+    onDismissExpired: () -> Unit,
+    onNavigateToAccount: () -> Unit,
+    onNavigateToSettings: () -> Unit,
+    onNavigate: (UserDest) -> Unit,
+    onNavigateToDownload: () -> Unit,
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    onOpenSpace: (SpaceRoute) -> Unit
+) {
     val palette = rememberUserCollagePalette()
     val backgroundBrush = rememberUserCollageBackgroundBrush(palette)
 
@@ -78,7 +103,7 @@ fun UserScreen(
         }
     ) { padding ->
         UserCollageSection(
-            user = state.user,
+            profile = state.profile,
             onNavigateToAccount = onNavigateToAccount,
             onOpenSpace = onOpenSpace,
             onNavigate = onNavigate,
@@ -91,7 +116,7 @@ fun UserScreen(
     }
 
     if (state.showAccountExpiredDialog) {
-        AccountExpiredDialog(onDismiss = vm::dismissAccountExpiredDialog)
+        AccountExpiredDialog(onDismiss = onDismissExpired)
     }
 }
 
