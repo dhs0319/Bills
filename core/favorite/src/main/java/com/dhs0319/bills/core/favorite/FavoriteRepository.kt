@@ -1,5 +1,6 @@
 package com.dhs0319.bills.core.favorite
 
+import com.dhs0319.bills.core.common.AuthSession
 import com.dhs0319.bills.core.common.BiliConstants
 import com.dhs0319.bills.core.common.media.httpsImageUrlOrNull
 import com.dhs0319.bills.core.auth.AuthStore
@@ -14,7 +15,7 @@ import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.model.VideoTargetTool
 import com.dhs0319.bills.infra.network.BiliRestClient
 import com.dhs0319.bills.infra.network.BiliRestParamBuilder
-import com.dhs0319.bills.infra.network.BiliRestProfile
+import com.dhs0319.bills.infra.network.appProfile
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -29,13 +30,13 @@ class FavoriteRepository @Inject constructor(
 ) {
 
     suspend fun fetchMyFavorites(): FavoritePage {
-        val accessToken = authStore.accessToken
-        check(accessToken.isNotBlank()) { "请先登录" }
+        val account = authStore.session
+        check(account.accessToken.isNotBlank()) { "请先登录" }
         val ts = System.currentTimeMillis() / 1000
         val json = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_API}$MY_FAV_ENDPOINT",
-            params = restParamBuilder.app(BiliRestProfile.APP, ts, accessToken),
-            profile = BiliRestProfile.APP
+            params = restParamBuilder.app(account.appProfile, ts, account.accessToken),
+            profile = account.appProfile
         )
         return withContext(Dispatchers.Default) {
             val data = json.getJSONObject("data")
@@ -51,19 +52,19 @@ class FavoriteRepository @Inject constructor(
     }
 
     suspend fun fetchFavoriteContents(cursor: FavoriteContentCursor): FavoriteContentPage {
-        val accessToken = authStore.accessToken
-        check(accessToken.isNotBlank()) { "请先登录" }
+        val account = authStore.session
+        check(account.accessToken.isNotBlank()) { "请先登录" }
         val ts = System.currentTimeMillis() / 1000
         val json = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_API}$FAV_CONTENT_ENDPOINT",
-            params = restParamBuilder.app(BiliRestProfile.APP, ts, accessToken) + mapOf(
+            params = restParamBuilder.app(account.appProfile, ts, account.accessToken) + mapOf(
                 "start_oid" to cursor.startOid.toString(),
                 "start_otype" to cursor.startOtype.toString(),
                 "tab_id" to ALL_FAVORITE_TAB_ID.toString(),
                 "start_score" to cursor.startScore.toString(),
                 "page_type" to PAGE_TYPE.toString()
             ),
-            profile = BiliRestProfile.APP
+            profile = account.appProfile
         )
         return withContext(Dispatchers.Default) {
             val data = json.getJSONObject("data")
@@ -84,17 +85,17 @@ class FavoriteRepository @Inject constructor(
 
     suspend fun removeFromFavorites(item: FavoriteContentItem) {
         check(item.oid > 0L && item.otype > 0) { "收藏内容信息无效" }
-        val accessToken = authStore.accessToken
-        check(accessToken.isNotBlank()) { "请先登录" }
+        val account = authStore.session
+        check(account.accessToken.isNotBlank()) { "请先登录" }
         val ts = System.currentTimeMillis() / 1000
         val folderJson = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_API}$FAVORITE_FOLDERS_FOR_CONTENT_ENDPOINT",
-            params = restParamBuilder.app(BiliRestProfile.APP, ts, accessToken) + mapOf(
-                "up_mid" to authStore.mid.toString(),
+            params = restParamBuilder.app(account.appProfile, ts, account.accessToken) + mapOf(
+                "up_mid" to account.mid.toString(),
                 "type" to item.otype.toString(),
                 "rid" to item.oid.toString()
             ),
-            profile = BiliRestProfile.APP
+            profile = account.appProfile
         )
         val folders = folderJson.optJSONObject("data")?.optJSONArray("list")
         val selectedFolderIds = buildList {
@@ -106,34 +107,35 @@ class FavoriteRepository @Inject constructor(
             }
         }
         check(selectedFolderIds.isNotEmpty()) { "找不到该内容所在的收藏夹" }
-        removeFromFolders(item, selectedFolderIds, accessToken)
+        removeFromFolders(item, selectedFolderIds, account)
     }
 
     suspend fun removeFromFavoriteFolder(item: FavoriteContentItem, fid: Long) {
         check(item.oid > 0L && item.otype > 0) { "收藏内容信息无效" }
         check(fid > 0L) { "收藏夹不存在" }
-        val accessToken = authStore.accessToken
-        check(accessToken.isNotBlank()) { "请先登录" }
-        removeFromFolders(item, listOf(fid), accessToken)
+        val account = authStore.session
+        check(account.accessToken.isNotBlank()) { "请先登录" }
+        removeFromFolders(item, listOf(fid), account)
     }
 
     private suspend fun removeFromFolders(
         item: FavoriteContentItem,
         folderIds: List<Long>,
-        accessToken: String
+        account: AuthSession
     ) {
+        check(authStore.session === account) { "账号已切换，请重试" }
         restClient.postSigned(
             url = "${BiliConstants.BASE_URL_API}$FAVORITE_DEAL_ENDPOINT",
             params = restParamBuilder.app(
-                profile = BiliRestProfile.APP,
+                profile = account.appProfile,
                 ts = System.currentTimeMillis() / 1000,
-                accessKey = accessToken
+                accessKey = account.accessToken
             ) + mapOf(
                 "rid" to item.oid.toString(),
                 "type" to item.otype.toString(),
                 "del_media_ids" to folderIds.joinToString(",")
             ),
-            profile = BiliRestProfile.APP
+            profile = account.appProfile
         )
     }
 
@@ -143,16 +145,16 @@ class FavoriteRepository @Inject constructor(
     ): FavoriteFolderContentPage {
         check(fid > 0L) { "收藏夹不存在" }
         check(page > 0) { "分页参数无效" }
-        val accessToken = authStore.accessToken
-        check(accessToken.isNotBlank()) { "请先登录" }
+        val account = authStore.session
+        check(account.accessToken.isNotBlank()) { "请先登录" }
         val ts = System.currentTimeMillis() / 1000
         val json = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_API}$FAV_FOLDER_RESOURCES_ENDPOINT",
-            params = restParamBuilder.app(BiliRestProfile.APP, ts, accessToken) + mapOf(
+            params = restParamBuilder.app(account.appProfile, ts, account.accessToken) + mapOf(
                 "media_id" to fid.toString(),
                 "pn" to page.toString()
             ),
-            profile = BiliRestProfile.APP
+            profile = account.appProfile
         )
         return withContext(Dispatchers.Default) {
             val data = json.getJSONObject("data")

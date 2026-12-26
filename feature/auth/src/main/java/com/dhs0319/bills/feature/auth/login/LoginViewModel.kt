@@ -6,6 +6,7 @@ import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dhs0319.bills.core.auth.AuthRepository
+import com.dhs0319.bills.core.auth.LoginValidationException
 import com.dhs0319.bills.core.auth.QrLoginSession
 import com.dhs0319.bills.core.auth.QrPollResult
 import com.google.zxing.BarcodeFormat
@@ -69,19 +70,17 @@ class LoginViewModel @Inject constructor(
                 session = null
                 when (result) {
                     is QrPollResult.Confirmed -> {
-                        authRepo.completeQrLogin(result)
                         _state.value = QrUiState.SigningIn
-                        // 登录已生效，资料同步失败不要求重新扫码。
-                        viewModelScope.launch {
-                            authRepo.syncLoginProfile(result.credential)
-                            _state.value = QrUiState.Success
-                        }
+                        authRepo.completeQrLogin(current, result)
+                        _state.value = QrUiState.Success
                     }
                     QrPollResult.Expired -> _state.value = QrUiState.Error("二维码已过期，请刷新")
                     else -> _state.value = QrUiState.Error("登录未获确认，请刷新二维码后重试")
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: LoginValidationException) {
+                _state.value = QrUiState.Error(e.message ?: "账号验证失败，请重试")
             } catch (_: Exception) {
                 currentCoroutineContext().ensureActive()
                 session = null
@@ -91,6 +90,7 @@ class LoginViewModel @Inject constructor(
     }
 
     fun pause() {
+        if (_state.value == QrUiState.SigningIn) return
         request?.cancel()
         request = null
     }

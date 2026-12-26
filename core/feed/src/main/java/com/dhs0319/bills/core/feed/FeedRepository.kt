@@ -23,7 +23,7 @@ import com.dhs0319.bills.core.settings.AppSettings
 import com.dhs0319.bills.core.settings.FeedRequestSettings
 import com.dhs0319.bills.infra.network.BiliRestClient
 import com.dhs0319.bills.infra.network.BiliRestParamBuilder
-import com.dhs0319.bills.infra.network.BiliRestProfile
+import com.dhs0319.bills.infra.network.feedProfile
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -59,8 +59,7 @@ class FeedRepository @Inject constructor(
     }
 
     private data class InitialPrefetch(
-        val mid: Long,
-        val guestMode: Boolean,
+        val sessionKey: Any,
         val settings: FeedRequestSettings,
         val startedAtMillis: Long,
         val result: Deferred<FeedResult>
@@ -75,8 +74,7 @@ class FeedRepository @Inject constructor(
             if (initialRequestStarted) return
             initialRequestStarted = true
             initialPrefetch = InitialPrefetch(
-                mid = authStore.mid,
-                guestMode = authStore.guestMode,
+                sessionKey = authStore.session.cacheKey,
                 settings = settings,
                 startedAtMillis = SystemClock.elapsedRealtime(),
                 result = scope.async { fetchFeedDirect(0, settings, null) }
@@ -94,7 +92,7 @@ class FeedRepository @Inject constructor(
             }
             if (prefetch != null) {
                 if (interest == null && prefetch.settings == settings &&
-                    prefetch.mid == authStore.mid && prefetch.guestMode == authStore.guestMode &&
+                    prefetch.sessionKey === authStore.session.cacheKey &&
                     SystemClock.elapsedRealtime() - prefetch.startedAtMillis < INITIAL_PREFETCH_TTL_MS
                 ) {
                     try {
@@ -119,8 +117,9 @@ class FeedRepository @Inject constructor(
         interest: FeedInterest?
     ): FeedResult = withContext(Dispatchers.Default) {
         val start = SystemClock.elapsedRealtime()
-        val profile = BiliRestProfile.FEED
-        val params = restParamBuilder.app(profile, System.currentTimeMillis() / 1000, authStore.accessToken) +
+        val account = authStore.session
+        val profile = account.feedProfile
+        val params = restParamBuilder.app(profile, System.currentTimeMillis() / 1000, account.accessToken) +
             feedParams(page, settings, interest)
         val json = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_APP}$FEED_ENDPOINT",

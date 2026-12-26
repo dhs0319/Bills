@@ -8,7 +8,7 @@ import com.dhs0319.bills.core.model.article.ArticleRecommendItem
 import com.dhs0319.bills.core.model.article.ArticleRecommendPage
 import com.dhs0319.bills.infra.network.BiliRestClient
 import com.dhs0319.bills.infra.network.BiliRestParamBuilder
-import com.dhs0319.bills.infra.network.BiliRestProfile
+import com.dhs0319.bills.infra.network.appProfile
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -27,10 +27,12 @@ class ArticleRecommendRepository @Inject constructor(
         page: Int,
         aids: String?
     ): ArticleRecommendPage {
+        val account = authStore.session
+        val profile = account.appProfile
         val ts = System.currentTimeMillis() / 1000L
         val json = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_API}$ARTICLE_RECOMMEND_PLUS_ENDPOINT",
-            params = restParamBuilder.app(BiliRestProfile.APP, ts, authStore.accessToken) + buildMap {
+            params = restParamBuilder.app(profile, ts, account.accessToken) + buildMap {
                 put("cid", HOME_CATEGORY_ID.toString())
                 put("pn", page.coerceAtLeast(1).toString())
                 put("ps", PAGE_SIZE.toString())
@@ -38,7 +40,7 @@ class ArticleRecommendRepository @Inject constructor(
                 put("from", HOME_FROM.toString())
                 aids?.takeIf { it.isNotBlank() }?.let { put("aids", it) }
             },
-            profile = BiliRestProfile.APP
+            profile = profile
         )
         return withContext(Dispatchers.Default) {
             parsePage(json)

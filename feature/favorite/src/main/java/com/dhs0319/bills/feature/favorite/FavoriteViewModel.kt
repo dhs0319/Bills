@@ -61,7 +61,7 @@ class FavoriteViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            authRepo.currentMidFlow.collect { mid ->
+            authRepo.sessionMids.collect { mid ->
                 authVersion += 1L
                 contentJob?.cancel()
                 folderJob?.cancel()

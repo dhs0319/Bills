@@ -49,7 +49,7 @@ class DynamicViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            authRepo.currentMidFlow.collect { mid ->
+            authRepo.sessionMids.collect { mid ->
                 authVersion += 1L
                 _actionMessage.value = null
                 upListRefreshJob?.cancel()

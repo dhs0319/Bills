@@ -31,7 +31,7 @@ import com.dhs0319.bills.core.model.VideoTargetTool
 import com.dhs0319.bills.infra.grpc.BiliGrpcClient
 import com.dhs0319.bills.infra.network.BiliRestClient
 import com.dhs0319.bills.infra.network.BiliRestParamBuilder
-import com.dhs0319.bills.infra.network.BiliRestProfile
+import com.dhs0319.bills.infra.network.appProfile
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -47,16 +47,16 @@ class HistoryRepository @Inject constructor(
 
     suspend fun delete(item: HistoryItem) {
         check(item.historyId > 0L && item.type.isNotBlank()) { "历史记录信息无效" }
-        val accessToken = authStore.accessToken
-        check(accessToken.isNotBlank()) { "请先登录" }
+        val account = authStore.session
+        check(account.accessToken.isNotBlank()) { "请先登录" }
         restClient.postSigned(
             url = "${BiliConstants.BASE_URL_API}$DELETE_ENDPOINT",
             params = restParamBuilder.app(
-                profile = BiliRestProfile.APP,
+                profile = account.appProfile,
                 ts = System.currentTimeMillis() / 1000,
-                accessKey = accessToken
+                accessKey = account.accessToken
             ) + mapOf("kid" to "${item.type}_${item.historyId}"),
-            profile = BiliRestProfile.APP
+            profile = account.appProfile
         )
     }
 
@@ -67,7 +67,9 @@ class HistoryRepository @Inject constructor(
         val resp = grpcClient.call(
             endpoint = ENDPOINT,
             requestBytes = buildReq(tab, cursor).toByteArray(),
-            parser = CursorV2Reply.parser()
+            parser = CursorV2Reply.parser(),
+            checkLoginOnUnknown = true,
+            cancelWithCaller = true
         )
         return withContext(Dispatchers.Default) {
             HistoryPage(
@@ -89,7 +91,9 @@ class HistoryRepository @Inject constructor(
         val resp = grpcClient.call(
             endpoint = SEARCH_ENDPOINT,
             requestBytes = buildSearchReq(keyword, tab, page).toByteArray(),
-            parser = SearchReply.parser()
+            parser = SearchReply.parser(),
+            checkLoginOnUnknown = true,
+            cancelWithCaller = true
         )
         return withContext(Dispatchers.Default) {
             HistorySearchPage(

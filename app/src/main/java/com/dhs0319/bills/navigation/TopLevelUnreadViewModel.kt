@@ -33,7 +33,7 @@ class TopLevelUnreadViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            authRepo.currentMidFlow.collectLatest { mid ->
+            authRepo.sessionMids.collectLatest { mid ->
                 dynamic.reset()
                 message.reset()
                 if (mid <= 0L) return@collectLatest

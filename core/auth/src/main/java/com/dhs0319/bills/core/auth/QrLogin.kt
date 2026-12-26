@@ -1,6 +1,7 @@
 package com.dhs0319.bills.core.auth
 
 import com.dhs0319.bills.core.model.Cookie
+import com.dhs0319.bills.core.model.LoginPlatform
 import com.dhs0319.bills.core.model.LoginCredential
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
@@ -11,7 +12,8 @@ class QrLoginSession internal constructor(
     val url: String,
     internal val authCode: String,
     internal val sessionId: String,
-    val expiresInSeconds: Long
+    val expiresInSeconds: Long,
+    internal val accountKey: Any
 )
 
 sealed interface QrPollResult {
@@ -25,11 +27,11 @@ sealed interface QrPollResult {
     ) : QrPollResult
 }
 
-internal fun parseQrSession(data: JSONObject, sessionId: String): QrLoginSession {
+internal fun parseQrSession(data: JSONObject, sessionId: String, accountKey: Any): QrLoginSession {
     val url = data.requiredText("url")
     val authCode = data.requiredText("auth_code")
     val lifetime = data.optLong("expires_in").takeIf { it > 0 } ?: 180L
-    return QrLoginSession(url, authCode, sessionId, lifetime.coerceAtMost(180L))
+    return QrLoginSession(url, authCode, sessionId, lifetime.coerceAtMost(180L), accountKey)
 }
 
 internal suspend fun awaitQrConfirmation(
@@ -56,7 +58,7 @@ internal fun parseQrPoll(json: JSONObject, region: String): QrPollResult =
         86090 -> QrPollResult.Scanned
         86038 -> QrPollResult.Expired
         0 -> {
-            val credential = parseLoginCredential(json.getJSONObject("data"))
+            val credential = parseLoginCredential(json.getJSONObject("data"), LoginPlatform.ANDROID_HD)
             // 仅有 App 令牌的旧式绑定响应不能覆盖完整的账号登录态。
             require(credential.cookies.any { it.name == "SESSDATA" && it.value.isNotBlank() })
             QrPollResult.Confirmed(credential, region)
@@ -65,7 +67,7 @@ internal fun parseQrPoll(json: JSONObject, region: String): QrPollResult =
     }
 
 // 短信登录的令牌位于 token_info，扫码接口也可能直接放在 data 下。
-internal fun parseLoginCredential(data: JSONObject): LoginCredential {
+internal fun parseLoginCredential(data: JSONObject, platform: LoginPlatform): LoginCredential {
     val token = data.optJSONObject("token_info") ?: data
     val mid = token.optLong("mid")
     require(mid > 0)
@@ -92,7 +94,8 @@ internal fun parseLoginCredential(data: JSONObject): LoginCredential {
         accessToken = token.requiredText("access_token"),
         refreshToken = token.requiredText("refresh_token"),
         expiresIn = token.optLong("expires_in"),
-        cookies = cookies
+        cookies = cookies,
+        platform = platform
     )
 }
 

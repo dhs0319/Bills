@@ -31,7 +31,7 @@ class ReceivedLikesViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            authRepo.currentMidFlow.collect { mid ->
+            authRepo.sessionMids.collect { mid ->
                 requestId++
                 loadJob?.cancel()
                 _uiState.value = ReceivedLikesUiState(isLoggedIn = mid > 0L)

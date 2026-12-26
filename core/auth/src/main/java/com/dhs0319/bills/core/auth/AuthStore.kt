@@ -3,6 +3,8 @@ package com.dhs0319.bills.core.auth
 import android.content.Context
 import androidx.core.content.edit
 import com.dhs0319.bills.core.common.log.Logger
+import com.dhs0319.bills.core.common.AuthSession
+import com.dhs0319.bills.core.model.LoginPlatform
 import com.dhs0319.bills.core.model.Cookie
 import com.dhs0319.bills.core.model.LoginCredential
 import com.dhs0319.bills.core.model.User
@@ -29,42 +31,75 @@ class AuthStore @Inject constructor(
     private val profileCache = AccountProfileCache()
     internal val accountProfiles = profileCache.profiles
 
+    // 只缓存一份完整资料，用资料自身的账号 ID 校验，避免并发读取时串号。
+    @Volatile
+    private var cachedUser: User? = null
+
     // 当前凭证
 
     var guestMode: Boolean
         get() = prefs.getBoolean("guest_mode", false)
-        set(value) = prefs.edit { putBoolean("guest_mode", value) }
+        set(value) {
+            if (value == guestMode) return
+            prefs.edit { putBoolean("guest_mode", value) }
+            session = readSession()
+        }
 
-    val mid: Long get() = if (guestMode) 0L else prefs.getLong("mid", 0)
-    val accessToken: String get() = if (guestMode) "" else prefs.getString("access_token", "") ?: ""
-    val refreshToken: String get() = if (guestMode) "" else prefs.getString("refresh_token", "") ?: ""
+    private fun readSession(): AuthSession {
+        val mid = if (guestMode) 0L else prefs.getLong("mid", 0L)
+        if (mid <= 0L) return AuthSession(0L, "", false)
+        return storedPlatform().sessionFor(mid, prefs.getString("access_token", "").orEmpty(), storedRegion(mid))
+    }
 
-    fun saveCredential(credential: LoginCredential) {
+    private fun storedPlatform() = LoginPlatform.fromStorage(prefs.getString("login_platform", null))
+
+    // 老版本的全局地区没有账号归属，不将它分配给任意一个已保存账号。
+    private fun storedRegion(mid: Long) = prefs.getString("legal_region_$mid", null).orEmpty()
+
+    @Volatile
+    var session = readSession()
+        private set
+
+    val mid: Long get() = session.mid
+    val accessToken: String get() = session.accessToken
+
+    fun saveCredential(credential: LoginCredential, user: User? = null, region: String = "") =
+        activateCredential(credential, user, region, saveAccount = true)
+
+    private fun activateCredential(credential: LoginCredential, user: User?, region: String, saveAccount: Boolean) {
+        require(user == null || user.mid == credential.mid)
         val cookies = cookiesToJson(credential.cookies)
         prefs.edit {
             putBoolean("guest_mode", false)
-            putString("account_${credential.mid}", credentialToJson(credential, cookies).toString())
+            if (saveAccount) {
+                putString("account_${credential.mid}", credentialToJson(credential, cookies).toString())
+                putString("legal_region_${credential.mid}", region.ifEmpty { null })
+            }
             putLong("mid", credential.mid)
+            putString("login_platform", credential.platform.name)
+            if (user != null) putString(userInfoKey(user.mid), userToJson(user))
             putString("access_token", credential.accessToken)
             putString("refresh_token", credential.refreshToken)
             putLong("expires_in", credential.expiresIn)
             putLong("login_time", System.currentTimeMillis())
             putString("cookies_json", cookies.toString())
         }
-        profileCache.add(credential.mid)
+        session = credential.toAuthSession(region)
+        if (user != null) cachedUser = user
+        if (saveAccount) profileCache.add(credential.mid, user)
     }
 
     fun getSavedCredential(): LoginCredential? {
-        if (guestMode) return null
-        val mid = prefs.getLong("mid", 0)
-        if (mid == 0L) return null
+        val account = session
+        if (account.mid <= 0L) return null
         return LoginCredential(
-            mid = mid,
-            accessToken = prefs.getString("access_token", "") ?: "",
+            mid = account.mid,
+            accessToken = account.accessToken,
             refreshToken = prefs.getString("refresh_token", "") ?: "",
             expiresIn = prefs.getLong("expires_in", 0),
-            cookies = cookiesFromJson(prefs.getString("cookies_json", null))
-        )
+            cookies = cookiesFromJson(prefs.getString("cookies_json", null)),
+            platform = storedPlatform()
+        ).takeIf { session === account }
     }
 
     // 多账号
@@ -77,20 +112,31 @@ class AuthStore @Inject constructor(
 
     fun switchAccount(mid: Long): LoginCredential? {
         val json = prefs.getString("account_$mid", null) ?: return null
-        val credential = credentialFromJson(json) ?: return null
-        saveCredential(credential)
+        val credential = credentialFromJson(json)?.takeIf { it.mid == mid } ?: return null
+        activateCredential(credential, user = null, region = storedRegion(mid), saveAccount = false)
         return credential
+    }
+
+    // 只移除发起复核的登录。切号、同账号重登或覆盖导入后，旧请求不能删除新记录。
+    internal fun expireAccount(account: AuthSession): Boolean {
+        if (account !== session || account.mid <= 0L) return false
+        if (prefs.contains("account_${account.mid}") && !matchesAccount(account.mid, account.accessToken)) return false
+        removeAccount(account.mid)
+        return true
     }
 
     fun removeAccount(mid: Long) {
         prefs.edit {
             remove("account_$mid")
+            remove("legal_region_$mid")
             remove(userInfoKey(mid))
             // 同时清理旧版本的 HD 绑定，游客模式下也要检查实际存储的账号。
             remove("hd_key_$mid")
             remove("hd_exp_$mid")
             if (prefs.getLong("mid", 0L) == mid) {
+                putBoolean("guest_mode", true)
                 remove("mid")
+                remove("login_platform")
                 remove("access_token")
                 remove("refresh_token")
                 remove("expires_in")
@@ -98,6 +144,8 @@ class AuthStore @Inject constructor(
                 remove("cookies_json")
             }
         }
+        if (session.mid == mid) session = readSession()
+        if (cachedUser?.mid == mid) cachedUser = null
         profileCache.remove(mid)
     }
 
@@ -133,6 +181,7 @@ class AuthStore @Inject constructor(
     ): JSONObject {
         return JSONObject().apply {
             put("mid", credential.mid)
+            put("login_platform", credential.platform.name)
             put("access_token", credential.accessToken)
             put("refresh_token", credential.refreshToken)
             put("expires_in", credential.expiresIn)
@@ -150,7 +199,8 @@ class AuthStore @Inject constructor(
                 accessToken = obj.getString("access_token"),
                 refreshToken = obj.getString("refresh_token"),
                 expiresIn = obj.optLong("expires_in", 0),
-                cookies = cookiesFromJson(obj.optJSONArray("cookies"))
+                cookies = cookiesFromJson(obj.optJSONArray("cookies")),
+                platform = LoginPlatform.fromStorage(obj.optString("login_platform"))
             )
         } catch (e: JSONException) {
             Logger.w(TAG) { "账号信息解析失败" }
@@ -205,6 +255,7 @@ class AuthStore @Inject constructor(
         prefs.edit {
             putString(userInfoKey(user.mid), userToJson(user))
         }
+        cachedUser = user
         profileCache.save(user)
     }
 
@@ -230,10 +281,14 @@ class AuthStore @Inject constructor(
         }
     }
 
-    fun getUserInfo(): User? {
-        val currentMid = mid
-        if (currentMid == 0L) return null
+    fun getUserInfo(): User? = getUserInfo(mid)
+
+    internal fun getUserInfo(currentMid: Long): User? {
+        if (currentMid <= 0L) return null
+        cachedUser?.takeIf { it.mid == currentMid }?.let { return it }
         return userFromJson(prefs.getString(userInfoKey(currentMid), null))
+            ?.takeIf { it.mid == currentMid }
+            ?.also { cachedUser = it }
     }
 
     private fun userInfoKey(mid: Long): String = "uinfo_$mid"
@@ -287,3 +342,9 @@ class AuthStore @Inject constructor(
         }
     }
 }
+
+internal fun LoginCredential.toAuthSession(region: String = "") =
+    platform.sessionFor(mid, accessToken, region)
+
+private fun LoginPlatform.sessionFor(mid: Long, token: String, region: String) =
+    AuthSession(mid, token, this == LoginPlatform.ANDROID_HD, region, legacyPlatform = this == LoginPlatform.UNKNOWN)

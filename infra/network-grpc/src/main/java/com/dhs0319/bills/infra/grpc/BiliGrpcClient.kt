@@ -2,6 +2,9 @@ package com.dhs0319.bills.infra.grpc
 
 import com.google.protobuf.MessageLite
 import com.google.protobuf.Parser
+import com.dhs0319.bills.core.common.AuthProvider
+import com.dhs0319.bills.core.common.AuthSession
+import com.dhs0319.bills.core.common.LoginCheck
 import com.dhs0319.bills.core.common.BiliConstants
 import com.dhs0319.bills.infra.network.BiliApiException
 import com.dhs0319.bills.infra.network.executeCancellable
@@ -21,7 +24,8 @@ import javax.inject.Singleton
 @Singleton
 class BiliGrpcClient @Inject constructor(
     private val okHttpClient: OkHttpClient,
-    private val grpcHeaderBuilder: GrpcHeaderBuilder
+    private val grpcHeaderBuilder: GrpcHeaderBuilder,
+    private val authProvider: AuthProvider
 ) {
     /**
      * 发送 gRPC 请求
@@ -31,7 +35,7 @@ class BiliGrpcClient @Inject constructor(
      * @param parser protobuf 响应解析器 (Response.parser())
      * @param extraDeviceBin 自定义 device-bin（不传则使用默认）
      * @param cancelWithCaller 在调用协程取消时中止 HTTP 请求
-     * @param checkStatus 检查业务状态和响应帧，避免把失败解析成空列表
+     * @param checkLoginOnUnknown 仅登录相关页面需要在通用错误 2 时复核登录
      * @return 解析后的 protobuf 响应对象
      */
     suspend fun <Resp : MessageLite> call(
@@ -40,15 +44,12 @@ class BiliGrpcClient @Inject constructor(
         parser: Parser<Resp>,
         extraDeviceBin: ByteArray? = null,
         cancelWithCaller: Boolean = false,
-        checkStatus: Boolean = false
+        checkLoginOnUnknown: Boolean = false
     ): Resp {
         val encodeResult = GrpcFrameCodec.encode(requestBytes)
 
-        val headers = if (extraDeviceBin != null) {
-            grpcHeaderBuilder.build(deviceBin = extraDeviceBin, compressed = encodeResult.compressed)
-        } else {
-            grpcHeaderBuilder.build(compressed = encodeResult.compressed)
-        }
+        val session = authProvider.session
+        val headers = grpcHeaderBuilder.build(extraDeviceBin, encodeResult.compressed, session)
 
         val requestBuilder = Request.Builder()
             .url("${BiliConstants.BASE_URL_APP}/$endpoint")
@@ -58,28 +59,35 @@ class BiliGrpcClient @Inject constructor(
 
         return withContext(Dispatchers.IO) {
             val call = okHttpClient.newCall(requestBuilder.build())
-            val (responseBytes, grpcEncoding) = if (cancelWithCaller) {
-                call.executeCancellable { readGrpcResponse(it, checkStatus) }
+            val payload = if (cancelWithCaller) {
+                call.executeCancellable { readGrpcResponse(it, session, checkLoginOnUnknown) }
             } else {
-                call.execute().use { readGrpcResponse(it, checkStatus) }
+                call.execute().use { readGrpcResponse(it, session, checkLoginOnUnknown) }
             }
-            val payload = GrpcFrameCodec.decode(responseBytes, grpcEncoding)
             parser.parseFrom(payload)
         }
     }
 }
 
-internal fun readGrpcResponse(response: Response, checkStatus: Boolean): Pair<ByteArray, String?> {
+// 登录和游客请求都必须检查状态和消息帧，避免把服务端错误当作空的成功响应。
+fun readGrpcResponse(
+    response: Response, session: AuthSession? = null, checkLoginOnUnknown: Boolean = false
+): ByteArray {
     if (response.code != 200) {
         throw BiliApiException(response.code, "HTTP ${response.code}: ${response.message}")
     }
     val body = response.body?.bytes()
         ?: throw BiliApiException(-1, "Empty gRPC response")
-    if (checkStatus) {
-        val status = response.header("grpc-status")?.toIntOrNull()
-        if (status != null && status != 0) throw BiliApiException(status, "gRPC 请求失败（$status）")
-        // 合法的空消息仍有压缩标志和四字节长度。
-        if (body.size < 5) throw BiliApiException(-1, "gRPC 响应帧不完整")
+    // 读取完整响应体后才能获取尾部状态。缓存响应和本地构造的响应没有网络交换。
+    val rawStatus = response.header("grpc-status")
+        ?: if (response.networkResponse != null) response.trailers()["grpc-status"] else null
+    if (rawStatus != null && rawStatus != "0") {
+        val status = rawStatus.toIntOrNull() ?: throw BiliApiException(-1, "gRPC 状态无效")
+        when (status) {
+            16 -> session?.requestLoginCheck(LoginCheck.REJECTED)
+            2 -> if (checkLoginOnUnknown) session?.requestLoginCheck(LoginCheck.SUSPECTED)
+        }
+        if (status != 0) throw BiliApiException(status, "gRPC 请求失败（$status）")
     }
-    return body to response.header("grpc-encoding")
+    return GrpcFrameCodec.decode(body, response.header("grpc-encoding"))
 }

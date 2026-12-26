@@ -6,4 +6,7 @@ package com.dhs0319.bills.infra.network
 class BiliApiException(
     val code: Int,
     override val message: String
-) : Exception("[$code] $message")
+) : Exception("[$code] $message") {
+    val isLoginRejection: Boolean
+        get() = code == -101 || message.trimStart().startsWith("鉴权失败")
+}

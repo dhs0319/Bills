@@ -91,7 +91,7 @@ fun LoginScreen(
                 is QrUiState.Active -> QrLoginContent(current, viewModel::refresh)
                 QrUiState.SigningIn, QrUiState.Success -> {
                     CircularProgressIndicator()
-                    Text("登录成功，正在加载账号信息…")
+                    Text("正在验证账号…")
                 }
                 is QrUiState.Error -> {
                     Text(current.message, color = MaterialTheme.colorScheme.error)

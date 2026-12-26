@@ -1,5 +1,6 @@
 package com.dhs0319.bills.infra.network
 
+import com.dhs0319.bills.core.common.AuthSession
 import com.dhs0319.bills.core.common.BiliConstants
 
 /**
@@ -33,8 +34,7 @@ enum class BiliRestProfile(
         mobiApp = BiliConstants.MOBI_APP_HD,
         statistics = """{"appId":1,"platform":3,"version":"8.43.0","abtest":""}"""
     ),
-    // 扫码协议单独签名，登录后使用与短信登录相同的账号存储。
-    QR_LOGIN(
+    HD(
         appKey = BiliConstants.APP_KEY_HD,
         appSec = BiliConstants.APP_SEC_HD,
         appKeyName = BiliConstants.APP_KEY_NAME_HD,
@@ -42,6 +42,8 @@ enum class BiliRestProfile(
         mobiApp = BiliConstants.MOBI_APP_HD,
         statistics = BiliConstants.STATISTICS_JSON_HD
     ),
+    // 登录请求不附带已登录账号的信息。
+    QR_LOGIN(HD.appKey, HD.appSec, HD.appKeyName, HD.build, HD.mobiApp, HD.statistics),
     SMS(
         appKey = BiliConstants.APP_KEY_SMS,
         appSec = BiliConstants.APP_SEC_SMS,
@@ -49,5 +51,14 @@ enum class BiliRestProfile(
         build = BiliConstants.BUILD_STR,
         mobiApp = BiliConstants.MOBI_APP,
         statistics = BiliConstants.STATISTICS_JSON
-    )
+    );
+
+    val isLogin get() = this == QR_LOGIN || this == SMS
+    val channel get() = if (mobiApp == BiliConstants.MOBI_APP_HD) "master" else BiliConstants.CHANNEL
 }
+
+val AuthSession.appProfile: BiliRestProfile
+    get() = if (isHd) BiliRestProfile.HD else BiliRestProfile.APP
+
+val AuthSession.feedProfile: BiliRestProfile
+    get() = if (isHd) BiliRestProfile.HD else BiliRestProfile.FEED

@@ -41,8 +41,13 @@ internal class AccountProfileCache {
         }
     }
 
-    fun add(mid: Long) = update { current ->
-        if (mid <= 0L || mid in current) current else current + (mid to null)
+    fun add(mid: Long, user: User? = null) = update { current ->
+        when {
+            mid <= 0L -> current
+            user != null -> current + (mid to AccountProfile(user))
+            mid in current -> current
+            else -> current + (mid to null)
+        }
     }
 
     fun addAll(mids: Sequence<Long>) = update { current ->

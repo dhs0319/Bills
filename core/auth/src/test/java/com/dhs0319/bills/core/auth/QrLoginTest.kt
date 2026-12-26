@@ -1,5 +1,6 @@
 package com.dhs0319.bills.core.auth
 
+import com.dhs0319.bills.core.model.LoginPlatform
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
@@ -31,17 +32,25 @@ class QrLoginTest {
     @Test
     fun qrSessionUsesServerLifetimeAndRequiresBothFields() {
         val data = JSONObject().put("url", "test-only").put("auth_code", "test-only")
-        assertEquals(180L, parseQrSession(data, "test").expiresInSeconds)
-        assertEquals(45L, parseQrSession(data.put("expires_in", 45), "test").expiresInSeconds)
+        val key = Any()
+        val session = parseQrSession(data, "test", key)
+        assertSame(key, session.accountKey)
+        assertEquals(180L, session.expiresInSeconds)
+        assertEquals(45L, parseQrSession(data.put("expires_in", 45), "test", key).expiresInSeconds)
         data.remove("auth_code")
-        assertThrows(IllegalArgumentException::class.java) { parseQrSession(data, "test") }
+        assertThrows(IllegalArgumentException::class.java) { parseQrSession(data, "test", key) }
     }
 
     @Test
-    fun confirmedScanAndSmsProduceTheSameAccount() {
+    fun sameAccountRetainsItsLoginPlatform() {
         val scan = parseQrPoll(response(), "test") as QrPollResult.Confirmed
-        val sms = parseLoginCredential(response(nested = true).getJSONObject("data"))
-        assertTrue(scan.credential == sms)
+        val sms = parseLoginCredential(response(nested = true).getJSONObject("data"), LoginPlatform.ANDROID)
+        assertEquals(LoginPlatform.ANDROID_HD, scan.credential.platform)
+        assertEquals(LoginPlatform.ANDROID, sms.platform)
+        assertTrue(scan.credential.copy(platform = sms.platform) == sms)
+        val nested = parseQrPoll(response(nested = true), "") as QrPollResult.Confirmed
+        assertTrue(nested.credential.toAuthSession().isHd)
+        assertFalse(sms.toAuthSession().isHd)
         assertEquals(42L, scan.credential.mid)
         assertEquals(7200L, scan.credential.expiresIn)
         assertEquals(2, scan.credential.cookies.size)

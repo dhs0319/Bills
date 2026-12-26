@@ -18,7 +18,7 @@
 
 **首页推荐统一使用 `GET app.bilibili.com/x/v2/feed/index`。** 手机号和扫码登录成功后都通过 [AuthRepository](../core/auth/src/main/java/com/dhs0319/bills/core/auth/AuthRepository.kt) 保存当前账号。推荐请求读取当前账号凭证，游客保持匿名。已移除 HD 推荐开关和单独绑定流程，无需再次扫码。
 
-三种状态共用 [FEED 配置](../infra/network-http/src/main/java/com/dhs0319/bills/infra/network/BiliRestProfile.kt)，保留普通 App 签名，查询参数 `mobi_app` 和请求头 `app-key` 均使用 `android_hd`。该配置仅用于首页推荐，兴趣提交在同一路径附加兴趣参数。
+[推荐请求配置](../infra/network-http/src/main/java/com/dhs0319/bills/infra/network/BiliRestProfile.kt)随当前会话选择。扫码登录使用 HD 配置，短信登录、游客和缺少平台记录的旧账号保留原有 FEED 配置。兴趣提交在同一路径附加兴趣参数。同一账号重新登录也会重置分页和预取结果。
 
 ```text
 应用启动 → 读取 DNS 设置、启动 DNS → prefetchInitialFeed ─┐

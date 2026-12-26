@@ -1,5 +1,8 @@
 package com.dhs0319.bills.infra.network
 
+import com.dhs0319.bills.core.common.AuthProvider
+import com.dhs0319.bills.core.common.AuthSession
+import com.dhs0319.bills.core.common.LoginCheck
 import com.dhs0319.bills.infra.crypto.AppSigner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -22,7 +25,8 @@ import javax.inject.Singleton
 @Singleton
 class BiliRestClient @Inject constructor(
     private val okHttpClient: OkHttpClient,
-    private val headerBuilder: BiliHeaderBuilder
+    private val headerBuilder: BiliHeaderBuilder,
+    private val authProvider: AuthProvider
 ) {
     /**
      * 发送签名后的 POST 请求并要求 code == 0
@@ -32,9 +36,11 @@ class BiliRestClient @Inject constructor(
     suspend fun postSigned(
         url: String,
         params: Map<String, String>,
-        profile: BiliRestProfile = BiliRestProfile.APP
+        profile: BiliRestProfile
     ): JSONObject {
-        return requireSuccess(postSignedRaw(url, params, profile))
+        val session = authProvider.session
+        val json = executeJson(postRequest(url, params, profile, session), cancelWithCaller = profile.isLogin)
+        return json.requireApiSuccess(session.forLoginCheck(profile, params))
     }
 
     /**
@@ -44,15 +50,14 @@ class BiliRestClient @Inject constructor(
         url: String,
         params: Map<String, String>,
         headerName: String,
-        profile: BiliRestProfile = BiliRestProfile.APP,
+        profile: BiliRestProfile,
         checkCode: Boolean = true
     ): Pair<JSONObject, String> {
-        val signedBody = AppSigner.sign(params, profile.appKey, profile.appSec)
-        val requestBody = signedBody.toRequestBody(null)
-        val request = Request.Builder().url(url).post(requestBody).withHeaders(profile).build()
+        val session = authProvider.session
+        val request = postRequest(url, params, profile, session)
         return okHttpClient.newCall(request).executeCancellable { response ->
             val json = JSONObject(response.body?.string() ?: throw BiliApiException(-1, "Empty response"))
-            if (checkCode) requireSuccess(json)
+            if (checkCode) json.requireApiSuccess(session.forLoginCheck(profile, params))
             json to response.header(headerName).orEmpty()
         }
     }
@@ -65,42 +70,40 @@ class BiliRestClient @Inject constructor(
     suspend fun getSigned(
         url: String,
         params: Map<String, String>,
-        profile: BiliRestProfile = BiliRestProfile.APP,
-        cancelWithCaller: Boolean = false
+        profile: BiliRestProfile,
+        cancelWithCaller: Boolean = false,
+        pending: AuthSession? = null,
+        reportLoginFailure: Boolean = true
     ): JSONObject {
+        val session = pending ?: authProvider.session
         val signedQuery = AppSigner.sign(params, profile.appKey, profile.appSec)
         val fullUrl = "$url?$signedQuery"
-        return requireSuccess(executeJson(Request.Builder().url(fullUrl).get().withHeaders(profile).build(), cancelWithCaller))
+        val request = Request.Builder().url(fullUrl).get()
+            .withHeaders(profile, params, session, pending != null).build()
+        val json = executeJson(request, cancelWithCaller)
+        return json.requireApiSuccess(
+            if (reportLoginFailure && pending == null) session.forLoginCheck(profile, params) else null
+        )
     }
 
     /**
      * 发送签名后的 POST 请求但不检查业务 code
      *
-     * 用于二维码轮询这类需要调用方自行处理特殊返回码的接口
+     * 用于短信发送等需要调用方自行处理特殊返回码的接口
      */
     suspend fun postSignedRaw(
         url: String,
         params: Map<String, String>,
-        profile: BiliRestProfile = BiliRestProfile.APP
-    ): JSONObject {
-        val signedBody = AppSigner.sign(params, profile.appKey, profile.appSec)
-        val requestBody = signedBody.toRequestBody(null)
-        val request = Request.Builder().url(url).post(requestBody).withHeaders(profile).build()
-        return executeJson(
-            request,
-            cancelWithCaller = profile == BiliRestProfile.QR_LOGIN || profile == BiliRestProfile.SMS
-        )
-    }
+        profile: BiliRestProfile
+    ): JSONObject = executeJson(
+        postRequest(url, params, profile, authProvider.session), cancelWithCaller = profile.isLogin
+    )
 
-    /**
-     * 检查 B站标准 JSON 响应的 code 字段
-     */
-    private fun requireSuccess(json: JSONObject): JSONObject {
-        val code = json.optInt("code", -1)
-        if (code != 0) {
-            throw BiliApiException(code, json.optString("message", "Unknown error"))
-        }
-        return json
+    private fun postRequest(
+        url: String, params: Map<String, String>, profile: BiliRestProfile, session: AuthSession
+    ): Request {
+        val body = AppSigner.sign(params, profile.appKey, profile.appSec).toRequestBody(null)
+        return Request.Builder().url(url).post(body).withHeaders(profile, params, session).build()
     }
 
     /**
@@ -119,8 +122,27 @@ class BiliRestClient @Inject constructor(
     /**
      * 统一附加 RESTful 请求 Header
      */
-    private fun Request.Builder.withHeaders(profile: BiliRestProfile): Request.Builder {
-        headerBuilder.build(profile).forEach { (key, value) -> addHeader(key, value) }
+    private fun Request.Builder.withHeaders(
+        profile: BiliRestProfile,
+        params: Map<String, String>,
+        session: AuthSession,
+        validatingLogin: Boolean = false
+    ): Request.Builder {
+        headerBuilder.build(profile, session, validatingLogin, params["access_key"]).forEach { (key, value) ->
+            addHeader(key, value)
+        }
         return this
     }
+}
+
+internal fun AuthSession.forLoginCheck(profile: BiliRestProfile, params: Map<String, String>) =
+    takeIf { !profile.isLogin && mid > 0 && params["access_key"] == accessToken && "from_access_key" !in params }
+
+// 普通业务请求和图片上传共用错误处理，保留原始错误供页面展示。
+fun JSONObject.requireApiSuccess(account: AuthSession?, fallback: String = "Unknown error"): JSONObject {
+    val code = optInt("code", -1)
+    if (code == 0) return this
+    val error = BiliApiException(code, optString("message", fallback))
+    if (error.isLoginRejection) account?.requestLoginCheck(LoginCheck.REJECTED)
+    throw error
 }

@@ -35,7 +35,7 @@ class NewFollowersViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            authRepository.currentMidFlow.collect { mid ->
+            authRepository.sessionMids.collect { mid ->
                 accountGeneration++
                 currentMid = mid
                 loadJob?.cancel()

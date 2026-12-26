@@ -8,6 +8,5 @@ import javax.inject.Singleton
 class AuthProviderImpl @Inject constructor(
     private val authStore: AuthStore
 ) : AuthProvider {
-    override val mid: Long get() = authStore.mid
-    override val accessToken: String get() = authStore.accessToken
+    override val session get() = authStore.session
 }

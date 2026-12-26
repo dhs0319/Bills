@@ -11,6 +11,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -36,6 +37,23 @@ class WatchLaterViewModelTest {
 
     @After
     fun tearDown() = Dispatchers.resetMain()
+
+    @Test
+    fun reloginWithSameMidDiscardsFirstPageAndLoadsAgain() = runTest {
+        val sessions = MutableSharedFlow<Long>(replay = 1)
+        sessions.emit(1L)
+        var requests = 0
+        val vm = WatchLaterViewModel(mid, { _, _, _ ->
+            requests++
+            WatchLaterPage(listOf(item(2)), next, false)
+        }, {}, cachedFirstPage = { WatchLaterPage(listOf(item(1)), next, false) }, sessionMids = sessions)
+        runCurrent()
+        assertEquals(listOf(item(1)), vm.currentPage.items)
+        sessions.emit(1L)
+        runCurrent()
+        assertEquals(1, requests)
+        assertEquals(listOf(item(2)), vm.currentPage.items)
+    }
 
     @Test
     fun preparingAndSwitchingTabsShareRequestsEvenWhenResultsArriveInReverseOrder() = runTest {

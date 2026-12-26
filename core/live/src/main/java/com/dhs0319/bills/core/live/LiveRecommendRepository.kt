@@ -12,7 +12,7 @@ import com.dhs0319.bills.core.model.LiveRoute
 import com.dhs0319.bills.core.model.LiveRouteTool
 import com.dhs0319.bills.infra.network.BiliRestClient
 import com.dhs0319.bills.infra.network.BiliRestParamBuilder
-import com.dhs0319.bills.infra.network.BiliRestProfile
+import com.dhs0319.bills.infra.network.appProfile
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -33,10 +33,12 @@ class LiveRecommendRepository @Inject constructor(
         isRefresh: Boolean,
         loginEvent: Int
     ): LiveRecommendPage {
+        val account = authStore.session
+        val profile = account.appProfile
         val ts = System.currentTimeMillis() / 1000L
         val json = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_LIVE_API}$LIVE_FEED_ENDPOINT",
-            params = restParamBuilder.app(BiliRestProfile.APP, ts, authStore.accessToken) + buildMap {
+            params = restParamBuilder.app(profile, ts, account.accessToken) + buildMap {
                 put("actionKey", "appkey")
                 put("ad_extra", "")
                 put("device", BiliConstants.PLATFORM)
@@ -54,7 +56,7 @@ class LiveRecommendRepository @Inject constructor(
                 put("scale", "xxhdpi")
                 put("version", BiliConstants.VERSION)
             },
-            profile = BiliRestProfile.APP
+            profile = profile
         )
         return withContext(Dispatchers.Default) { parsePage(json) }
     }

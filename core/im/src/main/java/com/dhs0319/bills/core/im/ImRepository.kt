@@ -70,7 +70,7 @@ import com.dhs0319.bills.core.model.ImUnreadBadge
 import com.dhs0319.bills.infra.grpc.BiliGrpcClient
 import com.dhs0319.bills.infra.network.BiliRestClient
 import com.dhs0319.bills.infra.network.BiliRestParamBuilder
-import com.dhs0319.bills.infra.network.BiliRestProfile
+import com.dhs0319.bills.infra.network.appProfile
 import javax.inject.Inject
 import javax.inject.Singleton
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -95,13 +95,14 @@ class ImRepository @Inject constructor(
 ) {
 
     suspend fun fetchNewFollowers(page: Int = 1, pageSize: Int = 20): NewFollowersPage {
-        val mid = authProvider.mid
+        val session = authProvider.session
+        val mid = session.mid
         require(mid > 0L) { "请先登录" }
         require(page > 0 && pageSize in 1..50)
         val params = restParamBuilder.app(
-            BiliRestProfile.APP,
+            session.appProfile,
             System.currentTimeMillis() / 1000L,
-            authProvider.accessToken
+            session.accessToken
         ) + mapOf(
             "vmid" to mid.toString(),
             "pn" to page.toString(),
@@ -112,7 +113,7 @@ class ImRepository @Inject constructor(
         val json = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_API}/x/relation/fans",
             params = params,
-            profile = BiliRestProfile.APP
+            profile = session.appProfile
         )
         return withContext(Dispatchers.Default) {
             json.toNewFollowersPage(page, pageSize, mid)
@@ -130,7 +131,8 @@ class ImRepository @Inject constructor(
     }
 
     suspend fun fetchTotalUnread(): ImUnreadBadge {
-        require(authProvider.mid > 0L) { "请先登录" }
+        val session = authProvider.session
+        require(session.mid > 0L) { "请先登录" }
         val reply = grpcClient.call(
             endpoint = TOTAL_UNREAD_ENDPOINT,
             requestBytes = ReqTotalUnread.newBuilder()
@@ -140,6 +142,7 @@ class ImRepository @Inject constructor(
                 .build()
                 .toByteArray(),
             parser = RspTotalUnread.parser(),
+            checkLoginOnUnknown = session.legacyPlatform,
             cancelWithCaller = true
         )
         return reply.toImUnreadBadge()
@@ -247,7 +250,8 @@ class ImRepository @Inject constructor(
         msgType: Int,
         content: String
     ): ImMessage {
-        val mid = authProvider.mid
+        val session = authProvider.session
+        val mid = session.mid
         require(mid > 0L) { "请先登录" }
         require(talkerId > 0L && sessionType > 0) { "会话信息无效" }
         val cliMsgId = buildCliMsgId()
@@ -266,7 +270,7 @@ class ImRepository @Inject constructor(
             .setCookie("")
             .setCookie2("")
             .setErrorCode(0)
-            .setDevId(getDeviceId(authProvider.mid))
+            .setDevId(getDeviceId(mid))
             .build()
         val reply = grpcClient.call(
             endpoint = SEND_MSG_ENDPOINT,
@@ -339,7 +343,8 @@ class ImRepository @Inject constructor(
         cursor: MsgFeedCursor? = null,
         pageSize: Long = 20
     ): MsgFeedPage {
-        val mid = authProvider.mid
+        val session = authProvider.session
+        val mid = session.mid
         require(mid > 0L) { "请先登录" }
         val req = MsgListReq.newBuilder()
             .setTabType(MsgTabType.ReceiveReply)

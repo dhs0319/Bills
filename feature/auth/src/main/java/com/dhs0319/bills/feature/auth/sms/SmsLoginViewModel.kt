@@ -3,6 +3,7 @@ package com.dhs0319.bills.feature.auth.sms
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dhs0319.bills.core.auth.AuthRepository
+import com.dhs0319.bills.core.auth.LoginValidationException
 import com.dhs0319.bills.core.model.CountryCode
 import com.dhs0319.bills.core.model.GeetestResult
 import com.dhs0319.bills.core.model.SmsCodeResult
@@ -51,13 +52,14 @@ class SmsLoginViewModel @Inject constructor(
         if (_loadingCountries.value || _countryList.value.isNotEmpty()) return
         viewModelScope.launch {
             _loadingCountries.value = true
-            authRepo.getCountryCodes()
-                .onSuccess { response ->
+            try {
+                authRepo.getCountryCodes().onSuccess { response ->
                     _countryList.value = response.list
                     if (pendingTel.isEmpty()) _selectedCountry.value = response.default
                 }
-                .onFailure { /* 失败保持默认 +86 */ }
-            _loadingCountries.value = false
+            } finally {
+                _loadingCountries.value = false
+            }
         }
     }
 
@@ -123,19 +125,22 @@ class SmsLoginViewModel @Inject constructor(
             _state.value = SmsLoginState.Logging
 
             authRepo.loginBySms(tel, cid, code, sent)
-                .onSuccess { credential ->
-                    authRepo.saveCredential(credential)
-                    authRepo.syncLoginProfile(credential)
+                .onSuccess {
                     sentCode = null
                     _state.value = SmsLoginState.Success
                 }
                 .onFailure { e ->
-                    _state.value = SmsLoginState.Error(e.message ?: "登录失败", canRetryLogin = true)
+                    val retryCode = e !is LoginValidationException
+                    if (!retryCode) sentCode = null
+                    _state.value = SmsLoginState.Error(e.message ?: "登录失败", canRetryLogin = retryCode)
                 }
         }
     }
 
     fun resetState() {
+        countdownJob?.cancel()
+        countdownJob = null
+        _countdown.value = 0
         sentCode = null
         pendingTel = ""
         _state.value = SmsLoginState.Idle

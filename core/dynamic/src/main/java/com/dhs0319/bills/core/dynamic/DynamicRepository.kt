@@ -89,7 +89,9 @@ class DynamicRepository @Inject constructor(
         val reply = grpcClient.call(
             endpoint = ENDPOINT,
             requestBytes = buildRequest(cursor, refresh).toByteArray(),
-            parser = DynAllReply.parser()
+            parser = DynAllReply.parser(),
+            checkLoginOnUnknown = true,
+            cancelWithCaller = true
         )
         return withContext(Dispatchers.Default) {
             mapReply(reply, cursor)
@@ -100,7 +102,9 @@ class DynamicRepository @Inject constructor(
         val reply = grpcClient.call(
             endpoint = ENDPOINT,
             requestBytes = buildRequest(DynamicCursor(), DynamicRefresh.NEW).toByteArray(),
-            parser = DynAllReply.parser()
+            parser = DynAllReply.parser(),
+            checkLoginOnUnknown = true,
+            cancelWithCaller = true
         )
         return withContext(Dispatchers.Default) { mapUpList(reply) }
     }
@@ -155,8 +159,7 @@ class DynamicRepository @Inject constructor(
                 endpoint = "bilibili.app.interface.v1.Space/SearchDynamic",
                 requestBytes = request.toByteArray(),
                 parser = SearchDynamicReply.parser(),
-                cancelWithCaller = true,
-                checkStatus = true
+                cancelWithCaller = true
             )
             val items = reply.dynamicsList.mapNotNull { mapItem(it.dynamic, forSpace = true) }
             SpaceListPage(items, items.isNotEmpty() && page * pageSize < reply.total)

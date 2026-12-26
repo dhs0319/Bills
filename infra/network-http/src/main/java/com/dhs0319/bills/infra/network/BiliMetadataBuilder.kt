@@ -16,10 +16,10 @@ import javax.inject.Singleton
 class BiliMetadataBuilder @Inject constructor(
     private val deviceIdentity: DeviceIdentity
 ) {
-    private val fawkesBytes by lazy {
+    private fun fawkes(profile: BiliRestProfile): ByteArray {
         val sessionId = BiliSessionId.header()
-        Fawkes.FawkesReq.newBuilder().apply {
-            appkey = BiliConstants.APP_KEY_NAME
+        return Fawkes.FawkesReq.newBuilder().apply {
+            appkey = profile.appKeyName
             env = BiliConstants.ENV
             this.sessionId = sessionId
         }.build().toByteArray()
@@ -62,6 +62,8 @@ class BiliMetadataBuilder @Inject constructor(
         Base64.encodeToString(localeBytes, BASE64_FLAGS)
     }
 
+    private val fawkesBytes by lazy { fawkes(BiliRestProfile.APP) }
+    private val hdFawkesBase64 by lazy { Base64.encodeToString(fawkes(BiliRestProfile.HD), BASE64_FLAGS) }
     private val fawkesBase64 by lazy {
         Base64.encodeToString(fawkesBytes, BASE64_FLAGS)
     }
@@ -70,36 +72,37 @@ class BiliMetadataBuilder @Inject constructor(
         Base64.encodeToString(networkBytes, BASE64_FLAGS)
     }
 
-    fun buildMetadata(accessKey: String = ""): ByteArray {
+    fun buildMetadata(accessKey: String = "", profile: BiliRestProfile = BiliRestProfile.APP): ByteArray {
         return MetadataOuterClass.Metadata.newBuilder().apply {
             if (accessKey.isNotEmpty()) {
                 this.accessKey = accessKey
             }
-            mobiApp = BiliConstants.MOBI_APP
+            mobiApp = profile.mobiApp
             device = ""
-            build = BiliConstants.BUILD
-            channel = BiliConstants.CHANNEL
+            build = profile.build.toInt()
+            channel = profile.channel
             buvid = deviceIdentity.buvid
             platform = BiliConstants.PLATFORM
         }.build().toByteArray()
     }
 
-    fun buildDevice(): ByteArray {
+    fun buildDevice(profile: BiliRestProfile = BiliRestProfile.APP): ByteArray {
+        val hd = profile == BiliRestProfile.HD
         val fts = System.currentTimeMillis() / 1000 - (30 * 24 * 3600)
         return DeviceOuterClass.Device.newBuilder().apply {
-            appId = BiliConstants.APP_ID
-            build = BiliConstants.BUILD
+            appId = if (hd) BiliConstants.APP_ID_HD else BiliConstants.APP_ID
+            build = profile.build.toInt()
             buvid = deviceIdentity.buvid
-            mobiApp = BiliConstants.MOBI_APP
+            mobiApp = profile.mobiApp
             platform = BiliConstants.PLATFORM
             device = ""
-            channel = BiliConstants.CHANNEL
+            channel = profile.channel
             brand = deviceIdentity.brand
             model = deviceIdentity.model
             osver = deviceIdentity.osVer
             fpLocal = deviceIdentity.fp
             fpRemote = deviceIdentity.fp
-            versionName = BiliConstants.VERSION
+            versionName = if (hd) BiliConstants.VERSION_HD else BiliConstants.VERSION
             fp = deviceIdentity.fp
             this.fts = fts
         }.build().toByteArray()
@@ -112,7 +115,8 @@ class BiliMetadataBuilder @Inject constructor(
 
     fun buildFawkes(): ByteArray = fawkesBytes
 
-    fun buildFawkesBase64(): String = fawkesBase64
+    fun buildFawkesBase64(profile: BiliRestProfile = BiliRestProfile.APP): String =
+        if (profile == BiliRestProfile.HD) hdFawkesBase64 else fawkesBase64
 
     // TODO 动态化 type用ConnectivityManager检测WiFi或蜂窝 oid用TelephonyManager.getNetworkOperator读运营商 cellular读蜂窝代数 tf等免流模块实现后接入
     fun buildNetwork(): ByteArray = networkBytes

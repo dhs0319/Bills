@@ -1,5 +1,7 @@
 package com.dhs0319.bills.core.feed
 
+import com.dhs0319.bills.core.common.AuthSession
+import com.dhs0319.bills.infra.network.feedProfile
 import com.dhs0319.bills.core.settings.FeedRequestSettings
 import com.dhs0319.bills.infra.network.BiliRestProfile
 import org.junit.Assert.*
@@ -12,7 +14,10 @@ class FeedParamsTest {
 
     @Test
     fun feedUsesTabletClientWithoutChangingNormalAppRequests() {
-        val profile = BiliRestProfile.FEED
+        val profile = AuthSession(0L, "", false).feedProfile
+        assertSame(BiliRestProfile.FEED, profile)
+        assertSame(profile, AuthSession(7L, "test-only", false).feedProfile)
+        assertSame(BiliRestProfile.HD, AuthSession(7L, "test-only", true).feedProfile)
         assertEquals("android_hd", profile.mobiApp)
         assertEquals("android_hd", profile.appKeyName)
         assertEquals("android", BiliRestProfile.APP.mobiApp)

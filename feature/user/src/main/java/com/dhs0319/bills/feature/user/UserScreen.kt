@@ -11,12 +11,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlinedfilled.Contrast
 import com.composables.icons.materialsymbols.outlinedfilled.Manage_accounts
@@ -28,7 +25,6 @@ import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.feature.user.collage.UserCollageSection
 import com.dhs0319.bills.feature.user.collage.rememberUserCollageBackgroundBrush
 import com.dhs0319.bills.feature.user.collage.rememberUserCollagePalette
-import com.dhs0319.bills.feature.user.component.AccountExpiredDialog
 
 enum class UserDest {
     History,
@@ -36,36 +32,10 @@ enum class UserDest {
     WatchLater
 }
 
-@Composable
-fun UserScreen(
-    onNavigateToAccount: () -> Unit,
-    onNavigateToSettings: () -> Unit,
-    onNavigate: (UserDest) -> Unit,
-    onNavigateToDownload: () -> Unit,
-    themeMode: ThemeMode,
-    onThemeModeChange: (ThemeMode) -> Unit,
-    onOpenSpace: (SpaceRoute) -> Unit = {},
-    vm: UserViewModel = hiltViewModel()
-) {
-    val state by vm.uiState.collectAsStateWithLifecycle()
-    UserContent(
-        state = state,
-        onDismissExpired = vm::dismissAccountExpiredDialog,
-        onNavigateToAccount = onNavigateToAccount,
-        onNavigateToSettings = onNavigateToSettings,
-        onNavigate = onNavigate,
-        onNavigateToDownload = onNavigateToDownload,
-        themeMode = themeMode,
-        onThemeModeChange = onThemeModeChange,
-        onOpenSpace = onOpenSpace
-    )
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun UserContent(
+fun UserScreen(
     state: UserUiState,
-    onDismissExpired: () -> Unit,
     onNavigateToAccount: () -> Unit,
     onNavigateToSettings: () -> Unit,
     onNavigate: (UserDest) -> Unit,
@@ -113,10 +83,6 @@ internal fun UserContent(
                 .fillMaxSize()
                 .padding(padding)
         )
-    }
-
-    if (state.showAccountExpiredDialog) {
-        AccountExpiredDialog(onDismiss = onDismissExpired)
     }
 }
 

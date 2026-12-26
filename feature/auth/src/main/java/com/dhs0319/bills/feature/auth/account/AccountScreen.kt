@@ -135,7 +135,7 @@ internal fun AccountContent(
         }
     }
 
-    pendingRemoveAccount?.let { mid ->
+    pendingRemoveAccount?.takeIf { accounts?.containsKey(it) == true }?.let { mid ->
         val isCurrent = mid == currentMid
         AlertDialog(
             onDismissRequest = { pendingRemoveAccount = null },

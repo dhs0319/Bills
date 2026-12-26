@@ -22,6 +22,7 @@ import com.dhs0319.bills.playback.PlaybackService
 import com.dhs0319.bills.playback.BackgroundAudioPlayback
 import com.dhs0319.bills.playback.allowsBackgroundPlayback
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -92,22 +93,16 @@ class AppInitializer @Inject constructor(
                     appSettings.themeConfig.first()
                     appSettings.updateNeedTrial(false)
 
-                    val ticket = ticketGenerator.getOrRefresh()
-                    Logger.d(TAG) { "Ticket 初始化完成: ${if (ticket.isEmpty()) "空" else "已缓存"}" }
-
-                    val remoteBuvid = buvidFetcher.fetchAndUpdate()
-                    Logger.d(TAG) { "远程 buvid: ${remoteBuvid ?: "获取失败，使用本地 buvid"}" }
-
-                    val coldStartData = coldStartClient.getColdStartData()
-                    Logger.d(TAG) { "冷启动数据获取完成: IP=${coldStartData.ipInfo?.addr}" }
-
-                    val guestId = guestIdGenerator.getOrGenerateGuestId(ticket)
-                    Logger.d(TAG) { "GuestId 初始化完成: $guestId" }
+                    // 游客标识已存在时不再为初始化额外获取游客票据。
+                    val cachedGuest = guestIdGenerator.getCachedGuestId()
+                    val ticket = if (cachedGuest.isEmpty()) ticketGenerator.getOrRefresh() else ""
+                    buvidFetcher.fetchAndUpdate()
+                    coldStartClient.getColdStartData()
+                    val guestId = cachedGuest.ifEmpty { guestIdGenerator.getOrGenerateGuestId(ticket) }
 
                     if (cacheManager.sessionId.isEmpty()) {
                         val sessionId = cacheManager.generateSessionId()
                         cacheManager.saveSession(guestId, sessionId, "")
-                        Logger.d(TAG) { "SessionId 初始化完成: $sessionId" }
                     }
 
                     if (!appSettings.blockGaia.first()) {
@@ -117,8 +112,10 @@ class AppInitializer @Inject constructor(
                     }
                     initialized = true
                     Logger.d(TAG) { "应用初始化完成" }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    Logger.e(TAG, e) { "应用初始化失败" }
+                    Logger.e(TAG) { "应用初始化失败（${e.javaClass.simpleName}）" }
                 }
             }
         }

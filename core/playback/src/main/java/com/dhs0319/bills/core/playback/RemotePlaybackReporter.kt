@@ -9,9 +9,10 @@ import com.dhs0319.bills.core.model.PlaybackRequest
 import com.dhs0319.bills.core.model.VideoTargetTool
 import com.dhs0319.bills.infra.network.BiliRestClient
 import com.dhs0319.bills.infra.network.BiliRestParamBuilder
-import com.dhs0319.bills.infra.network.BiliRestProfile
+import com.dhs0319.bills.infra.network.appProfile
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 
@@ -28,7 +29,7 @@ class RemotePlaybackReporter @Inject constructor(
             active = active,
             startPacket = true
         )
-        return request(HB_URL, params)
+        return request(active, HB_URL, params)
             ?.opt("data")
             ?.let(::readStartTs)
             ?: 0L
@@ -40,7 +41,7 @@ class RemotePlaybackReporter @Inject constructor(
             active = active,
             startPacket = false
         )
-        request(HB_URL, params)
+        request(active, HB_URL, params)
     }
 
     internal suspend fun reportPlaybackHistory(
@@ -50,6 +51,7 @@ class RemotePlaybackReporter @Inject constructor(
     ) {
         if (canReport(active)) {
             request(
+                active,
                 PLAYBACK_HISTORY_URL,
                 buildPlaybackHistoryParams(active, positionMs, completePlayback)
             )
@@ -57,18 +59,23 @@ class RemotePlaybackReporter @Inject constructor(
     }
 
     private suspend fun request(
+        active: PlaybackReportSession,
         url: String,
         params: Map<String, String>
     ): JSONObject? {
+        val account = authProvider.session
+        if (account.mid != active.uid) return null
         return runCatching {
-            restClient.postSignedRaw(url, params, BiliRestProfile.APP).also { json ->
+            val common = restParamBuilder.app(account.appProfile, nowSec(), account.accessToken)
+            restClient.postSignedRaw(url, common + params, account.appProfile).also { json ->
                 val code = json.optInt("code", 0)
                 if (code != 0) {
-                    Logger.w(TAG) { "report code=$code msg=${json.optString("message")}" }
+                    Logger.w(TAG) { "report code=$code" }
                 }
             }
         }.onFailure { error ->
-            Logger.w(TAG) { "report failed ${error.message}" }
+            if (error is CancellationException) throw error
+            Logger.w(TAG) { "report failed ${error.javaClass.simpleName}" }
         }.getOrNull()
     }
 
@@ -78,8 +85,6 @@ class RemotePlaybackReporter @Inject constructor(
     ): Map<String, String> {
         val src = active.request.playable.src
         val report = active.report
-        val now = nowSec()
-        val common = buildCommonParams(now)
         val base = mutableMapOf<String, String>()
         base["session"] = active.sessionId
         base["mid"] = active.uid.toString()
@@ -134,7 +139,7 @@ class RemotePlaybackReporter @Inject constructor(
             base["realtime"] = msToSec(active.actualPlayedTimeMs).toString()
         }
 
-        return common + base
+        return base
     }
 
     private fun buildPlaybackHistoryParams(
@@ -160,11 +165,7 @@ class RemotePlaybackReporter @Inject constructor(
         if (report.biz != PlayBiz.UGC) {
             base["realtime"] = msToSec(active.actualPlayedTimeMs).toString()
         }
-        return buildCommonParams(now) + base
-    }
-
-    private fun buildCommonParams(ts: Long): Map<String, String> {
-        return restParamBuilder.app(BiliRestProfile.APP, ts, authProvider.accessToken)
+        return base
     }
 
     private fun playType(request: PlaybackRequest): Int {

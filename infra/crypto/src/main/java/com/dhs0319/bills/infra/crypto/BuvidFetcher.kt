@@ -74,12 +74,11 @@ class BuvidFetcher(
             .build()
 
         runCatching {
-            val response = okHttpClient.newCall(request).execute()
-            val body = response.body?.string() ?: return@runCatching null
+            val body = okHttpClient.newCall(request).execute().use { it.body?.string() } ?: return@runCatching null
 
             val json = JSONObject(body)
             if (json.optInt("code") != 0) {
-                Logger.w(TAG) { "远程 buvid 获取失败: ${json.optString("message")}" }
+                Logger.w(TAG) { "远程 buvid 获取失败（${json.optInt("code")}）" }
                 return@runCatching null
             }
 
@@ -90,11 +89,11 @@ class BuvidFetcher(
                 return@runCatching null
             }
 
-            Logger.i(TAG) { "远程 buvid: $remote 匹配: ${data.optString("match_device")} 类型: ${data.optString("device_type")}" }
             deviceIdentity.updateRemoteBuvid(remote)
             remote
         }.getOrElse { e ->
-            Logger.e(TAG, e) { "远程 buvid 请求异常" }
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Logger.e(TAG) { "远程 buvid 请求异常（${e.javaClass.simpleName}）" }
             null
         }
     }

@@ -44,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -158,8 +159,10 @@ import com.dhs0319.bills.feature.settings.navigation.SETTINGS_ROUTE
 import com.dhs0319.bills.feature.settings.navigation.settingsScreen
 import com.dhs0319.bills.feature.download.DownloadViewModel
 import com.dhs0319.bills.feature.user.UserScreen
+import com.dhs0319.bills.feature.user.UserUiState
 import com.dhs0319.bills.feature.user.UserDest
 import com.dhs0319.bills.feature.user.UserViewModel
+import com.dhs0319.bills.feature.user.component.AccountExpiredDialog
 import com.dhs0319.bills.feature.video.VideoViewModel
 import com.dhs0319.bills.playback.PlaybackHost
 import com.dhs0319.bills.playback.PlaybackHostViewModel
@@ -180,6 +183,8 @@ fun AppNavHost(
 ) {
     val rootNavController = rememberNavController()
     val navigationViewModel: AppNavigationViewModel = hiltViewModel()
+    val userViewModel: UserViewModel = hiltViewModel()
+    val userState = userViewModel.uiState.collectAsStateWithLifecycle()
     val openLogin: () -> Unit = {
         rootNavController.navigate(SMS_LOGIN_ROUTE) { launchSingleTop = true }
     }
@@ -319,6 +324,7 @@ fun AppNavHost(
         ) {
             composable(MAIN_ROUTE) {
                 MainTabsScaffold(
+                    userState = userState,
                     currentTab = currentTab,
                     themeMode = themeConfig.themeMode,
                     onTabChange = { currentTab = it },
@@ -513,6 +519,17 @@ fun AppNavHost(
         }
 
         val pages = LocalPageStack.current
+        val showExpiredDialog by remember(userState, pages) {
+            derivedStateOf {
+                userState.value.showAccountExpiredDialog && when (pages.current?.destination?.route) {
+                    LOGIN_ROUTE, SMS_LOGIN_ROUTE, null -> false
+                    else -> true
+                }
+            }
+        }
+        if (showExpiredDialog) {
+            AccountExpiredDialog(onDismiss = userViewModel::dismissAccountExpiredDialog)
+        }
         val onDetailPage = remember(pages) {
             derivedStateOf {
                 val route = pages.current?.destination?.route
@@ -547,6 +564,7 @@ fun AppNavHost(
 
 @Composable
 private fun MainTabsScaffold(
+    userState: State<UserUiState>,
     currentTab: TopLevelRoute,
     themeMode: ThemeMode,
     onTabChange: (TopLevelRoute) -> Unit,
@@ -594,8 +612,6 @@ private fun MainTabsScaffold(
             }
         }
     }
-    val userViewModel: UserViewModel = hiltViewModel()
-    val userState = userViewModel.uiState.collectAsStateWithLifecycle()
     val profileAvatar by remember(userState) {
         derivedStateOf { userState.value.profile.user?.avatar }
     }
@@ -696,7 +712,7 @@ private fun MainTabsScaffold(
                             refreshRequest = messageRefreshRequest
                         )
                         TopLevelRoute.PROFILE -> UserScreen(
-                            vm = userViewModel,
+                            state = userState.value,
                             onNavigateToAccount = onNavigateToAccount,
                             onNavigateToSettings = onNavigateToSettings,
                             onNavigate = onNavigateFromUser,

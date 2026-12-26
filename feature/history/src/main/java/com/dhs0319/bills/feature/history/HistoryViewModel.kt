@@ -61,7 +61,7 @@ class HistoryViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            authRepo.currentMidFlow.collect { mid ->
+            authRepo.sessionMids.collect { mid ->
                 authVersion += 1L
                 loadJob?.cancel()
                 cache.clear()

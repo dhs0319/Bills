@@ -13,7 +13,7 @@ import com.dhs0319.bills.core.model.WatchLaterPage
 import com.dhs0319.bills.core.model.WatchLaterTab
 import com.dhs0319.bills.infra.network.BiliRestClient
 import com.dhs0319.bills.infra.network.BiliRestParamBuilder
-import com.dhs0319.bills.infra.network.BiliRestProfile
+import com.dhs0319.bills.infra.network.appProfile
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -29,28 +29,28 @@ class WatchLaterRepository @Inject constructor(
 ) {
     private val firstPageCache = WatchLaterFirstPageCache(SystemClock::elapsedRealtime)
 
-    fun cachedFirstPage(mid: Long): WatchLaterPage? = firstPageCache.get(mid)
+    fun cachedFirstPage(mid: Long): WatchLaterPage? = firstPageCache.get(mid, authStore.session.cacheKey)
 
     suspend fun addVideo(aid: Long) {
         check(aid > 0L) { "视频信息无效" }
-        val accessToken = authStore.accessToken
-        check(accessToken.isNotBlank()) { "请先登录" }
+        val account = authStore.session
+        check(account.accessToken.isNotBlank()) { "请先登录" }
         restClient.postSigned(
             url = "${BiliConstants.BASE_URL_API}$WATCH_LATER_ADD_ENDPOINT",
             params = restParamBuilder.app(
-                profile = BiliRestProfile.APP,
+                profile = account.appProfile,
                 ts = System.currentTimeMillis() / 1000,
-                accessKey = accessToken
+                accessKey = account.accessToken
             ) + mapOf("aid" to aid.toString()),
-            profile = BiliRestProfile.APP
+            profile = account.appProfile
         )
         firstPageCache.invalidate()
     }
 
     suspend fun removeVideo(aid: Long) {
         check(aid > 0L) { "视频信息无效" }
-        val accessToken = authStore.accessToken
-        check(accessToken.isNotBlank()) { "请先登录" }
+        val account = authStore.session
+        check(account.accessToken.isNotBlank()) { "请先登录" }
         val csrf = authStore.getSavedCredential()
             ?.cookies
             ?.firstOrNull { it.name == CSRF_COOKIE_NAME }
@@ -60,14 +60,14 @@ class WatchLaterRepository @Inject constructor(
         restClient.postSigned(
             url = "${BiliConstants.BASE_URL_API}$WATCH_LATER_DELETE_ENDPOINT",
             params = restParamBuilder.app(
-                profile = BiliRestProfile.APP,
+                profile = account.appProfile,
                 ts = System.currentTimeMillis() / 1000,
-                accessKey = accessToken
+                accessKey = account.accessToken
             ) + mapOf(
                 "aid" to aid.toString(),
                 "csrf" to csrf
             ),
-            profile = BiliRestProfile.APP
+            profile = account.appProfile
         )
         firstPageCache.invalidate()
     }
@@ -79,20 +79,19 @@ class WatchLaterRepository @Inject constructor(
     ): WatchLaterPage = withContext(Dispatchers.Default) {
         val cacheFirstPage = tab == WatchLaterTab.UNFINISHED && !asc &&
             cursor.startKey.isEmpty() && cursor.splitKey.isEmpty()
-        val mid = if (cacheFirstPage) authStore.mid else 0L
         val version = if (cacheFirstPage) firstPageCache.invalidate() else null
-        val accessToken = authStore.accessToken
-        check(accessToken.isNotBlank()) { "请先登录" }
+        val account = authStore.session
+        check(account.accessToken.isNotBlank()) { "请先登录" }
         val ts = System.currentTimeMillis() / 1000
         val json = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_API}$WATCH_LATER_LIST_ENDPOINT",
-            params = restParamBuilder.app(BiliRestProfile.APP, ts, accessToken) + mapOf(
+            params = restParamBuilder.app(account.appProfile, ts, account.accessToken) + mapOf(
                 "asc" to asc.toString(),
                 "sort_field" to tab.sortField.toString(),
                 "split_key" to cursor.splitKey,
                 "start_key" to cursor.startKey
             ),
-            profile = BiliRestProfile.APP,
+            profile = account.appProfile,
             cancelWithCaller = true
         )
         val data = json.getJSONObject("data")
@@ -108,9 +107,9 @@ class WatchLaterRepository @Inject constructor(
             cursor = WatchLaterCursor(startKey = nextKey, splitKey = nextSplitKey),
             hasMore = data.optBoolean("has_more")
         )
-        if (version != null && mid == authStore.mid) {
+        if (version != null && account === authStore.session) {
             ensureActive()
-            firstPageCache.put(version, mid, page)
+            firstPageCache.put(version, account.mid, account.cacheKey, page)
         }
         page
     }
