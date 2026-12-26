@@ -199,12 +199,13 @@ private fun videoTarget(
     cover: String,
     trackId: String
 ): VideoTarget.Ugc? {
-    val aid = param.positiveId() ?: uri.lastPathId("av") ?: return null
+    val link = VideoTargetTool.ParsedUri(uri)
+    val aid = param.positiveId() ?: link.aid() ?: return null
     return VideoTarget.Ugc(
         aid = aid,
-        cid = VideoTargetTool.cid(uri)?.takeIf { it > 0 } ?: cid,
-        bvid = VideoTargetTool.bvid(uri) ?: bvid.takeIf(String::isNotBlank),
-        src = VideoTargetTool.search(uri, trackId).copy(
+        cid = link.cid() ?: cid,
+        bvid = link.bvid() ?: bvid.takeIf(String::isNotBlank),
+        src = VideoTargetTool.search(link, trackId).copy(
             titleHint = title.replace(KEYWORD_TAG, ""),
             ownerNameHint = author,
             ownerMidHint = mid.takeIf { it > 0 },

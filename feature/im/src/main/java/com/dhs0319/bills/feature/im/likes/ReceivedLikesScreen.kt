@@ -62,6 +62,7 @@ import com.dhs0319.bills.core.model.PublishedRecord
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.model.WebLinkTarget
 import com.dhs0319.bills.core.model.im.ReceivedLikeItem
+import com.dhs0319.bills.feature.im.feed.MsgFeedUiState
 import com.dhs0319.bills.core.model.im.ReceivedLikeType
 import com.dhs0319.bills.feature.comment.CommentPanel
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -77,7 +78,7 @@ fun ReceivedLikesScreen(
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var detailRecord by remember { mutableStateOf<PublishedRecord?>(null) }
+    var detailRecord by remember(state.sessionId) { mutableStateOf<PublishedRecord?>(null) }
 
     BackHandler(enabled = detailRecord != null) { detailRecord = null }
 
@@ -124,7 +125,7 @@ fun ReceivedLikesScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReceivedLikesContent(
-    state: ReceivedLikesUiState,
+    state: MsgFeedUiState<ReceivedLikeItem>,
     onBack: () -> Unit,
     onOpenSpace: (SpaceRoute) -> Unit,
     onRefresh: () -> Unit,

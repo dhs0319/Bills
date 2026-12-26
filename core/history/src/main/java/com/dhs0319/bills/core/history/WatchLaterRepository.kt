@@ -189,8 +189,9 @@ class WatchLaterRepository @Inject constructor(
         ownerMid: Long?,
         cover: String?
     ): VideoTarget? {
-        val targetAid = aid.takeIf { it > 0L } ?: VideoTargetTool.aid(uri) ?: return null
-        val targetCid = cid.takeIf { it > 0L } ?: pageCid.takeIf { it > 0L } ?: VideoTargetTool.cid(uri) ?: return null
+        val link = if (aid <= 0L || (cid <= 0L && pageCid <= 0L)) VideoTargetTool.ParsedUri(uri) else null
+        val targetAid = aid.takeIf { it > 0L } ?: link?.aid() ?: return null
+        val targetCid = cid.takeIf { it > 0L } ?: pageCid.takeIf { it > 0L } ?: link?.cid() ?: return null
         return VideoTarget.Ugc(
             aid = targetAid,
             cid = targetCid,

@@ -269,9 +269,12 @@ class HistoryRepository @Inject constructor(
         item: CursorItem,
         card: CardUGC
     ): HistoryTarget.Video? {
-        val aid = item.oid.takeIf { it > 0L } ?: VideoTargetTool.aid(item.uri) ?: 0L
-        val bvid = card.bvid.blankToNull() ?: VideoTargetTool.bvid(item.uri)
-        val cid = card.cid.takeIf { it > 0L } ?: VideoTargetTool.cid(item.uri) ?: 0L
+        val link = if (item.oid <= 0L || card.bvid.isBlank() || card.cid <= 0L) {
+            VideoTargetTool.ParsedUri(item.uri)
+        } else null
+        val aid = item.oid.takeIf { it > 0L } ?: link?.aid() ?: 0L
+        val bvid = card.bvid.blankToNull() ?: link?.bvid()
+        val cid = card.cid.takeIf { it > 0L } ?: link?.cid() ?: 0L
         if (aid <= 0L && bvid == null) return null
         return HistoryTarget.Video(
             VideoTarget.Ugc(
@@ -290,8 +293,9 @@ class HistoryRepository @Inject constructor(
     }
 
     private fun buildPgcTarget(item: CursorItem): HistoryTarget.Video? {
-        val aid = item.oid.takeIf { it > 0L } ?: VideoTargetTool.aid(item.uri) ?: 0L
-        val epId = VideoTargetTool.epId(item.uri) ?: 0L
+        val link = VideoTargetTool.ParsedUri(item.uri)
+        val aid = item.oid.takeIf { it > 0L } ?: link.aid() ?: 0L
+        val epId = link.epId() ?: 0L
         if (aid <= 0L && epId <= 0L) return null
         return HistoryTarget.Video(
             VideoTarget.Pgc(
@@ -310,8 +314,9 @@ class HistoryRepository @Inject constructor(
         item: CursorItem,
         card: CardCheese
     ): HistoryTarget.Video? {
-        val aid = item.oid.takeIf { it > 0L } ?: VideoTargetTool.aid(item.uri) ?: 0L
-        val epId = VideoTargetTool.epId(item.uri) ?: 0L
+        val link = VideoTargetTool.ParsedUri(item.uri)
+        val aid = item.oid.takeIf { it > 0L } ?: link.aid() ?: 0L
+        val epId = link.epId() ?: 0L
         val seasonId = card.seasonId.takeIf { it > 0L }
         if (epId <= 0L && seasonId == null) return null
         return HistoryTarget.Video(
@@ -370,13 +375,6 @@ class HistoryRepository @Inject constructor(
         }
     }
 
-    private fun parseArticleTarget(uri: String): HistoryTarget.Article? {
-        val id = ARTICLE_URI_REGEX.find(uri)?.groupValues?.getOrNull(1)
-            ?: OPUS_DETAIL_URI_REGEX.find(uri)?.groupValues?.getOrNull(1)
-            ?: return null
-        return HistoryTarget.Article(opusId = id)
-    }
-
     private fun String.blankToNull(): String? {
         return takeIf { it.isNotBlank() }
     }
@@ -408,7 +406,11 @@ class HistoryRepository @Inject constructor(
         const val SHORT_EDGE = "1080"
         const val LONG_EDGE = "1920"
         val HISTORY_VIDEO_SRC = VideoTargetTool.history()
-        val ARTICLE_URI_REGEX = Regex("bilibili://article/(\\d+)")
-        val OPUS_DETAIL_URI_REGEX = Regex("bilibili://opus/detail/(\\d+)")
     }
+}
+
+internal fun parseArticleTarget(uri: String): HistoryTarget.Article? {
+    val link = VideoTargetTool.ParsedUri(uri)
+    link.articleId()?.let { return HistoryTarget.Article(it.toString(), opusType = 1) }
+    return link.dynamicId()?.let { HistoryTarget.Article(it.toString(), opusType = 0) }
 }

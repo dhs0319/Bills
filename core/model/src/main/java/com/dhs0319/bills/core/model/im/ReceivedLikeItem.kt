@@ -22,12 +22,5 @@ data class ReceivedLikeItem(
     val originId: Long = 0L,
     val bizType: String = ""
 ) {
-    val key: String get() = "${type.name}:$msgId"
+    val key = "${type.name}:$msgId"
 }
-
-@Immutable
-data class ReceivedLikesPage(
-    val items: List<ReceivedLikeItem>,
-    val cursor: MsgFeedCursor?,
-    val notice: String? = null
-)

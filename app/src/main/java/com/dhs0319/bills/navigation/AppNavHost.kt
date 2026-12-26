@@ -266,11 +266,15 @@ fun AppNavHost(
         playbackHostViewModel.openLive(route)
         playbackHostViewModel.expand()
     }
+    val openArticle: (String, Int) -> Unit = { opusId, opusType ->
+        playbackHostViewModel.minimize()
+        rootNavController.navigateToDynamicDetail(opusId, opusType)
+    }
     val openHistoryTarget: (HistoryTarget?) -> Unit = { target ->
         when (target) {
             is HistoryTarget.Video -> openVideo(target.target)
             is HistoryTarget.Live -> openLive(target.route)
-            is HistoryTarget.Article -> rootNavController.navigateToDynamicDetail(target.opusId,1)
+            is HistoryTarget.Article -> openArticle(target.opusId, target.opusType)
             null -> Unit
         }
     }
@@ -283,10 +287,6 @@ fun AppNavHost(
         cover ->
         playbackHostViewModel.close()
         rootNavController.navigateToListenDetail(oid, itemType, subId, title, author, cover)
-    }
-    val openArticle: (String, Int) -> Unit = { opusId, opusType ->
-        playbackHostViewModel.minimize()
-        rootNavController.navigateToDynamicDetail(opusId, opusType)
     }
     val motion = LocalAnimations.current
     val transitions = remember(themeConfig.transitionStyle, motion) {

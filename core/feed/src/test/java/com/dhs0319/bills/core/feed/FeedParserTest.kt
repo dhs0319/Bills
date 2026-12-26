@@ -3,6 +3,8 @@ package com.dhs0319.bills.core.feed
 import com.dhs0319.bills.core.model.ThreePointReasonKind
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.model.VideoTargetTool
+import com.dhs0319.bills.core.model.WebLinkParser
+import com.dhs0319.bills.core.model.WebLinkTarget
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -60,6 +62,39 @@ class FeedParserTest {
         assertNull(live.target)
         assertNull(dynamic.target)
         assertNull(dynamic.dislikeContext)
+    }
+
+    @Test fun dynamicGotoAndMissingIdsNeverCreateFakeVideoTargets() {
+        val result = parse("""
+            {"goto":"dynamic","param":"42"},
+            {"card_goto":"av","goto":"dynamic","param":"0","uri":"bilibili://opus/detail/55"},
+            {"card_goto":"dynamic","param":"0"},
+            {"goto":"av","param":"0","uri":"bilibili://video/77"},
+            {"goto":"av","param":"0","uri":"bilibili://comment/detail/1/123/456"}
+        """)
+        val (one, two, video, invalid) = result.items
+        assertEquals("dynamic", one.cardGoto)
+        assertEquals("42", one.param)
+        assertEquals("55", two.param)
+        assertNull(one.target)
+        assertNull(two.target)
+        assertEquals(77L, (video.target as VideoTarget.Ugc).aid)
+        assertNull(invalid.target)
+    }
+
+    @Test fun onlyVideoPathsCanSupplyAnAid() {
+        for (url in listOf("bilibili://live/123", "bilibili://comment/detail/1/123/456",
+            "https://space.bilibili.com/123", "bilibili://video/0", "bilibili://video/1/123",
+            "https://notbilibili.com/video/123", "https://t.bilibili.com/123")) {
+            assertNull(url, VideoTargetTool.aid(url))
+            assertFalse(url, WebLinkParser.parse(url) is WebLinkTarget.ToVideo)
+        }
+        for (url in listOf("bilibili://video/123", "https://www.bilibili.com/video/av123/")) {
+            val target = WebLinkParser.parse("$url?cid=7") as WebLinkTarget.ToVideo
+            assertEquals(VideoTarget.Ugc(123, 7), target.target)
+        }
+        assertEquals(123L, VideoTargetTool.aid("123"))
+        assertEquals(123L, VideoTargetTool.aid("av123"))
     }
 
     @Test

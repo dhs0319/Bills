@@ -5,6 +5,7 @@ import com.dhs0319.bills.core.model.FavoriteContentItem
 
 @Immutable
 data class FavoriteFolderDetailUiState(
+    val invalidated: Boolean = false,
     val title: String = "收藏夹",
     val createdAtSec: Long = 0L,
     val items: List<FavoriteContentItem> = emptyList(),

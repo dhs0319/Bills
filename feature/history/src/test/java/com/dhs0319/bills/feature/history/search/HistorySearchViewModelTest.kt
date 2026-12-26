@@ -8,6 +8,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -41,7 +43,7 @@ class HistorySearchViewModelTest {
         for (blank in listOf("", "   ")) {
             var requests = 0
             val viewModel = HistorySearchViewModel(
-                SavedStateHandle(mapOf("tab" to HistoryTab.ARCHIVE.business))
+                SavedStateHandle(mapOf("tab" to HistoryTab.ARCHIVE.business)), flowOf(1L)
             ) { _, _, _ ->
                 requests++
                 HistorySearchPage(listOf(item("old")), hasMore = true)
@@ -69,7 +71,7 @@ class HistorySearchViewModelTest {
     fun clearingKeywordCancelsInitialSearch() = runTest {
         val pending = CompletableDeferred<HistorySearchPage>()
         var cancelled = false
-        val viewModel = HistorySearchViewModel(SavedStateHandle()) { _, _, _ ->
+        val viewModel = HistorySearchViewModel(SavedStateHandle(), flowOf(1L)) { _, _, _ ->
             try {
                 pending.await()
             } finally {
@@ -95,7 +97,7 @@ class HistorySearchViewModelTest {
     fun clearingDuringPaginationDiscardsLateResultsAndRestartsAtPageOne() = runTest {
         val oldPage = CompletableDeferred<HistorySearchPage>()
         val requests = mutableListOf<Pair<String, Int>>()
-        val viewModel = HistorySearchViewModel(SavedStateHandle()) { keyword, _, page ->
+        val viewModel = HistorySearchViewModel(SavedStateHandle(), flowOf(1L)) { keyword, _, page ->
             requests += keyword to page
             if (keyword == "old" && page == 2) {
                 withContext(NonCancellable) { oldPage.await() }
@@ -132,7 +134,7 @@ class HistorySearchViewModelTest {
 
     @Test
     fun clearingKeywordRemovesPreviousError() = runTest {
-        val viewModel = HistorySearchViewModel(SavedStateHandle()) { _, _, _ ->
+        val viewModel = HistorySearchViewModel(SavedStateHandle(), flowOf(1L)) { _, _, _ ->
             error("Search failed")
         }
         viewModel.updateKeyword("old")
@@ -148,7 +150,7 @@ class HistorySearchViewModelTest {
     @Test
     fun failedCancelledSearchCannotRestoreErrorAfterClearing() = runTest {
         val pending = CompletableDeferred<Unit>()
-        val viewModel = HistorySearchViewModel(SavedStateHandle()) { _, _, _ ->
+        val viewModel = HistorySearchViewModel(SavedStateHandle(), flowOf(1L)) { _, _, _ ->
             withContext(NonCancellable) { pending.await() }
             error("Late failure")
         }
@@ -161,6 +163,39 @@ class HistorySearchViewModelTest {
         runCurrent()
 
         assertEquals(HistorySearchUiState(), viewModel.uiState.value)
+    }
+
+    @Test fun guestDoesNotSendHistorySearch() = runTest {
+        var requests = 0
+        val vm = HistorySearchViewModel(SavedStateHandle(), flowOf(0L)) { _, _, _ ->
+            requests++
+            HistorySearchPage(emptyList(), hasMore = false)
+        }
+        vm.updateKeyword("query")
+        vm.submitSearch()
+        runCurrent()
+        assertEquals(0, requests)
+        assertEquals("请先登录", vm.uiState.value.errorMessage)
+    }
+
+    @Test fun switchingAccountClearsResultsAndIgnoresLatePage() = runTest {
+        val sessions = MutableStateFlow(1L)
+        val pending = CompletableDeferred<Unit>()
+        val vm = HistorySearchViewModel(SavedStateHandle(), sessions) { _, _, page ->
+            if (page > 1) withContext(NonCancellable) { pending.await() }
+            HistorySearchPage(listOf(item("page$page")), hasMore = true)
+        }
+        vm.updateKeyword("old")
+        vm.submitSearch()
+        runCurrent()
+        vm.loadMore()
+        runCurrent()
+        sessions.value = 2L
+        runCurrent()
+        assertEquals(HistorySearchUiState(), vm.uiState.value)
+        pending.complete(Unit)
+        runCurrent()
+        assertEquals(HistorySearchUiState(), vm.uiState.value)
     }
 
     private fun item(key: String) = HistoryItem(

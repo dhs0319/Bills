@@ -3,6 +3,7 @@ package com.dhs0319.bills.feature.history.search
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.dhs0319.bills.core.auth.AuthRepository
 import com.dhs0319.bills.core.history.HistoryRepository
 import com.dhs0319.bills.core.model.HistoryItem
 import com.dhs0319.bills.core.model.HistorySearchPage
@@ -10,9 +11,11 @@ import com.dhs0319.bills.core.model.HistoryTab
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,13 +39,15 @@ data class HistorySearchUiState(
 @HiltViewModel
 class HistorySearchViewModel internal constructor(
     savedStateHandle: SavedStateHandle,
+    sessionMids: Flow<Long>,
     private val searchHistory: suspend (String, HistoryTab, Int) -> HistorySearchPage
 ) : ViewModel() {
 
     @Inject constructor(
         savedStateHandle: SavedStateHandle,
-        repo: HistoryRepository
-    ) : this(savedStateHandle, repo::search)
+        repo: HistoryRepository,
+        authRepo: AuthRepository
+    ) : this(savedStateHandle, authRepo.sessionMids, repo::search)
 
     private val _uiState = MutableStateFlow(
         HistorySearchUiState(
@@ -53,8 +58,18 @@ class HistorySearchViewModel internal constructor(
     )
     val uiState: StateFlow<HistorySearchUiState> = _uiState.asStateFlow()
 
+    private var loggedIn = false
     private var nextPage = 1
     private var searchJob: Job? = null
+
+    init {
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            sessionMids.collect { mid ->
+                loggedIn = mid > 0L
+                clearSearch()
+            }
+        }
+    }
 
     fun updateKeyword(value: String) {
         if (value.isBlank()) {
@@ -76,6 +91,10 @@ class HistorySearchViewModel internal constructor(
         val keyword = state.input.trim()
         if (keyword.isBlank()) {
             clearSearch()
+            return
+        }
+        if (!loggedIn) {
+            _uiState.update { it.copy(errorMessage = "请先登录") }
             return
         }
         if (state.isLoading || state.isLoadingMore) return

@@ -165,12 +165,12 @@ internal object FeedParser {
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
             if (obj.optString("card_goto") in adCardGotos) continue
-            result.add(parseFeedItem(obj))
+            parseFeedItem(obj)?.let(result::add)
         }
         return result
     }
 
-    private fun parseFeedItem(obj: JSONObject): FeedItem {
+    private fun parseFeedItem(obj: JSONObject): FeedItem? {
         val item = obj.optJSONObject("item")
         val card = item?.optJSONObject("inline_pgc") ?: obj
         fun field(name: String) = card.optJSONObject(name) ?: item?.optJSONObject(name)
@@ -184,9 +184,11 @@ internal object FeedParser {
         val player = field("player_args")
         val uri = text("uri")
         val link = VideoTargetTool.ParsedUri(uri)
-        val cardGoto = text("card_goto")
         val goto = text("goto")
+        val cardGoto = if (goto == "dynamic") goto else text("card_goto")
         val param = text("param")
+        val paramId = param.toLongOrNull()?.takeIf { it > 0L }
+        val dynamicId = if (cardGoto == "dynamic") paramId ?: link.dynamicId() ?: return null else null
         val title = card.optString("title")
             .ifBlank { item?.optString("title").orEmpty() }
             .ifBlank { item?.optString("subtitle").orEmpty() }
@@ -199,13 +201,14 @@ internal object FeedParser {
         val ownerName = field("desc_button")?.optString("text")
             ?.takeIf(String::isNotEmpty)
             ?: args?.optString("up_name")?.takeIf(String::isNotEmpty)
-        val isLive = isLiveCard(cardGoto, goto, uri, player)
+        val isLive = dynamicId == null && isLiveCard(cardGoto, goto, uri, player)
         val isPugv = cardGoto == "ketang" || goto == "ketang"
         val isPgc = cardGoto == "bangumi" || goto == "bangumi" ||
             cardGoto == "ad_ogv" || goto == "ad_ogv"
+        val argsAid = args?.optLong("aid")?.takeIf { it > 0L }
         val ownerMid = args?.optLong("up_id")?.takeIf { it > 0L }
         val views = label("cover_left_text_1")
-        val target = if (isLive || cardGoto == "dynamic") {
+        val target = if (isLive || dynamicId != null) {
             null
         } else {
             val src = VideoTargetTool.feed(
@@ -219,11 +222,11 @@ internal object FeedParser {
             if (isPugv || isPgc) {
                 val season = player?.optLong("season_id")?.takeIf { it > 0L }
                     ?: link.arg("season_id")?.toLongOrNull()
-                val ep = if (isPugv) link.epId() else param.toLongOrNull() ?: link.epId()
+                val ep = if (isPugv) link.epId() else paramId ?: link.epId()
                 when {
                     ep == null && season == null -> null
                     isPugv -> VideoTarget.Pugv(
-                        aid = param.toLongOrNull() ?: args?.optLong("aid")?.takeIf { it > 0L } ?: 0L,
+                        aid = paramId ?: argsAid ?: 0L,
                         epId = ep ?: 0L,
                         seasonId = season,
                         src = src
@@ -236,7 +239,7 @@ internal object FeedParser {
                     )
                 }
             } else {
-                (param.toLongOrNull() ?: link.aid())?.let { aid ->
+                (paramId ?: link.aid() ?: argsAid)?.let { aid ->
                     VideoTarget.Ugc(
                         aid = aid,
                         cid = player?.optLong("cid")?.takeIf { it > 0L } ?: link.cid() ?: 0L,
@@ -268,14 +271,14 @@ internal object FeedParser {
                 trackId = target?.src?.trackId,
                 reportData = label("report_data") ?: link.arg("report_data"),
                 mid = ownerMid,
-                rid = args?.optLong("aid")?.takeIf { it > 0L },
+                rid = argsAid,
                 tagId = args?.optLong("tid")?.takeIf { it > 0L }
             )
         }
         return FeedItem(
             cardGoto = cardGoto,
             goto = goto,
-            param = param,
+            param = dynamicId?.toString() ?: param,
             title = title,
             cover = cover,
             coverLeftText1 = views,

@@ -11,6 +11,36 @@ import org.junit.Test
 
 class ReceivedLikeDestinationTest {
     @Test
+    fun commentDetailLinkKeepsSubjectRootAndAnchorSeparate() {
+        val item = notification("bilibili://comment/detail/1/123/456?anchor=789&scene=1")
+            .copy(bizType = "reply", itemId = 789, originId = 123)
+        val record = (item.destination() as ReceivedLikeDestination.Comment).record
+        assertEquals(1L, record.targetType)
+        assertEquals(123L, record.targetId)
+        assertEquals(456L, record.rootId)
+        assertEquals(789L, record.itemId)
+        assertEquals(0L, record.senderMid)
+    }
+
+    @Test
+    fun commentDetailFallsBackToLikedReplyThenRoot() {
+        val item = notification("bilibili://comment/detail/17/123/456/?anchor=0")
+        val root = (item.destination() as ReceivedLikeDestination.Comment).record
+        assertEquals(17L, root.targetType)
+        assertEquals(456L, root.itemId)
+        val child = item.copy(bizType = "reply", itemId = 789).destination() as ReceivedLikeDestination.Comment
+        assertEquals(789L, child.record.itemId)
+        assertEquals(456L, child.record.rootId)
+    }
+
+    @Test
+    fun invalidThreadNeverUsesRootAsSubject() {
+        for (path in listOf("1/456", "0/123/456", "1/0/456", "1/123/-1", "1/x/456", "1/123/456/7")) {
+            assertNull(notification("bilibili://comment/detail/$path?anchor=789").copy(bizType = "reply").destination())
+        }
+    }
+
+    @Test
     fun childCommentOpensItsThreadAndHighlightsTheLikedReply() {
         val item = notification("bilibili://video/123?comment_root_id=456&comment_secondary_id=789")
             .copy(itemId = 789, originId = 123, bizType = "reply")
@@ -74,6 +104,18 @@ class ReceivedLikeDestinationTest {
             assertNull(notification(url).destination())
         }
         assertNull(notification("bilibili://video/123").copy(bizType = "reply").destination())
+    }
+
+    @Test fun bvAndEpisodeRepliesUseOriginalVideoIdWhenNoAidIsPresent() {
+        for (uri in listOf("bilibili://video/BV123", "https://www.bilibili.com/bangumi/play/ep123")) {
+            val item = notification("$uri?comment_root_id=456&comment_secondary_id=789")
+                .copy(bizType = "reply", originId = 42)
+            val record = (item.destination() as ReceivedLikeDestination.Comment).record
+            assertEquals(42L, record.targetId)
+            assertEquals(789L, record.itemId)
+            assertEquals(456L, record.rootId)
+            assertNull(item.copy(originId = 0).destination())
+        }
     }
 
     private fun notification(url: String) = ReceivedLikeItem(

@@ -262,17 +262,17 @@ object VideoTargetTool {
     }
 
     fun search(
-        uri: String,
+        link: ParsedUri,
         fallbackTrackId: String? = null,
         fallbackReportFlowData: String? = null
     ): VideoSrc {
         return VideoSrc(
             from = FROM_SEARCH,
             fromSpmid = FROM_SPMID_SEARCH,
-            trackId = arg(uri, "trackid")
-                ?: arg(uri, "track_id")
+            trackId = link.arg("trackid")
+                ?: link.arg("track_id")
                 ?: fallbackTrackId.blankToNull(),
-            reportFlowData = arg(uri, "report_flow_data")
+            reportFlowData = link.arg("report_flow_data")
                 ?: fallbackReportFlowData.blankToNull()
         )
     }
@@ -294,22 +294,53 @@ object VideoTargetTool {
     fun aid(uri: String): Long? = ParsedUri(uri).aid()
     fun bvid(uri: String): String? = ParsedUri(uri).bvid()
     fun cid(uri: String): Long? = ParsedUri(uri).cid()
-    fun epId(uri: String): Long? = ParsedUri(uri).epId()
     fun arg(uri: String, key: String): String? = ParsedUri(uri).arg(key)
 
     // 同一张卡片的多个回退字段共用解析结果，不在列表中保留原始链接。
     class ParsedUri(uri: String) {
-        private val parsed = runCatching { URI(uri) }.getOrNull()
+        val parsed = if (uri.isBlank()) null else runCatching { URI(uri) }.getOrNull()
 
-        fun aid(): Long? = parsed?.path?.trimEnd('/')?.substringAfterLast('/')?.toLongOrNull()
+        internal val path = parsed?.path.orEmpty().trimEnd('/')
+        internal val native = parsed?.scheme == "bilibili"
+        internal val web = parsed?.scheme == "https" || parsed?.scheme == "http"
+        internal val host = parsed?.host
 
-        fun bvid(): String? = parsed?.path?.let { BV_REGEX.find(it)?.value } ?: arg("bvid") ?: arg("BVID")
+        internal val site = web && (host == "bilibili.com" || host?.endsWith(".bilibili.com") == true)
+        internal val video = (native && host == "video") || (site && path.startsWith("/video/"))
 
-        fun cid(): Long? = arg("cid")?.toLongOrNull()
+        // 评论线程、直播间等链接末尾的数字不是稿件 ID。
+        fun aid(): Long? {
+            val segment = when {
+                video -> path.removePrefix(if (native) "/" else "/video/")
+                parsed?.scheme == null && host == null -> path.removePrefix("/video/")
+                else -> return null
+            }
+            return segment.removePrefix("av").positiveId()
+        }
+
+        fun dynamicId(): Long? = when {
+            native && host == "following" && path.startsWith("/detail/") -> path.removePrefix("/detail/")
+            native && (host == "opus" || host == "dynamic") -> path.removePrefix("/").removePrefix("detail/")
+            web && host == "t.bilibili.com" -> path.removePrefix("/")
+            web && host in CONTENT_HOSTS && path.startsWith("/opus/") -> path.removePrefix("/opus/")
+            else -> null
+        }?.positiveId()
+
+        fun articleId(): Long? = when {
+            native && host == "article" -> path.removePrefix("/")
+            web && host in CONTENT_HOSTS && path.startsWith("/read/cv") -> path.removePrefix("/read/cv")
+            else -> null
+        }?.positiveId()
+
+        private fun String.positiveId() = toLongOrNull()?.takeIf { it > 0L }
+
+        fun bvid(): String? = BV_REGEX.find(path)?.value ?: arg("bvid") ?: arg("BVID")
+
+        fun cid(): Long? = arg("cid")?.positiveId()
 
         fun epId(): Long? {
-            val last = parsed?.path.orEmpty().trimEnd('/').substringAfterLast('/')
-            return if (last.startsWith("ep")) last.substring(2).toLongOrNull() else arg("ep_id")?.toLongOrNull()
+            val last = path.substringAfterLast('/')
+            return if (last.startsWith("ep")) last.substring(2).positiveId() else arg("ep_id")?.positiveId()
         }
 
         fun arg(key: String): String? {
@@ -341,5 +372,6 @@ object VideoTargetTool {
     }
 
     private const val UTF_8 = "UTF-8"
+    private val CONTENT_HOSTS = setOf("bilibili.com", "www.bilibili.com", "m.bilibili.com")
     private val BV_REGEX = Regex("BV[0-9A-Za-z]+")
 }

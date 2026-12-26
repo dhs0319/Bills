@@ -7,6 +7,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dhs0319.bills.core.auth.AuthRepository
+import com.dhs0319.bills.core.auth.accountScope
 import com.dhs0319.bills.core.comment.CommentEmoteRepository
 import com.dhs0319.bills.core.comment.ImageAttachmentHandler
 import com.dhs0319.bills.core.common.log.Logger
@@ -23,6 +24,8 @@ import javax.inject.Inject
 import java.time.ZonedDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -53,16 +56,32 @@ class ImConversationViewModel @Inject constructor(
     private var emoteJob: Job? = null
     private var refreshJob: Job? = null
     private var uploadedImage: Pair<Uri, ImUploadedImage>? = null
-    private val rowCache = ConversationRowCache()
+    private var rowCache = ConversationRowCache()
     private val timelineMutex = Mutex()
-    private val recentWrites = Channel<Pair<Long, List<CommentEmote>>>(Channel.CONFLATED)
+    private val recentWrites = Channel<List<CommentEmote>>(Channel.CONFLATED)
 
     private val _uiState = MutableStateFlow(ImConversationUiState())
     internal val uiState: StateFlow<ImConversationUiState> = _uiState.asStateFlow()
     private val _composerState = MutableStateFlow(ImConversationComposerState())
     internal val composerState: StateFlow<ImConversationComposerState> = _composerState.asStateFlow()
 
+    private val ownerMid = savedStateHandle.get<Long>("ownerMid")
+        ?: authRepo.currentMidFlow.value.also { savedStateHandle["ownerMid"] = it }
+    private val work = viewModelScope.accountScope(authRepo.sessionMids, ownerMid) {
+        recentWrites.cancel()
+        savedStateHandle.remove<String>(DRAFT_TEXT)
+        savedStateHandle.remove<String>(DRAFT_IMAGE)
+        uploadedImage = null
+        rowCache = ConversationRowCache()
+        _composerState.value = ImConversationComposerState()
+        _uiState.value = ImConversationUiState(invalidated = true, isLoading = false)
+    }
+
     init {
+        if (work.isActive) openConversation()
+    }
+
+    private fun openConversation() {
         _uiState.value = ImConversationUiState(
             title = routeTitle,
             avatar = routeAvatar,
@@ -73,10 +92,10 @@ class ImConversationViewModel @Inject constructor(
                 ?: TextFieldValue(),
             selectedImageUri = savedStateHandle.get<String>(DRAFT_IMAGE)?.let(Uri::parse)
         )
-        viewModelScope.launch {
-            for ((mid, recent) in recentWrites) {
+        work.launch {
+            for (recent in recentWrites) {
                 try {
-                    emoteRepo.persistRecent(mid, recent)
+                    emoteRepo.persistRecent(ownerMid, recent)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -90,19 +109,20 @@ class ImConversationViewModel @Inject constructor(
 
     fun refresh() {
         val state = _uiState.value
-        if (refreshJob?.isActive == true || state.isRefreshing || state.isLoadingMore) return
+        if (!work.isActive || refreshJob?.isActive == true || state.isRefreshing || state.isLoadingMore) return
         _uiState.update {
             it.copy(
                 isLoading = it.messages.isEmpty(),
                 isRefreshing = it.messages.isNotEmpty()
             )
         }
-        refreshJob = viewModelScope.launch {
+        refreshJob = work.launch {
             try {
                 val page = imRepo.fetchConversation(
                     talkerId = talkerId,
                     sessionType = sessionType
                 )
+                ensureActive()
                 applyConversation(page)
                 reportAck(page.messages.maxOfOrNull { it.seqNo })
             } catch (cancelled: CancellationException) {
@@ -127,13 +147,14 @@ class ImConversationViewModel @Inject constructor(
                 isLoadingMore = true
             )
         }
-        viewModelScope.launch {
+        work.launch {
             try {
                 val page = imRepo.fetchOlderMessages(
                     talkerId = talkerId,
                     sessionType = sessionType,
                     beforeSeqNo = beforeSeqNo
                 )
+                ensureActive()
                 applyOlderMessages(page)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -145,23 +166,23 @@ class ImConversationViewModel @Inject constructor(
 
     fun updateInput(input: TextFieldValue) {
         val state = _composerState.value
-        if (state.isSending || state.input == input) return
+        if (!work.isActive || state.isSending || state.input == input) return
         val textChanged = input.text != state.input.text
         if (textChanged) savedStateHandle[DRAFT_TEXT] = input.text
         _composerState.update { it.copy(input = input, sendErrorMessage = if (textChanged) null else it.sendErrorMessage) }
     }
 
     fun selectImage(uri: Uri?) {
-        if (_composerState.value.isSending) return
+        if (!work.isActive || _composerState.value.isSending) return
         uploadedImage = null
         savedStateHandle[DRAFT_IMAGE] = uri?.toString()
         _composerState.update { it.copy(selectedImageUri = uri, sendErrorMessage = null) }
     }
 
     fun loadEmotes(force: Boolean = false) {
-        if (emoteJob?.isActive == true || (!force && _composerState.value.emotePicker.packages.isNotEmpty())) return
+        if (!work.isActive || emoteJob?.isActive == true || (!force && _composerState.value.emotePicker.packages.isNotEmpty())) return
         _composerState.update { it.copy(emotePicker = it.emotePicker.copy(loading = true, error = null)) }
-        emoteJob = viewModelScope.launch {
+        emoteJob = work.launch {
             try {
                 val packages = emoteRepo.fetchPackages(force)
                 val recent = withContext(Dispatchers.IO) { emoteRepo.recent(packages) }
@@ -194,11 +215,11 @@ class ImConversationViewModel @Inject constructor(
 
     fun insertEmote(emote: CommentEmote) {
         val state = _composerState.value
-        if (state.isSending || !emote.available) return
+        if (!work.isActive || state.isSending || !emote.available) return
         updateInput(state.input.insertEmote(emote, state.emotes))
         val recent = emoteRepo.updatedRecent(emote, state.emotePicker.recent)
         _composerState.update { it.copy(emotePicker = it.emotePicker.copy(recent = recent)) }
-        recentWrites.trySend(authRepo.currentMidFlow.value to recent)
+        recentWrites.trySend(recent)
     }
 
     fun deleteText() {
@@ -210,16 +231,18 @@ class ImConversationViewModel @Inject constructor(
         val state = _composerState.value
         val text = state.input.text.trimEnd()
         val imageUri = state.selectedImageUri
+        if (!work.isActive || authRepo.currentMidFlow.value != ownerMid) return
         if (state.isSending || (text.isBlank() && imageUri == null)) return
         if (talkerId <= 0L || sessionType <= 0) {
             _composerState.update { it.copy(sendErrorMessage = "会话信息无效") }
             return
         }
         _composerState.update { it.copy(isSending = true, sendErrorMessage = null) }
-        viewModelScope.launch {
+        work.launch {
             try {
                 if (text.isNotBlank()) {
                     val message = imRepo.sendConversationMessage(talkerId, sessionType, text)
+                    ensureActive()
                     savedStateHandle[DRAFT_TEXT] = ""
                     appendSentMessage(message)
                     _composerState.update { it.copy(input = TextFieldValue()) }
@@ -228,12 +251,16 @@ class ImConversationViewModel @Inject constructor(
                     val image = uploadedImage?.takeIf { it.first == imageUri }?.second ?: run {
                         _composerState.update { it.copy(isUploadingImage = true) }
                         val prepared = imageHandler.prepare(imageUri)
+                        ensureActive()
                         imageUploader.upload(prepared.bytes, prepared.mimeType).also {
+                            ensureActive()
                             uploadedImage = imageUri to it
                         }
                     }
                     _composerState.update { it.copy(isUploadingImage = false) }
+                    if (authRepo.currentMidFlow.value != ownerMid) return@launch
                     val message = imRepo.sendConversationImage(talkerId, sessionType, image)
+                    ensureActive()
                     savedStateHandle[DRAFT_IMAGE] = null
                     uploadedImage = null
                     appendSentMessage(message)
@@ -242,7 +269,8 @@ class ImConversationViewModel @Inject constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                Logger.e(TAG, error) { "send im message failed talkerId=$talkerId sessionType=$sessionType" }
+                ensureActive()
+                Logger.e(TAG, error) { "私信发送失败" }
                 _composerState.update { it.copy(sendErrorMessage = error.message ?: "发送消息失败，请重试") }
             } finally {
                 _composerState.update { it.copy(isSending = false, isUploadingImage = false) }
@@ -261,9 +289,10 @@ class ImConversationViewModel @Inject constructor(
     ) {
         timelineMutex.withLock {
             val current = _uiState.value.messages
+            val cache = rowCache
             val (messages, rows) = withContext(Dispatchers.Default) {
                 val messages = transform(current)
-                messages to rowCache.build(messages, ZonedDateTime.now())
+                messages to cache.build(messages, ZonedDateTime.now())
             }
             _uiState.update { updateState(it).copy(messages = messages, rows = rows) }
         }
@@ -277,12 +306,14 @@ class ImConversationViewModel @Inject constructor(
 
     private fun reportAck(seqNo: Long?) {
         val ackSeqNo = seqNo?.takeIf { it > 0L } ?: return
-        viewModelScope.launch {
-            imRepo.updateAck(
-                talkerId = talkerId,
-                sessionType = sessionType,
-                ackSeqNo = ackSeqNo
-            )
+        work.launch {
+            try {
+                imRepo.updateAck(talkerId, sessionType, ackSeqNo)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Logger.e(TAG, error) { "私信已读回执上报失败" }
+            }
         }
     }
 
