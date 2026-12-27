@@ -136,7 +136,8 @@ class DynamicRepository @Inject constructor(
         val reply = grpcClient.call(
             endpoint = OPUS_DETAIL_ENDPOINT,
             requestBytes = req.toByteArray(),
-            parser = OpusDetailResp.parser()
+            parser = OpusDetailResp.parser(),
+            cancelWithCaller = true
         )
         return withContext(Dispatchers.Default) {
             mapDetail(reply.opusItem)

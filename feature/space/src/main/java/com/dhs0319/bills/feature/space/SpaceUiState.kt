@@ -136,6 +136,12 @@ internal class SpaceCollectionPages {
     private val webKeys = mutableSetOf<String>()
     private val items = mutableStateListOf<SpaceCategory.Collection>()
 
+    fun reset() {
+        indices.clear()
+        webKeys.clear()
+        items.clear()
+    }
+
     fun seed(tabs: List<SpaceCategory.Collection>, profile: SpaceProfile): SpaceFeed<SpaceCategory.Collection> {
         tabs.forEachIndexed { index, tab -> indices[tab.key] = index }
         items.addAll(tabs)

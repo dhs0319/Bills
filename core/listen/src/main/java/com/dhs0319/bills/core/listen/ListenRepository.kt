@@ -36,7 +36,8 @@ class ListenRepository @Inject constructor(
         val resp = grpcClient.call(
             endpoint = ENDPOINT_RCMD_PLAYLIST,
             requestBytes = req.toByteArray(),
-            parser = RcmdPlaylistResp.parser()
+            parser = RcmdPlaylistResp.parser(),
+            cancelWithCaller = true
         )
         return withContext(Dispatchers.Default) {
             ListenRcmdResult(
@@ -65,7 +66,8 @@ class ListenRepository @Inject constructor(
         val resp = grpcClient.call(
             endpoint = ENDPOINT_RCMD_PLAYLIST,
             requestBytes = req.toByteArray(),
-            parser = RcmdPlaylistResp.parser()
+            parser = RcmdPlaylistResp.parser(),
+            cancelWithCaller = true
         )
         return withContext(Dispatchers.Default) {
             ListenRcmdResult(

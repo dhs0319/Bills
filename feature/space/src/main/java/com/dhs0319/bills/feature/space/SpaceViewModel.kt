@@ -3,7 +3,7 @@ package com.dhs0319.bills.feature.space
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.dhs0319.bills.core.auth.AuthStore
+import com.dhs0319.bills.core.auth.AuthRepository
 import com.dhs0319.bills.core.common.log.Logger
 import com.dhs0319.bills.core.dynamic.DynamicRepository
 import com.dhs0319.bills.core.model.DynamicCursor
@@ -36,7 +36,7 @@ class SpaceViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val repo: SpaceRepository,
     private val dynamicRepo: DynamicRepository,
-    private val authStore: AuthStore
+    private val authRepo: AuthRepository
 ) : ViewModel() {
     private val route = SpaceRoute(
         mid = savedStateHandle[SPACE_MID_ARG] ?: 0L,
@@ -61,9 +61,47 @@ class SpaceViewModel @Inject constructor(
     private var resumeRequest: Job? = null
     private var refreshAfterPlayback = false
     private var viewer = 0L
+    private var sessionInitialized = false
+    private val activeRequests = mutableSetOf<Job>()
 
     init {
+        viewModelScope.launch {
+            authRepo.sessionMids.collect { mid ->
+                if (!sessionInitialized) {
+                    sessionInitialized = true
+                    viewer = mid
+                    return@collect
+                }
+                viewer = mid
+                cancelAccountRequests()
+                resetAccountPaging()
+                refreshAfterPlayback = true
+                loadHome()
+            }
+        }
         loadHome()
+    }
+
+    private fun resetAccountPaging() {
+        collectionPage = 1
+        collectionVideoCursor = null
+        opusOffset = ""
+        cursor = DynamicCursor()
+        videoPages.reset()
+        dynamicPages.reset()
+        collectionPages.reset()
+        collectionVideoPages.reset()
+        opusPages.reset()
+        state.value = SpaceUiState()
+    }
+
+    private fun cancelAccountRequests() {
+        activeRequests.toList().forEach(Job::cancel)
+        activeRequests.clear()
+        collectionRequest = null
+        videoRequest = null
+        playlistRequest = null
+        resumeRequest = null
     }
 
     private fun loadHome() {
@@ -73,9 +111,9 @@ class SpaceViewModel @Inject constructor(
         }
         state.update { it.copy(homeError = null) }
         request("加载个人空间失败", { message -> state.update { it.copy(homeError = message) } }) {
-            val user = authStore.mid
+            val user = authRepo.currentMidFlow.value
             val home = repo.fetchHome(route)
-            if (user != authStore.mid) return@request loadHome()
+            if (user != authRepo.currentMidFlow.value) return@request loadHome()
             val profile = home.profile.let {
                 if (it.mid > 0) it else it.copy(mid = route.mid)
             }
@@ -152,7 +190,7 @@ class SpaceViewModel @Inject constructor(
 
     fun onResume() {
         if (state.value.header == null) return
-        val user = authStore.mid
+        val user = authRepo.currentMidFlow.value
         if (user != viewer) {
             viewer = user
             resumeRequest?.cancel()
@@ -168,7 +206,7 @@ class SpaceViewModel @Inject constructor(
         resumeRequest = request("刷新继续播放失败", {}) {
             val aid = repo.fetchResumeAid(mid, current.selectedOrder, route.fromViewAid)
             currentCoroutineContext().ensureActive()
-            if (authStore.mid == user) state.update { it.copy(resumeAid = aid) }
+            if (authRepo.currentMidFlow.value == user) state.update { it.copy(resumeAid = aid) }
         }
     }
 
@@ -183,7 +221,7 @@ class SpaceViewModel @Inject constructor(
         val profile = current.header?.profile ?: return
         val feed = current.activeVideos
         if (current.selectedSection != SpaceSection.SUBMISSIONS || feed.items.isEmpty() || current.preparingPlaylist) return
-        val startAid = current.resumeAid?.takeIf { current.canResume && viewer == authStore.mid }
+        val startAid = current.resumeAid?.takeIf { current.canResume && viewer == authRepo.currentMidFlow.value }
         fun open(page: VideoQueuePage) {
             refreshAfterPlayback = current.category == SpaceCategory.Videos
             onReady(
@@ -216,7 +254,7 @@ class SpaceViewModel @Inject constructor(
                     )
                     currentCoroutineContext().ensureActive()
                     state.update { it.copy(preparingPlaylist = false) }
-                    if (viewer != authStore.mid || page.videos.none { it.aid == startAid }) {
+                    if (viewer != authRepo.currentMidFlow.value || page.videos.none { it.aid == startAid }) {
                         state.update { it.copy(resumeAid = null, actionMessage = "上次播放的视频不可用，请重新播放") }
                         return@request
                     }
@@ -270,7 +308,7 @@ class SpaceViewModel @Inject constructor(
             videoRequest?.cancel()
             videoPages.reset()
         }
-        val user = authStore.mid
+        val user = authRepo.currentMidFlow.value
         val previous = if (replace) emptyList() else current.videos.items
         val after = previous.lastOrNull()?.aid
         val feed = SpaceFeed(items = previous, hasMore = !replace && current.videos.hasMore, loading = true)
@@ -284,7 +322,7 @@ class SpaceViewModel @Inject constructor(
             state.update {
                 it.copy(
                     videos = videos, orders = page.orders.ifEmpty { it.orders },
-                    resumeAid = if (replace && user == viewer && user == authStore.mid) page.resumeAid else it.resumeAid
+                    resumeAid = if (replace && user == viewer && user == authRepo.currentMidFlow.value) page.resumeAid else it.resumeAid
                 )
             }
         }
@@ -373,15 +411,22 @@ class SpaceViewModel @Inject constructor(
         failure: String,
         onError: (String) -> Unit,
         block: suspend () -> Unit
-    ) = viewModelScope.launch {
-        try {
-            block()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            currentCoroutineContext().ensureActive()
-            Logger.e("SpaceViewModel", e) { failure }
-            onError(e.message?.takeIf(String::isNotBlank) ?: failure)
+    ): Job {
+        lateinit var job: Job
+        job = viewModelScope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                Logger.e("SpaceViewModel", e) { failure }
+                onError(e.message?.takeIf(String::isNotBlank) ?: failure)
+            } finally {
+                activeRequests.remove(job)
+            }
         }
+        activeRequests += job
+        return job
     }
 }

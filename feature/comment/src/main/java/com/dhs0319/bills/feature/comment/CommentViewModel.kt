@@ -47,7 +47,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -92,18 +92,26 @@ class CommentViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            authRepo.currentMidFlow.collectLatest { mid ->
-                val accountChanged = _uiState.value.currentMid != mid
-                if (accountChanged) {
-                    resetReplyLikes()
-                    emoteJob?.cancel()
-                    mentionJob?.cancel()
-                    _editorState.value = CommentEditorState()
+            authRepo.sessionMids.collect { mid ->
+                val current = _uiState.value
+                val subject = current.subject
+                val sort = current.sort
+                pageJob?.cancel()
+                threadJob?.cancel()
+                cancelConversationRequest()
+                reqId += 1L
+                resetReplyLikes()
+                emoteJob?.cancel()
+                mentionJob?.cancel()
+                _editorState.value = CommentEditorState()
+                _uiState.update {
+                    it.withoutReplyLikeSelections().copy(
+                        currentMid = mid,
+                        threadPane = null,
+                        conversationPane = null
+                    )
                 }
-                _uiState.update { cur ->
-                    val next = if (accountChanged) cur.withoutReplyLikeSelections() else cur
-                    next.copy(currentMid = mid)
-                }
+                if (subject != null) refresh(subject, sort)
             }
         }
     }
@@ -431,6 +439,7 @@ class CommentViewModel @Inject constructor(
         val state = _uiState.value
         val subject = state.subject ?: return
         if (rpid in state.busyReplyIds) return
+        val callId = reqId
         _uiState.update {
             it.copy(busyReplyIds = it.busyReplyIds + rpid)
         }
@@ -439,7 +448,7 @@ class CommentViewModel @Inject constructor(
                 repo.fetchTranslatedReply(subject, rpid)
             }
             ensureActive()
-            if (_uiState.value.subject != subject) return@launch
+            if (callId != reqId || _uiState.value.subject != subject) return@launch
             _uiState.update {
                 it.copy(busyReplyIds = it.busyReplyIds - rpid)
             }
@@ -464,6 +473,7 @@ class CommentViewModel @Inject constructor(
         val state = _uiState.value
         val subject = state.subject ?: return
         if (rpid in state.busyReplyIds) return
+        val callId = reqId
         _uiState.update {
             it.copy(
                 busyReplyIds = it.busyReplyIds + rpid,
@@ -475,7 +485,7 @@ class CommentViewModel @Inject constructor(
                 repo.fetchReplyInfo(rpid)
             }
             ensureActive()
-            if (_uiState.value.subject != subject) return@launch
+            if (callId != reqId || _uiState.value.subject != subject) return@launch
             _uiState.update {
                 it.copy(busyReplyIds = it.busyReplyIds - rpid)
             }
@@ -502,6 +512,7 @@ class CommentViewModel @Inject constructor(
         val state = _uiState.value
         val subject = state.subject ?: return
         if (reply.rpid in state.busyReplyIds) return
+        val callId = reqId
         _uiState.update {
             it.copy(busyReplyIds = it.busyReplyIds + reply.rpid)
         }
@@ -510,7 +521,7 @@ class CommentViewModel @Inject constructor(
                 repo.deleteReply(subject, reply.rpid)
             }
             ensureActive()
-            if (_uiState.value.subject != subject) return@launch
+            if (callId != reqId || _uiState.value.subject != subject) return@launch
             _uiState.update {
                 it.copy(busyReplyIds = it.busyReplyIds - reply.rpid)
             }
