@@ -47,7 +47,7 @@ fun ListenHomePage(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
-    LaunchedEffect(isActive, refreshRequest) {
+    LaunchedEffect(isActive, refreshRequest, viewModel.sessionGeneration) {
         if (isActive && viewModel.activate(refreshRequest)) {
             gridState.scrollToItem(0)
         }
@@ -56,10 +56,12 @@ fun ListenHomePage(
         paging = state,
         isActive = isActive,
         gridState = gridState,
+        prefetchRows = 1,
         onRefresh = viewModel::refresh,
         onLoadMore = viewModel::loadMore,
         onRetryLoadMore = viewModel::retryLoadMore,
         key = { _, item -> item.identityKey },
+        contentType = { _, _ -> "listen" },
         skeletonStyle = VideoGridCardSkeletonStyle.AUDIO
     ) { item ->
         ListenCard(

@@ -24,13 +24,13 @@ class ListenRepository @Inject constructor(
     private val grpcClient: BiliGrpcClient
 ) {
 
-    suspend fun fetchRcmdPlaylist(needTopCards: Boolean): ListenRcmdResult {
+    suspend fun fetchRcmdPlaylist(token: String, needTopCards: Boolean): ListenRcmdResult {
         val req = RcmdPlaylistReq.newBuilder()
             .setFrom(RcmdPlaylistReq.RcmdFrom.INDEX_ENTRY)
             .setId(0L)
             .setNeedHistory(false)
             .setNeedTopCards(needTopCards)
-            .setPage(Pagination.newBuilder().setPageSize(PAGE_SIZE).build())
+            .setPage(Pagination.newBuilder().setPageSize(PAGE_SIZE).setNext(token))
             .setPlayerArgs(buildPlayerArgs())
             .build()
         val resp = grpcClient.call(
@@ -42,39 +42,7 @@ class ListenRepository @Inject constructor(
         return withContext(Dispatchers.Default) {
             ListenRcmdResult(
                 items = resp.listList.map(::mapDetailItem),
-                historyLen = resp.historyLen,
-                hasMore = resp.hasNextPage() && resp.nextPage.next.isNotBlank(),
-                nextPageToken = if (resp.hasNextPage()) resp.nextPage.next else ""
-            )
-        }
-    }
-
-    suspend fun fetchRcmdPlaylistNext(nextToken: String): ListenRcmdResult {
-        val req = RcmdPlaylistReq.newBuilder()
-            .setFrom(RcmdPlaylistReq.RcmdFrom.INDEX_ENTRY)
-            .setId(0L)
-            .setNeedHistory(false)
-            .setNeedTopCards(false)
-            .setPlayerArgs(buildPlayerArgs())
-            .setPage(
-                Pagination.newBuilder()
-                    .setPageSize(PAGE_SIZE)
-                    .setNext(nextToken)
-                    .build()
-            )
-            .build()
-        val resp = grpcClient.call(
-            endpoint = ENDPOINT_RCMD_PLAYLIST,
-            requestBytes = req.toByteArray(),
-            parser = RcmdPlaylistResp.parser(),
-            cancelWithCaller = true
-        )
-        return withContext(Dispatchers.Default) {
-            ListenRcmdResult(
-                items = resp.listList.map(::mapDetailItem),
-                historyLen = resp.historyLen,
-                hasMore = resp.hasNextPage() && resp.nextPage.next.isNotBlank() && resp.nextPage.next != nextToken,
-                nextPageToken = if (resp.hasNextPage()) resp.nextPage.next else ""
+                nextPageToken = resp.nextPage.next.takeIf { it.isNotBlank() && it != token }
             )
         }
     }
