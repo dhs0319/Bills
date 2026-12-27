@@ -72,6 +72,9 @@ class SearchViewModel @Inject constructor(
     val histories = repo.observeHistory()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    private val initialResults = SearchCategory.entries.associateWith { category ->
+        SearchResultsState(filters = repo.filtersFor(category))
+    }
     private val results = mutableStateMapOf<SearchCategory, SearchResultsState>()
     private val jobs = mutableMapOf<SearchCategory, Job>()
     private val seenResultKeys = mutableMapOf<SearchCategory, MutableSet<String>>()
@@ -120,7 +123,8 @@ class SearchViewModel @Inject constructor(
                 landingState = landingState.copy(
                     trending = data.trending,
                     discovery = data.discovery,
-                    discoveryError = null
+                    discoveryError = null,
+                    isLoading = false
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -128,10 +132,9 @@ class SearchViewModel @Inject constructor(
                 Logger.e(TAG, e) { "搜索首页加载失败" }
                 landingState = landingState.copy(
                     trendingError = e.toSearchLoadError("热搜加载失败，请重试"),
-                    discoveryError = e.toSearchLoadError("搜索发现加载失败，请重试")
+                    discoveryError = e.toSearchLoadError("搜索发现加载失败，请重试"),
+                    isLoading = false
                 )
-            } finally {
-                landingState = landingState.copy(isLoading = false)
             }
         }
     }
@@ -143,21 +146,23 @@ class SearchViewModel @Inject constructor(
             try {
                 val discovery = landingRepo.refreshDiscovery()
                 landingState = landingState.copy(
-                    discovery = discovery
+                    discovery = discovery,
+                    isRefreshingDiscovery = false
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Logger.e(TAG, e) { "搜索发现刷新失败" }
-                landingState = landingState.copy(discoveryError = e.toSearchLoadError("刷新失败，请重试"))
-            } finally {
-                landingState = landingState.copy(isRefreshingDiscovery = false)
+                landingState = landingState.copy(
+                    discoveryError = e.toSearchLoadError("刷新失败，请重试"),
+                    isRefreshingDiscovery = false
+                )
             }
         }
     }
 
     internal fun stateFor(category: SearchCategory): SearchResultsState =
-        results[category] ?: SearchResultsState(filters = repo.filtersFor(category))
+        results[category] ?: initialResults.getValue(category)
 
     internal fun selectCategory(category: SearchCategory) {
         if (keyword.isBlank()) return

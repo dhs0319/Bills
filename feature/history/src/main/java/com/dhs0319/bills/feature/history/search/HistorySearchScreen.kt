@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -13,10 +12,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -33,16 +34,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.composables.icons.materialsymbols.MaterialSymbols
-import com.composables.icons.materialsymbols.outlinedfilled.Search
-import com.dhs0319.bills.core.designsystem.icon.MirroredSymbols
 import com.dhs0319.bills.core.designsystem.component.AdaptiveMediaGrid
 import com.dhs0319.bills.core.designsystem.component.CollapsingTopBarScaffold
-import com.dhs0319.bills.core.designsystem.component.HorizontalVideoCardSkeleton
 import com.dhs0319.bills.core.designsystem.component.ProvideSharedLiveBadgeAnimation
 import com.dhs0319.bills.core.designsystem.component.SearchCapsuleField
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
 import com.dhs0319.bills.core.designsystem.component.pageBackgroundTopBarColors
+import com.dhs0319.bills.core.designsystem.icon.MirroredSymbols
 import com.dhs0319.bills.core.model.HistoryTarget
 import com.dhs0319.bills.feature.history.component.HistoryItemCard
 
@@ -54,7 +52,6 @@ fun HistorySearchScreen(
     viewModel: HistorySearchViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val gridState = rememberLazyStaggeredGridState()
     val configuration = LocalConfiguration.current
     val isTablet = configuration.smallestScreenWidthDp >= 600
     val columns = if (isTablet || configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
@@ -121,13 +118,8 @@ fun HistorySearchScreen(
                     }
                 },
                 actions = {
-                    IconButton(
-                        onClick = submitSearch
-                    ) {
-                        Icon(
-                            imageVector = MaterialSymbols.OutlinedFilled.Search,
-                            contentDescription = "搜索"
-                        )
+                    TextButton(onClick = submitSearch, enabled = state.input.isNotBlank()) {
+                        Text("搜索")
                     }
                 },
                 colors = pageBackgroundTopBarColors(),
@@ -167,28 +159,32 @@ fun HistorySearchScreen(
                     )
                 }
 
-                else -> {
+                else -> key(state.query) {
                     ProvideSharedLiveBadgeAnimation {
                         AdaptiveMediaGrid(
                             items = state.items,
                             isRefreshing = state.isLoading,
                             isLoadingMore = state.isLoadingMore,
-                            onRefresh = submitSearch,
+                            onRefresh = viewModel::refresh,
                             onLoadMore = viewModel::loadMore,
                             modifier = Modifier.fillMaxSize(),
-                            state = gridState,
                             columns = columns,
                             loadMoreEnabled = state.canLoadMore && state.errorMessage == null,
                             prefetchScreens = 1,
-                            loadMoreError = state.errorMessage,
-                            onRetryLoadMore = viewModel::loadMore,
+                            loadMoreError = state.errorMessage?.takeIf { state.errorOnLoadMore },
+                            errorMessage = state.errorMessage?.takeUnless { state.errorOnLoadMore },
+                            errorContent = { message ->
+                                StateMessageCard(
+                                    text = message,
+                                    isError = true,
+                                    actionText = "重试",
+                                    onAction = viewModel::refresh,
+                                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)
+                                )
+                            },
                             endReached = state.items.isNotEmpty() && !state.hasMore,
                             key = { _, item -> item.key },
-                            contentType = { _, item -> item.type },
-                            loadingPlaceholderCount = columns * 8,
-                            loadingContent = {
-                                HorizontalVideoCardSkeleton(isTablet = isTablet)
-                            }
+                            contentType = { _, item -> item.type }
                         ) { item ->
                             HistoryItemCard(
                                 item = item,

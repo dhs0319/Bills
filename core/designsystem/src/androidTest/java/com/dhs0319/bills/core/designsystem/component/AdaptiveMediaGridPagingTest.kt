@@ -9,6 +9,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
@@ -19,6 +22,39 @@ import org.junit.Test
 
 class AdaptiveMediaGridPagingTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun defaultLoadingDelaysOnlyTheFirstPage() {
+        var count by mutableIntStateOf(0)
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.setContent {
+                AdaptiveMediaGrid(
+                    items = (0 until count).toList(),
+                    isRefreshing = count == 0,
+                    isLoadingMore = count == 1,
+                    onRefresh = {},
+                    onLoadMore = {},
+                    columns = 1,
+                    modifier = Modifier.size(300.dp)
+                ) { Box(Modifier.height(50.dp)) }
+            }
+            val spinner = compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate))
+            compose.mainClock.advanceTimeBy(160)
+            spinner.assertDoesNotExist()
+            compose.mainClock.advanceTimeBy(100)
+            val initial = spinner.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            compose.runOnIdle { count = 1 }
+            compose.mainClock.advanceTimeBy(64)
+            val footer = spinner.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue(footer.width < initial.width)
+            compose.runOnIdle { count = 2 }
+            compose.mainClock.advanceTimeBy(64)
+            spinner.assertDoesNotExist()
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
 
     @Test
     fun threeColumnsFillWithoutScrollingWhenOnlyTenthCardExtendsPastBottom() {

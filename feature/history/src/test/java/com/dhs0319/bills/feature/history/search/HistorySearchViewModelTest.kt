@@ -39,6 +39,91 @@ class HistorySearchViewModelTest {
     }
 
     @Test
+    fun refreshKeepsResultsAndDraftUntilTheSubmittedQueryReturns() = runTest {
+        val pending = CompletableDeferred<HistorySearchPage>()
+        val requests = mutableListOf<Pair<String, Int>>()
+        val vm = HistorySearchViewModel(SavedStateHandle(), flowOf(1L)) { keyword, _, page ->
+            requests += keyword to page
+            if (requests.size == 3) pending.await()
+            else HistorySearchPage(listOf(item("page$page")), hasMore = true)
+        }
+        vm.updateKeyword("相机")
+        vm.submitSearch()
+        runCurrent()
+        vm.loadMore()
+        runCurrent()
+        val before = vm.uiState.value.items
+        vm.updateKeyword("镜头")
+        vm.refresh()
+        vm.refresh()
+        vm.loadMore()
+        runCurrent()
+
+        assertEquals(listOf("相机" to 1, "相机" to 2, "相机" to 1), requests)
+        assertTrue(vm.uiState.value.isLoading)
+        assertFalse(vm.uiState.value.canLoadMore)
+        assertEquals(before, vm.uiState.value.items)
+        pending.complete(HistorySearchPage(listOf(item("fresh")), hasMore = true))
+        runCurrent()
+        assertEquals("镜头", vm.uiState.value.input)
+        assertEquals(listOf("fresh"), vm.uiState.value.items.map { it.key })
+        vm.loadMore()
+        runCurrent()
+        assertEquals("相机" to 2, requests.last())
+    }
+
+    @Test
+    fun refreshAndPaginationFailuresRetryTheirOwnPage() = runTest {
+        val pages = mutableListOf<Int>()
+        val vm = HistorySearchViewModel(SavedStateHandle(), flowOf(1L)) { _, _, page ->
+            pages += page
+            if (pages.size == 2 || pages.size == 4) error("请求失败")
+            HistorySearchPage(listOf(item("page$page")), hasMore = true)
+        }
+        vm.updateKeyword("相机")
+        vm.submitSearch()
+        runCurrent()
+        vm.refresh()
+        runCurrent()
+        assertEquals(listOf("page1"), vm.uiState.value.items.map { it.key })
+        assertNotNull(vm.uiState.value.errorMessage)
+        assertFalse(vm.uiState.value.errorOnLoadMore)
+        vm.refresh()
+        runCurrent()
+        vm.loadMore()
+        runCurrent()
+        assertTrue(vm.uiState.value.errorOnLoadMore)
+        vm.loadMore()
+        runCurrent()
+        assertEquals(listOf(1, 1, 1, 2, 2), pages)
+        assertEquals(listOf("page1", "page2"), vm.uiState.value.items.map { it.key })
+        assertEquals(null, vm.uiState.value.errorMessage)
+    }
+
+    @Test
+    fun submittingNewKeywordDiscardsLateRefresh() = runTest {
+        val pending = CompletableDeferred<HistorySearchPage>()
+        var calls = 0
+        val vm = HistorySearchViewModel(SavedStateHandle(), flowOf(1L)) { keyword, _, _ ->
+            if (++calls == 2) withContext(NonCancellable) { pending.await() }
+            else HistorySearchPage(listOf(item(keyword)), hasMore = false)
+        }
+        vm.updateKeyword("相机")
+        vm.submitSearch()
+        runCurrent()
+        vm.refresh()
+        runCurrent()
+        vm.updateKeyword("镜头")
+        vm.submitSearch()
+        assertTrue(vm.uiState.value.items.isEmpty())
+        runCurrent()
+        pending.complete(HistorySearchPage(listOf(item("old")), hasMore = true))
+        runCurrent()
+        assertEquals(listOf("镜头"), vm.uiState.value.items.map { it.key })
+        assertFalse(vm.uiState.value.canLoadMore)
+    }
+
+    @Test
     fun clearingKeywordImmediatelyRemovesResultsAndDisablesPagination() = runTest {
         for (blank in listOf("", "   ")) {
             var requests = 0

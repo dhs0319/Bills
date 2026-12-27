@@ -30,7 +30,8 @@ data class HistorySearchUiState(
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
     val hasMore: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val errorOnLoadMore: Boolean = false
 ) {
     val canLoadMore: Boolean
         get() = hasMore && !isLoading && !isLoadingMore
@@ -97,19 +98,28 @@ class HistorySearchViewModel internal constructor(
             _uiState.update { it.copy(errorMessage = "请先登录") }
             return
         }
-        if (state.isLoading || state.isLoadingMore) return
+        if (keyword == state.query && state.isLoading) return
+        searchJob?.cancel()
         nextPage = 1
-        _uiState.update {
-            it.copy(
-                input = keyword,
-                query = keyword,
-                items = emptyList(),
-                isLoading = true,
-                isLoadingMore = false,
-                hasMore = false,
-                errorMessage = null
-            )
-        }
+        _uiState.value = HistorySearchUiState(
+            tab = state.tab,
+            input = keyword,
+            query = keyword,
+            isLoading = true
+        )
+        search(reset = true)
+    }
+
+    fun refresh() {
+        val state = _uiState.value
+        if (!loggedIn || state.items.isEmpty() || state.isLoading) return
+        searchJob?.cancel()
+        _uiState.value = state.copy(
+            isLoading = true,
+            isLoadingMore = false,
+            errorMessage = null,
+            errorOnLoadMore = false
+        )
         search(reset = true)
     }
 
@@ -118,7 +128,8 @@ class HistorySearchViewModel internal constructor(
         _uiState.update {
             it.copy(
                 isLoadingMore = true,
-                errorMessage = null
+                errorMessage = null,
+                errorOnLoadMore = false
             )
         }
         search(reset = false)
@@ -149,7 +160,8 @@ class HistorySearchViewModel internal constructor(
                     it.copy(
                         isLoading = false,
                         isLoadingMore = false,
-                        errorMessage = "搜索历史记录失败"
+                        errorMessage = "搜索历史记录失败",
+                        errorOnLoadMore = !reset
                     )
                 }
             }

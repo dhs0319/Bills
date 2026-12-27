@@ -189,9 +189,9 @@ class SpaceContentTest {
             val bounds = back.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             compose.onNodeWithText("个人空间").assertDoesNotExist()
             compose.onNodeWithContentDescription("聊天").assertDoesNotExist()
-            compose.mainClock.advanceTimeBy(80)
+            compose.mainClock.advanceTimeBy(160)
             spinner.assertDoesNotExist()
-            compose.mainClock.advanceTimeBy(120)
+            compose.mainClock.advanceTimeBy(100)
             spinner.assertIsDisplayed()
             compose.runOnIdle { data.value = ready }
             compose.mainClock.advanceTimeBy(300)

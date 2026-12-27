@@ -1,7 +1,6 @@
 package com.dhs0319.bills.feature.search.landing
 
 import android.content.res.Configuration
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +24,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -37,18 +37,24 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Refresh
 import com.dhs0319.bills.core.designsystem.component.AnimatedLiveBadge
+import com.dhs0319.bills.core.designsystem.component.SkeletonBlock
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
 import com.dhs0319.bills.core.model.SearchSuggestion
 import com.dhs0319.bills.core.model.SearchSuggestionBadge
 import com.dhs0319.bills.feature.search.history.SearchHistoryActions
 import com.dhs0319.bills.feature.search.history.SearchHistoryPanel
 import com.dhs0319.bills.feature.search.history.rememberSearchHistoryPanelState
+
+private val SuggestionPadding = 8.dp
 
 @Composable
 internal fun SearchLandingPanel(
@@ -65,12 +71,13 @@ internal fun SearchLandingPanel(
     val primaryListState = rememberLazyListState()
     val discoveryListState = rememberLazyListState()
     val historyState = rememberSearchHistoryPanelState()
+    val rowHeight = suggestionRowHeight()
     val trendingRows = remember(state.trending) { state.trending.chunked(2) }
     val discoveryRows = remember(state.discovery) { state.discovery.chunked(2) }
     val panelModifier = modifier.fillMaxSize().navigationBarsPadding().imePadding()
     val contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)
     val primaryItems: LazyListScope.() -> Unit = {
-        trendingItems(state, trendingRows, onSearch, onRetry)
+        trendingItems(state, trendingRows, rowHeight, onSearch, onRetry)
         item(key = "before_history", contentType = "section_gap") { Spacer(Modifier.height(20.dp)) }
         item(key = "history", contentType = "history") {
             SearchHistoryPanel(
@@ -97,7 +104,7 @@ internal fun SearchLandingPanel(
                 modifier = Modifier.weight(1f).fillMaxHeight(),
                 contentPadding = contentPadding
             ) {
-                discoveryItems(state, discoveryRows, onSearch, onRefreshDiscovery)
+                discoveryItems(state, discoveryRows, rowHeight, onSearch, onRefreshDiscovery)
             }
         }
     } else {
@@ -108,7 +115,7 @@ internal fun SearchLandingPanel(
         ) {
             primaryItems()
             item(key = "before_discovery", contentType = "section_gap") { Spacer(Modifier.height(20.dp)) }
-            discoveryItems(state, discoveryRows, onSearch, onRefreshDiscovery)
+            discoveryItems(state, discoveryRows, rowHeight, onSearch, onRefreshDiscovery)
         }
     }
 }
@@ -116,6 +123,7 @@ internal fun SearchLandingPanel(
 private fun LazyListScope.trendingItems(
     state: SearchLandingUiState,
     rows: List<List<SearchSuggestion>>,
+    rowHeight: Dp,
     onSearch: (String) -> Unit,
     onRetry: () -> Unit
 ) {
@@ -124,13 +132,24 @@ private fun LazyListScope.trendingItems(
         SearchSectionHeader(title = "热搜榜")
     }
     when {
-        state.isLoading && rows.isEmpty() -> placeholderRows("trending", 5)
+        state.isLoading && rows.isEmpty() -> items(
+            count = 5,
+            key = { "trending_placeholder_$it" },
+            contentType = { "trending_placeholder" }
+        ) { index ->
+            SearchSuggestionRow(rowHeight) { column ->
+                val width = if ((index + column) % 2 == 0) 0.72f else 0.52f
+                Box(contentAlignment = Alignment.CenterStart) {
+                    SuggestionPlaceholder(Modifier.fillMaxWidth(width).height(16.dp))
+                }
+            }
+        }
         rows.isNotEmpty() -> items(
             items = rows,
             key = { "trending_${it.first().keyword}" },
             contentType = { "trending_row" }
         ) { row ->
-            SearchSuggestionRow(row) { SearchTrendingWord(it, onSearch) }
+            SearchSuggestionRow(rowHeight, row.size) { SearchTrendingWord(row[it], onSearch) }
         }
         else -> item(key = "trending_state", contentType = "state") {
             StateMessageCard(
@@ -147,6 +166,7 @@ private fun LazyListScope.trendingItems(
 private fun LazyListScope.discoveryItems(
     state: SearchLandingUiState,
     rows: List<List<SearchSuggestion>>,
+    rowHeight: Dp,
     onSearch: (String) -> Unit,
     onRefresh: () -> Unit
 ) {
@@ -155,29 +175,34 @@ private fun LazyListScope.discoveryItems(
     item(key = "discovery_header", contentType = "discovery_header") {
         SearchSectionHeader(title = "搜索发现") {
             IconButton(onClick = onRefresh, enabled = !isLoading) {
-                if (isLoading) {
+                if (state.isRefreshingDiscovery) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                 } else {
                     Icon(
                         imageVector = MaterialSymbols.Outlined.Refresh,
                         contentDescription = "换一批搜索发现",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = if (isLoading) LocalContentColor.current else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
         }
     }
     when {
-        isLoading && rows.isEmpty() -> placeholderRows("discovery", 6)
+        isLoading && rows.isEmpty() -> items(
+            count = 6,
+            key = { "discovery_placeholder_$it" },
+            contentType = { "discovery_placeholder" }
+        ) { index ->
+            SearchSuggestionRow(rowHeight, discoveryIndex = index) {
+                SuggestionPlaceholder(Modifier.fillMaxWidth())
+            }
+        }
         rows.isNotEmpty() -> itemsIndexed(
             items = rows,
             key = { _, row -> "discovery_${row.first().keyword}" },
             contentType = { _, _ -> "discovery_row" }
         ) { index, row ->
-            SearchSuggestionRow(
-                items = row,
-                modifier = Modifier.padding(top = if (index == 0) 0.dp else 8.dp)
-            ) { SearchDiscoveryChip(it, onSearch) }
+            SearchSuggestionRow(rowHeight, row.size, discoveryIndex = index) { SearchDiscoveryChip(row[it], onSearch) }
         }
         error == null || error.inlineMessage != null -> item(key = "discovery_state", contentType = "state") {
             StateMessageCard(
@@ -210,8 +235,7 @@ private fun SearchTrendingWord(suggestion: SearchSuggestion, onSearch: (String) 
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.extraSmall)
             .clickable(role = Role.Button) { onSearch(suggestion.keyword) }
-            .heightIn(min = 40.dp)
-            .padding(vertical = 8.dp),
+            .padding(vertical = SuggestionPadding),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -237,7 +261,7 @@ private fun SearchDiscoveryChip(suggestion: SearchSuggestion, onSearch: (String)
         color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            modifier = Modifier.padding(SuggestionPadding),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -307,34 +331,43 @@ private fun SearchHotBadge(badge: SearchSuggestionBadge) {
 }
 
 @Composable
-private fun <T> SearchSuggestionRow(
-    items: List<T>,
-    modifier: Modifier = Modifier,
-    content: @Composable (T) -> Unit
-) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        items.forEach { item ->
-            Box(modifier = Modifier.weight(1f)) { content(item) }
-        }
-        if (items.size == 1) Spacer(modifier = Modifier.weight(1f))
+private fun suggestionRowHeight(): Dp {
+    val style = MaterialTheme.typography.bodyLarge
+    val measurer = rememberTextMeasurer(cacheSize = 1)
+    val density = LocalDensity.current
+    // 大字体下实际单行高度可能超过样式行高，内边距也要按布局的方式分别取整。
+    return remember(measurer, style, density) {
+        val lineHeight = measurer.measure("热搜", style = style, maxLines = 1).size.height
+        with(density) { maxOf(40.dp, (lineHeight + SuggestionPadding.roundToPx() * 2).toDp()) }
     }
 }
 
-private fun LazyListScope.placeholderRows(section: String, count: Int) {
-    items(count = count, key = { "${section}_placeholder_$it" }, contentType = { "placeholder_row" }) { index ->
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = if (index == count - 1) 0.dp else 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            repeat(2) {
-                Box(
-                    modifier = Modifier.weight(1f).height(36.dp)
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.shapes.extraSmall)
-                )
-            }
+@Composable
+private fun SearchSuggestionRow(
+    rowHeight: Dp,
+    count: Int = 2,
+    discoveryIndex: Int = 0,
+    content: @Composable (Int) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = if (discoveryIndex > 0) 8.dp else 0.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        repeat(count) { column ->
+            Box(
+                modifier = Modifier.weight(1f).heightIn(min = rowHeight),
+                propagateMinConstraints = true
+            ) { content(column) }
         }
+        if (count == 1) Spacer(modifier = Modifier.weight(1f))
     }
+}
+
+@Composable
+private fun SuggestionPlaceholder(modifier: Modifier) {
+    SkeletonBlock(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.extraSmall,
+        color = MaterialTheme.colorScheme.surfaceContainerLow
+    )
 }

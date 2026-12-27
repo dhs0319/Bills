@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,6 +53,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dhs0319.bills.core.designsystem.component.PageLoading
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
 import com.dhs0319.bills.core.designsystem.component.showAppToast
 import com.dhs0319.bills.core.designsystem.theme.LocalAnimations
@@ -73,13 +73,11 @@ import com.dhs0319.bills.feature.space.header.SpaceTopBar
 import com.dhs0319.bills.feature.space.header.ToolbarHeight
 import com.dhs0319.bills.feature.space.header.rememberBannerScroll
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private const val TabsIndex = 1
 private const val InstantReturnScreens = 3
-private const val LoadingDelayMs = 150L
 
 @Composable
 fun SpaceScreen(
@@ -175,7 +173,7 @@ internal fun SpaceContent(
         if (header == null) {
             if (!dark) SpaceBannerScrim()
             Box(Modifier.fillMaxSize().padding(safe).padding(horizontal = 12.dp), Alignment.Center) {
-                if (state.homeError == null) DelayedSpaceLoading()
+                if (state.homeError == null) PageLoading()
                 else StateMessageCard(state.homeError, isError = true, actionText = "重试", onAction = onRetry)
             }
         } else {
@@ -376,16 +374,6 @@ private class SpaceGrids {
             }
         )
     }
-}
-
-@Composable
-private fun DelayedSpaceLoading() {
-    var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        delay(LoadingDelayMs)
-        visible = true
-    }
-    if (visible) CircularProgressIndicator()
 }
 
 // Estimate only on tap. Submissions use full-width rows, while dynamic cards occupy individual lanes.

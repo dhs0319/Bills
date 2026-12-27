@@ -19,7 +19,6 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -39,6 +38,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Play_circle
+import com.dhs0319.bills.core.designsystem.component.LoadMoreIndicator
 import com.dhs0319.bills.core.designsystem.component.PagerSlidingTabRow
 import com.dhs0319.bills.core.designsystem.component.SlidingTabLayout
 import com.dhs0319.bills.core.designsystem.component.SortDropdownMenu
@@ -222,10 +222,13 @@ private fun VideoActions(
 internal fun FeedStatus(
     feed: SpaceFeed<*>, label: String, edge: Dp, onRetry: () -> Unit, emptyMessage: String = "这个空间还没有$label"
 ) {
-    val topPadding = if (feed.items.isEmpty() && !feed.loading && feed.error == null) 64.dp else 20.dp
+    if (feed.loading) {
+        LoadMoreIndicator()
+        return
+    }
+    val topPadding = if (feed.items.isEmpty() && feed.error == null) 64.dp else 20.dp
     Box(Modifier.fillMaxWidth().padding(start = edge, end = edge, top = topPadding, bottom = 20.dp), Alignment.Center) {
         when {
-            feed.loading -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
             feed.error != null -> StateMessageCard(feed.error, isError = true, actionText = "重试", onAction = onRetry)
             else -> Text(
                 if (feed.items.isEmpty()) emptyMessage else "没有更多${label}了",
