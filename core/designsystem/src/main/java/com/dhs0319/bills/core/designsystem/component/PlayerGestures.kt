@@ -70,6 +70,7 @@ import kotlinx.coroutines.delay
 
 @Stable
 class PlayerGestureState {
+    val scrubState = PlaybackScrubState()
     var dragType by mutableStateOf(DragType.None)
         internal set
     var dragFraction by mutableFloatStateOf(0f)
@@ -553,27 +554,27 @@ private fun SeekGestureTime(state: PlayerGestureState) {
         }
     }
     time?.let {
-        val position = formatGestureTime(it.positionSeconds)
-        val duration = formatGestureTime(it.durationSeconds)
+        val position = formatPlayerSeconds(it.positionSeconds)
+        val duration = remember(it.durationSeconds) { formatPlayerSeconds(it.durationSeconds) }
         val sign = if (it.isBackward) "-" else "+"
-        val delta = "$sign%02d:%02d".format(it.deltaSeconds / 60L, it.deltaSeconds % 60L)
+        val delta = formatPlayerSeconds(it.deltaSeconds)
         Text(
-            text = "$position / $duration [$delta]",
+            text = "$position / $duration [$sign$delta]",
             color = Color.White,
             style = MaterialTheme.typography.labelMedium
         )
     }
 }
 
-private fun formatGestureTime(totalSeconds: Long): String {
+internal fun formatPlayerSeconds(totalSeconds: Long): String = buildString(8) {
     val hours = totalSeconds / 3_600L
-    val minutes = (totalSeconds % 3_600L) / 60L
+    val minutes = totalSeconds / 60L % 60L
     val seconds = totalSeconds % 60L
-    return if (hours > 0L) {
-        "%d:%02d:%02d".format(hours, minutes, seconds)
-    } else {
-        "%02d:%02d".format(minutes, seconds)
-    }
+    if (hours > 0L) append(hours).append(':')
+    if (minutes < 10L) append('0')
+    append(minutes).append(':')
+    if (seconds < 10L) append('0')
+    append(seconds)
 }
 
 private enum class Phase { Press, Drag, LongPress }

@@ -28,19 +28,6 @@ data class PlaybackOption(
     val supportingText: String? = null
 )
 
-fun shouldShowPlaybackSidebar(isFullscreen: Boolean): Boolean = isFullscreen
-
-// Both entry points share the window-sized overlay, including embedded playback.
-@Composable
-fun PlaybackOptionBottomSheet(
-    title: String,
-    options: List<PlaybackOption>,
-    onDismiss: () -> Unit,
-    onSelect: (String) -> Unit
-) {
-    PlaybackOptionSidebar(title, options, onDismiss, onSelect)
-}
-
 @Composable
 fun PlaybackOptionSidebar(
     title: String,

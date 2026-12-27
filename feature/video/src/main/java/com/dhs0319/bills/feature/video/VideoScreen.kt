@@ -556,13 +556,6 @@ private fun DownloadOptionGroup(
 
 internal fun formatDuration(ms: Long): String = formatVideoSeconds(ms.coerceAtLeast(0) / 1000)
 
-internal fun formatPlaybackTime(
-    posMs: Long,
-    durMs: Long
-): String {
-    return "${formatDuration(posMs)} / ${formatDuration(durMs)}"
-}
-
 internal fun formatSpeed(speed: Float): String {
     val num = if (speed % 1f == 0f) {
         String.format(Locale.ROOT, "%.1f", speed)

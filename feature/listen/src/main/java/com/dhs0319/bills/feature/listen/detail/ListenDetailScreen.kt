@@ -36,8 +36,6 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -71,8 +69,11 @@ import com.composables.icons.materialsymbols.outlined.Skip_previous
 import com.composables.icons.materialsymbols.outlined.Timer
 import com.composables.icons.materialsymbols.outlinedfilled.Play_arrow
 import coil3.compose.AsyncImage
+import com.dhs0319.bills.core.designsystem.component.PlaybackProgressBar
+import com.dhs0319.bills.core.designsystem.component.PlaybackScrubState
 import com.dhs0319.bills.core.designsystem.component.SleepTimerSettings
 import com.dhs0319.bills.core.designsystem.component.BiliImageVariant
+import com.dhs0319.bills.core.designsystem.component.PlayerControlDefaults
 import com.dhs0319.bills.core.designsystem.component.AnimatedLiveBadge
 import com.dhs0319.bills.core.designsystem.component.UploaderBadge
 import com.dhs0319.bills.core.designsystem.component.rememberBiliImageRequest
@@ -231,7 +232,7 @@ private fun ListenPlayerContent(
     modifier: Modifier = Modifier
 ) {
     BoxWithConstraints(
-        modifier = modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+        modifier = modifier.padding(horizontal = PlayerControlDefaults.HorizontalPadding, vertical = 16.dp),
         contentAlignment = Alignment.Center
     ) {
         val availableHeight = maxHeight
@@ -239,46 +240,25 @@ private fun ListenPlayerContent(
         val gap = if (compact) 12.dp else 24.dp
         val sideBySide = maxWidth >= 960.dp || (maxWidth >= 480.dp && maxWidth > maxHeight)
         val metadataScrollState = rememberScrollState()
-        val progress: @Composable (Modifier) -> Unit = { progressModifier ->
-            ListenProgress(
-                progressFlow = progressFlow,
-                fallbackDurationMs = state.durationMs,
-                initialPositionMs = state.initialPositionMs,
-                onSeek = onSeek,
-                modifier = progressModifier
-            )
-        }
         val controls: @Composable () -> Unit = {
-            if (availableHeight < 240.dp) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    progress(Modifier)
-                    ListenTransportControls(
-                        state = state,
-                        canSwitchTracks = playlistSize > 1,
-                        compact = true,
-                        onTogglePlayPause = onTogglePlayPause
-                    )
-                    PlaylistButton(itemCount = playlistSize, onClick = onOpenPlaylist)
-                }
-            } else {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 24.dp)
-                ) {
-                    progress(Modifier)
-                    ListenTransportControls(
-                        state = state,
-                        canSwitchTracks = playlistSize > 1,
-                        compact = compact,
-                        onTogglePlayPause = onTogglePlayPause
-                    )
-                    PlaylistButton(itemCount = playlistSize, onClick = onOpenPlaylist)
-                }
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(if (availableHeight < 240.dp) 4.dp else gap)
+            ) {
+                ListenProgress(
+                    progressFlow = progressFlow,
+                    fallbackDurationMs = state.durationMs,
+                    initialPositionMs = state.initialPositionMs,
+                    onSeek = onSeek
+                )
+                ListenTransportControls(
+                    state = state,
+                    canSwitchTracks = playlistSize > 1,
+                    compact = compact,
+                    onTogglePlayPause = onTogglePlayPause
+                )
+                PlaylistButton(itemCount = playlistSize, onClick = onOpenPlaylist)
             }
         }
 
@@ -318,7 +298,7 @@ private fun ListenPlayerContent(
             ) {
                 // Measure the controls and metadata first, then give the artwork the remaining height.
                 Column(
-                    modifier = Modifier.weight(1f, fill = false).fillMaxWidth(),
+                    modifier = Modifier.weight(1f, fill = false).fillMaxWidth().padding(horizontal = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     ListenArtwork(
@@ -417,20 +397,21 @@ private fun ListenTransportControls(
 ) {
     val disabledColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
     Row(
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconButton(onClick = {}, enabled = canSwitchTracks, modifier = Modifier.size(48.dp)) {
+        IconButton(onClick = {}, enabled = canSwitchTracks, modifier = Modifier.size(PlayerControlDefaults.ButtonSize)) {
             Icon(
                 imageVector = MaterialSymbols.Outlined.Skip_previous,
                 contentDescription = "上一首",
+                modifier = Modifier.size(PlayerControlDefaults.IconSize),
                 tint = if (canSwitchTracks) MaterialTheme.colorScheme.onSurface else disabledColor
             )
         }
         FilledIconButton(
             onClick = onTogglePlayPause,
             enabled = state.audioUrl != null,
-            modifier = Modifier.size(if (compact) 56.dp else 68.dp),
+            modifier = Modifier.size(if (compact) 44.dp else 52.dp),
             shape = CircleShape,
             colors = IconButtonDefaults.filledIconButtonColors(
                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -453,10 +434,11 @@ private fun ListenTransportControls(
                 )
             }
         }
-        IconButton(onClick = {}, enabled = canSwitchTracks, modifier = Modifier.size(48.dp)) {
+        IconButton(onClick = {}, enabled = canSwitchTracks, modifier = Modifier.size(PlayerControlDefaults.ButtonSize)) {
             Icon(
                 imageVector = MaterialSymbols.Outlined.Skip_next,
                 contentDescription = "下一首",
+                modifier = Modifier.size(PlayerControlDefaults.IconSize),
                 tint = if (canSwitchTracks) MaterialTheme.colorScheme.onSurface else disabledColor
             )
         }
@@ -569,42 +551,25 @@ private fun ListenProgress(
     progressFlow: Flow<PlaybackProgress>,
     fallbackDurationMs: Long,
     initialPositionMs: Long,
-    onSeek: (Long) -> Unit,
-    modifier: Modifier = Modifier
+    onSeek: (Long) -> Unit
 ) {
     val initialProgress = remember(progressFlow, initialPositionMs) { PlaybackProgress(positionMs = initialPositionMs) }
     val progress by progressFlow.collectAsStateWithLifecycle(initialValue = initialProgress)
     val durationMs = progress.durationMs.takeIf { it > 0L } ?: fallbackDurationMs
-    val positionMs = progress.positionMs
-    var dragFraction by remember { mutableStateOf<Float?>(null) }
-    val activeFraction = if (durationMs > 0) {
-        dragFraction ?: (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
-    val displayMs = if (dragFraction != null) {
-        (dragFraction!! * durationMs).toLong()
-    } else {
-        positionMs
-    }
-    // Drag events can change milliseconds much faster than the displayed seconds.
-    val positionText = remember(displayMs / 1_000L) { formatTime(displayMs) }
-    val durationText = remember(durationMs / 1_000L) { formatTime(durationMs) }
+    val scrubState = remember(progressFlow) { PlaybackScrubState() }
+    val seconds = scrubState.displaySeconds(progress.positionMs)
+    val positionText = remember(seconds) { formatTime(seconds) }
+    val durationText = remember(durationMs / 1_000L) { formatTime(durationMs / 1_000L) }
 
-    Column(modifier = modifier.fillMaxWidth()) {
-        Slider(
-            value = activeFraction,
-            onValueChange = { dragFraction = it },
-            onValueChangeFinished = {
-                dragFraction?.let { onSeek((it * durationMs).toLong()) }
-                dragFraction = null
-            },
-            enabled = durationMs > 0L,
-            colors = SliderDefaults.colors(
-                thumbColor = MaterialTheme.colorScheme.primary,
-                activeTrackColor = MaterialTheme.colorScheme.primary
-            ),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        PlaybackProgressBar(
+            positionMs = progress.positionMs,
+            durationMs = durationMs,
+            bufferedPositionMs = progress.bufferedPositionMs,
+            scrubState = scrubState,
+            onSeek = onSeek,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -612,24 +577,26 @@ private fun ListenProgress(
         ) {
             Text(
                 text = positionText,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
                 text = durationText,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
 }
 
-private fun formatTime(durationMs: Long): String {
-    if (durationMs <= 0L) return "0:00"
-    val totalSeconds = durationMs / 1000L
-    val minutes = totalSeconds / 60L
+private fun formatTime(totalSeconds: Long): String {
+    if (totalSeconds <= 0L) return "0:00"
     val seconds = totalSeconds % 60L
-    return "%d:%02d".format(minutes, seconds)
+    return buildString(6) {
+        append(totalSeconds / 60L).append(':')
+        if (seconds < 10L) append('0')
+        append(seconds)
+    }
 }
 
 @Preview(name = "Phone portrait", widthDp = 360, heightDp = 720, showSystemUi = true)

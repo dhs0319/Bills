@@ -2,17 +2,13 @@ package com.dhs0319.bills.feature.live.player
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -30,22 +26,18 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
-import com.composables.icons.materialsymbols.MaterialSymbols
-import com.composables.icons.materialsymbols.outlined.Subtitles
-import com.composables.icons.materialsymbols.outlined.Subtitles_off
 import com.dhs0319.bills.core.designsystem.component.BiliAsyncImage
 import com.dhs0319.bills.core.designsystem.component.BiliImageVariant
 import com.dhs0319.bills.core.designsystem.component.PlaybackBufferingOverlay
 import com.dhs0319.bills.core.designsystem.component.PlaybackOption
-import com.dhs0319.bills.core.designsystem.component.PlaybackOptionBottomSheet
 import com.dhs0319.bills.core.designsystem.component.PlaybackOptionSidebar
 import com.dhs0319.bills.core.designsystem.component.PlaybackSidePanel
-import com.dhs0319.bills.core.designsystem.component.shouldShowPlaybackSidebar
 import com.dhs0319.bills.core.designsystem.component.PlayerBottomControls
+import com.dhs0319.bills.core.designsystem.component.PlayerDanmakuButton
+import com.dhs0319.bills.core.designsystem.component.PlayerTopControls
 import com.dhs0319.bills.core.designsystem.component.PlayerControlTextButton
 import com.dhs0319.bills.core.model.LivePlaybackViewState
 import com.dhs0319.bills.core.model.LiveRoomMessage
@@ -86,23 +78,10 @@ internal fun LivePlayerPane(
     val context = LocalContext.current
     val showPause = playbackState.playWhenReady && playbackState.playerError == null &&
         playbackState.playbackState != PlaybackState.Ended
-    val useSidebar = shouldShowPlaybackSidebar(isFull)
-    val tapSrc = remember { MutableInteractionSource() }
     var showCtrl by remember { mutableStateOf(true) }
     var showQualityDialog by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
-    val qualityText = playbackState.playbackSource?.currentDescription
-        ?.takeIf(String::isNotBlank)
-        ?: "画质"
-    val qualityOptions = playbackState.playbackSource?.let { source ->
-        source.qualityOptions.map { option ->
-            PlaybackOption(
-                id = option.qn.toString(),
-                label = option.description,
-                selected = option.qn == source.currentQn
-            )
-        }
-    }
+    val source = playbackState.playbackSource
     val danmakuOn = settingsState.danmaku.enabled
     val playerView = remember(context) {
         PlayerView(context).apply {
@@ -118,27 +97,15 @@ internal fun LivePlayerPane(
         initialSpeed = 1f,
         canvasMode = settingsState.danmakuCanvasMode
     )
-    val liveDanmakuState = remember(playbackState.playbackSource?.roomId) {
-        DanmakuSessionState(
-            sourceKey = playbackState.playbackSource?.roomId?.takeIf { it > 0L }?.let { "live:$it" }
-        )
+    val roomId = source?.roomId ?: 0L
+    val liveDanmakuState = remember(roomId) {
+        DanmakuSessionState(sourceKey = if (roomId > 0L) "live:$roomId" else null)
     }
-    val roomId = playbackState.playbackSource?.roomId ?: 0L
 
-    LaunchedEffect(
-        showCtrl,
-        playbackState.isPlaying,
-        playbackState.error,
-        showQualityDialog,
-        showInfoDialog
+    if (showCtrl && playbackState.isPlaying && playbackState.error == null &&
+        !showQualityDialog && !showInfoDialog
     ) {
-        if (
-            showCtrl &&
-            playbackState.isPlaying &&
-            playbackState.error == null &&
-            !showQualityDialog &&
-            !showInfoDialog
-        ) {
+        LaunchedEffect(Unit) {
             delay(3_000)
             showCtrl = false
         }
@@ -193,7 +160,7 @@ internal fun LivePlayerPane(
             modifier = Modifier
                 .fillMaxSize()
                 .clickable(
-                    interactionSource = tapSrc,
+                    interactionSource = null,
                     indication = null
                 ) {
                     showCtrl = !showCtrl
@@ -208,56 +175,26 @@ internal fun LivePlayerPane(
         )
 
         if (showCtrl) {
-            IconButton(
-                onClick = {
-                    showCtrl = true
+            PlayerTopControls(isFullscreen = isFull) {
+                PlayerDanmakuButton(danmakuOn, isFull, Modifier.align(Alignment.TopEnd)) {
                     onToggleDanmaku(!danmakuOn)
-                },
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 12.dp, end = 20.dp)
-                    .size(40.dp)
-            ) {
-                Icon(
-                    imageVector = if (danmakuOn) {
-                        MaterialSymbols.Outlined.Subtitles
-                    } else {
-                        MaterialSymbols.Outlined.Subtitles_off
-                    },
-                    contentDescription = if (danmakuOn) "关闭弹幕" else "开启弹幕",
-                    tint = Color.White
-                )
+                }
             }
 
             PlayerBottomControls(
                 isPlaying = showPause,
-                playContentDescription = if (showPause) "暂停" else "播放",
-                timeText = "",
-                progressValue = 0f,
-                progressEnabled = false,
-                showProgress = false,
                 isFullscreen = isFull,
                 fullscreenContentDescription = if (isFull) "退出全屏" else "全屏",
-                onTogglePlay = {
-                    showCtrl = true
-                    onTogglePlay()
-                },
-                playEnabled = playbackState.playbackSource != null,
-                onToggleFullscreen = {
-                    showCtrl = true
-                    onToggleFull()
-                },
-                onProgressChange = {},
-                onProgressChangeFinished = {},
-                modifier = Modifier
-                    .align(Alignment.BottomCenter),
+                onTogglePlay = onTogglePlay,
+                playEnabled = source != null,
+                onToggleFullscreen = onToggleFull,
+                modifier = Modifier.align(Alignment.BottomCenter),
                 optionActions = {
                     PlayerControlTextButton(
                         label = "画质",
-                        text = qualityText,
-                        enabled = (playbackState.playbackSource?.qualityOptions?.size ?: 0) > 1,
+                        text = source?.currentDescription?.takeIf(String::isNotBlank) ?: "画质",
+                        enabled = (source?.qualityOptions?.size ?: 0) > 1,
                         onClick = {
-                            showCtrl = true
                             showQualityDialog = true
                             showInfoDialog = false
                         }
@@ -265,7 +202,6 @@ internal fun LivePlayerPane(
                     PlayerControlTextButton(
                         text = "信息",
                         onClick = {
-                            showCtrl = true
                             showInfoDialog = true
                             showQualityDialog = false
                         }
@@ -274,27 +210,33 @@ internal fun LivePlayerPane(
             )
         }
 
-        if (showInfoDialog && useSidebar) {
+        if (showInfoDialog) {
             LivePlaybackInfoDialog(
                 state = playbackState,
                 onDismiss = { showInfoDialog = false },
-                embedded = true
+                embedded = isFull
             )
         }
 
-        if (showQualityDialog && useSidebar && qualityOptions != null) {
+        if (showQualityDialog && source != null) {
+            val qualityOptions = remember(source.qualityOptions, source.currentQn) {
+                source.qualityOptions.map { option ->
+                    PlaybackOption(
+                        id = option.qn.toString(),
+                        label = option.description,
+                        selected = option.qn == source.currentQn
+                    )
+                }
+            }
             PlaybackOptionSidebar(
-                embedded = true,
+                embedded = isFull,
                 title = "选择画质",
                 options = qualityOptions,
                 onDismiss = { showQualityDialog = false },
                 onSelect = { quality ->
                     onSwitchQuality(quality.toInt())
                     showQualityDialog = false
-                },
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .fillMaxSize()
+                }
             )
         }
 
@@ -318,25 +260,6 @@ internal fun LivePlayerPane(
                 )
             }
         }
-    }
-
-    if (showQualityDialog && !useSidebar && qualityOptions != null) {
-        PlaybackOptionBottomSheet(
-            title = "选择画质",
-            options = qualityOptions,
-            onDismiss = { showQualityDialog = false },
-            onSelect = { quality ->
-                onSwitchQuality(quality.toInt())
-                showQualityDialog = false
-            }
-        )
-    }
-
-    if (showInfoDialog && !useSidebar) {
-        LivePlaybackInfoDialog(
-            state = playbackState,
-            onDismiss = { showInfoDialog = false }
-        )
     }
 }
 
@@ -384,7 +307,7 @@ private fun LiveDanmakuEffect(
 private fun LivePlaybackInfoDialog(
     state: LivePlaybackViewState,
     onDismiss: () -> Unit,
-    embedded: Boolean = false
+    embedded: Boolean
 ) {
     PlaybackSidePanel(title = "播放信息", onDismiss = onDismiss, embedded = embedded) {
             Text(
