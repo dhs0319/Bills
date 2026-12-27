@@ -337,9 +337,14 @@ class SpaceViewModel @Inject constructor(
         request("加载动态失败", { message ->
             state.update { it.copy(dynamics = feed.copy(loading = false, error = message)) }
         }) {
-            val page = dynamicRepo.fetchSpace(mid, cursor.page, cursor.historyOffset)
-            cursor = page.cursor
-            val dynamics = dynamicPages.accept(page.items, page.hasMore)
+            val dynamics = dynamicPages.loadNext {
+                val page = dynamicRepo.fetchSpace(mid, cursor.page, cursor.historyOffset)
+                currentCoroutineContext().ensureActive()
+                val offset = page.cursor.historyOffset
+                val advanced = offset.isNotBlank() && offset != cursor.historyOffset
+                cursor = page.cursor
+                dynamicPages.accept(page.items, page.hasMore, continueOnEmpty = advanced)
+            }
             state.update { it.copy(dynamics = dynamics) }
         }
     }

@@ -5,6 +5,18 @@ import org.junit.Test
 
 class BiliImageUrlTest {
     @Test
+    fun singlePostImageKeepsAspectRatioAndOriginalPreview() {
+        val url = "https://i0.hdslb.com/bfs/new_dyn/photo.jpg"
+        val thumb = gridThumbnailUrl("$url@800w_800h_1e_1c_70q.webp?v=2", 361, square = false)
+        assertEquals("$url@480w_15q.webp?v=2", thumb)
+        assertEquals("$url?v=2", originImageUrl(thumb))
+        assertEquals("$url@1280w_15q.webp", gridThumbnailUrl(url, 1080, square = false))
+        for (image in listOf("$url.gif", "https://example.org/photo.png")) {
+            assertEquals(thumbnailUrl(image), gridThumbnailUrl(image, 480, square = false))
+        }
+    }
+
+    @Test
     fun squareThumbnailsRoundUpReplaceOldCropAndKeepQuery() {
         val url = "http://i0.hdslb.com/bfs/new_dyn/photo.jpg@800w_70q.webp?token=abc"
         val expected = "https://i0.hdslb.com/bfs/new_dyn/photo.jpg@360w_360h_1e_1c_15q.webp?token=abc"

@@ -2,12 +2,10 @@ package com.dhs0319.bills.feature.dynamic
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.dhs0319.bills.core.common.log.Logger
 import com.dhs0319.bills.core.auth.AuthRepository
+import com.dhs0319.bills.core.common.log.Logger
 import com.dhs0319.bills.core.dynamic.DynamicRepository
 import com.dhs0319.bills.core.history.WatchLaterRepository
-import com.dhs0319.bills.core.model.DynamicCursor
-import com.dhs0319.bills.core.model.DynamicItem
 import com.dhs0319.bills.core.model.DynamicRefresh
 import com.dhs0319.bills.core.model.DynamicUpItem
 import com.dhs0319.bills.core.model.DynamicUpList
@@ -16,6 +14,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,12 +29,7 @@ class DynamicViewModel @Inject constructor(
     private val spaceRepo: SpaceRepository
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(
-        DynamicUiState(
-            currentMid = authRepo.currentMidFlow.value,
-            isLoggedIn = authRepo.currentMidFlow.value > 0
-        )
-    )
+    private val _uiState = MutableStateFlow(DynamicUiState(currentMid = authRepo.currentMidFlow.value))
     val uiState: StateFlow<DynamicUiState> = _uiState.asStateFlow()
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
@@ -43,6 +37,9 @@ class DynamicViewModel @Inject constructor(
     private val unfollowingMids = mutableSetOf<Long>()
     private val visitedUpMids = mutableSetOf<Long>()
     private val pendingUpVisits = mutableMapOf<Long, PendingUpVisit>()
+    private var pages: DynamicPages? = null
+    private var feedJob: Job? = null
+    private var needsUpListRefresh = false
     private var upListRefreshJob: Job? = null
     private var upListRequestId = 0L
     private var authVersion = 0L
@@ -52,11 +49,14 @@ class DynamicViewModel @Inject constructor(
             authRepo.sessionMids.collect { mid ->
                 authVersion += 1L
                 _actionMessage.value = null
+                feedJob?.cancel()
+                pages = if (mid > 0L) DynamicPages(repo::fetchAll) else null
+                needsUpListRefresh = false
                 upListRefreshJob?.cancel()
                 pendingUpVisits.values.forEach { it.job?.cancel() }
                 pendingUpVisits.clear()
                 visitedUpMids.clear()
-                _uiState.value = DynamicUiState(currentMid = mid, isLoggedIn = mid > 0L)
+                _uiState.value = DynamicUiState(currentMid = mid)
                 if (mid > 0L) refresh()
             }
         }
@@ -66,23 +66,24 @@ class DynamicViewModel @Inject constructor(
         val state = _uiState.value
         if (!state.isLoggedIn) return
         val upList = state.upList ?: return
-        val item = upList.items.firstOrNull { it.uid == mid && it.hasUpdate } ?: return
+        val index = upList.items.indexOfFirst { it.uid == mid && it.hasUpdate }
+        if (index < 0) return
+        val item = upList.items[index]
         upListRequestId++
+        needsUpListRefresh = true
         visitedUpMids.add(mid)
-        _uiState.update {
-            it.copy(upList = it.upList?.copy(items = it.upList.items.map { up ->
-                if (up.uid == mid) up.copy(hasUpdate = false) else up
-            }))
-        }
+        val updated = upList.items.toMutableList()
+        updated[index] = item.copy(hasUpdate = false)
+        _uiState.value = state.copy(upList = upList.copy(items = updated))
         val visit = PendingUpVisit(item, upList.footprint)
         pendingUpVisits[mid] = visit
         syncUpVisit(visit, authVersion)
     }
 
     fun refreshVisitedUps() {
-        if (!_uiState.value.isLoggedIn ||
-            (visitedUpMids.isEmpty() && pendingUpVisits.isEmpty()) ||
-            upListRefreshJob?.isActive == true
+        val state = _uiState.value
+        if (!state.isLoggedIn || state.loading == DynamicRefresh.NEW || upListRefreshJob?.isActive == true ||
+            (!needsUpListRefresh && pendingUpVisits.isEmpty())
         ) return
         val version = authVersion
         val visits = pendingUpVisits.values.toList()
@@ -126,45 +127,25 @@ class DynamicViewModel @Inject constructor(
     }
 
     private fun DynamicUpList.withVisitedBadges(): DynamicUpList {
-        // Keep the local dismissal until the server confirms the previous update is read.
-        items.filter { !it.hasUpdate && it.uid !in pendingUpVisits }
-            .forEach { visitedUpMids.remove(it.uid) }
-        return copy(items = items.map { item ->
-            if (item.uid in visitedUpMids) item.copy(hasUpdate = false) else item
-        })
+        needsUpListRefresh = false
+        if (visitedUpMids.isEmpty()) return this
+        // 服务端确认已读前维持本地角标，仅在需要覆盖角标时复制一次列表。
+        var updated: MutableList<DynamicUpItem>? = null
+        items.forEachIndexed { index, item ->
+            if (item.uid !in visitedUpMids) return@forEachIndexed
+            if (item.hasUpdate) {
+                val list = updated ?: items.toMutableList().also { updated = it }
+                list[index] = item.copy(hasUpdate = false)
+            } else if (item.uid !in pendingUpVisits) {
+                visitedUpMids.remove(item.uid)
+            }
+        }
+        return updated?.let { copy(items = it) } ?: this
     }
 
-    fun refresh() {
-        val state = _uiState.value
-        if (!state.isLoggedIn || state.isLoading || state.isRefreshing || state.isLoadingMore) return
-        val hasItems = state.items.isNotEmpty()
-        _uiState.update {
-            it.copy(
-                isLoading = !hasItems,
-                isRefreshing = hasItems,
-                isLoadingMore = false,
-                errorMessage = null,
-                loadMoreError = null
-            )
-        }
-        viewModelScope.launch {
-            load(refresh = DynamicRefresh.NEW, reset = true)
-        }
-    }
+    fun refresh() = load(DynamicRefresh.NEW)
 
-    fun loadMore() {
-        val state = _uiState.value
-        if (!state.canLoadMore) return
-        _uiState.update {
-            it.copy(
-                isLoadingMore = true,
-                loadMoreError = null
-            )
-        }
-        viewModelScope.launch {
-            load(refresh = DynamicRefresh.HISTORY, reset = false)
-        }
-    }
+    fun loadMore() = load(DynamicRefresh.HISTORY)
 
     fun addToWatchLater(aid: Long) {
         if (aid <= 0L || !_uiState.value.isLoggedIn || !addingToWatchLater.add(aid)) return
@@ -216,78 +197,54 @@ class DynamicViewModel @Inject constructor(
         _actionMessage.value = null
     }
 
-    private suspend fun load(
-        refresh: DynamicRefresh,
-        reset: Boolean
-    ) {
+    private fun load(refresh: DynamicRefresh) {
+        val activePages = pages ?: return
         val state = _uiState.value
+        val reset = refresh == DynamicRefresh.NEW
+        if (state.loading == DynamicRefresh.NEW || (!reset && !state.canLoadMore)) return
         val version = authVersion
-        val requestId = ++upListRequestId
-        try {
-            val page = repo.fetchAll(
-                cursor = if (reset) DEFAULT_CURSOR else state.cursor,
-                refresh = refresh
-            )
-            if (version != authVersion) return
-            val upList = if (requestId == upListRequestId) {
-                page.upList?.withVisitedBadges()
-            } else {
-                null
-            }
-            _uiState.update {
-                if (version != authVersion || !it.isLoggedIn) return@update it
-                it.copy(
-                    upList = upList ?: it.upList,
-                    items = if (reset) page.items else it.items.mergePage(page.items),
-                    cursor = page.cursor,
-                    isLoading = false,
-                    isRefreshing = false,
-                    isLoadingMore = false,
-                    hasMore = page.hasMore,
-                    errorMessage = null,
-                    loadMoreError = null
-                )
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (version != authVersion) return
-            Logger.e(TAG, e) { "加载动态失败" }
-            _uiState.update {
-                if (!it.isLoggedIn) return@update it
-                val msg = e.message ?: if (reset) "加载动态失败" else "加载更多动态失败"
-                if (reset) {
+        if (reset) {
+            feedJob?.cancel()
+            upListRefreshJob?.cancel()
+            upListRequestId++
+        }
+        val requestId = upListRequestId
+        _uiState.value = state.copy(loading = refresh, errorMessage = null, loadMoreError = null)
+        feedJob = viewModelScope.launch {
+            try {
+                val page = activePages.load(refresh)
+                if (version != authVersion) return@launch
+                val previousSize = if (reset) 0 else state.items.size
+                if (page.hasMore && page.items.size == previousSize) {
+                    loadFailed(reset, NO_NEW_ITEMS)
+                    return@launch
+                }
+                val upList = if (requestId == upListRequestId) {
+                    page.upList?.withVisitedBadges()
+                } else null
+                _uiState.update {
                     it.copy(
-                        isLoading = false,
-                        isRefreshing = false,
-                        isLoadingMore = false,
-                        errorMessage = msg
-                    )
-                } else {
-                    it.copy(
-                        isLoading = false,
-                        isRefreshing = false,
-                        isLoadingMore = false,
-                        loadMoreError = msg
+                        upList = upList ?: it.upList,
+                        items = page.items,
+                        loading = null,
+                        hasMore = page.hasMore
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ensureActive()
+                if (version != authVersion) return@launch
+                Logger.e(TAG, e) { "加载动态失败" }
+                loadFailed(reset, e.message ?: if (reset) "加载动态失败" else "加载更多动态失败")
             }
         }
     }
 
-    private fun List<DynamicItem>.mergePage(
-        incoming: List<DynamicItem>
-    ): List<DynamicItem> {
-        if (isEmpty()) return incoming
-        if (incoming.isEmpty()) return this
-        val seen = HashSet<String>(size + incoming.size)
-        return buildList(size + incoming.size) {
-            for (item in this@mergePage) {
-                if (seen.add(item.id)) add(item)
-            }
-            for (item in incoming) {
-                if (seen.add(item.id)) add(item)
-            }
+    private fun loadFailed(reset: Boolean, message: String) {
+        _uiState.update {
+            if (reset) it.copy(loading = null, errorMessage = message)
+            else it.copy(loading = null, loadMoreError = message)
         }
     }
 
@@ -299,6 +256,6 @@ class DynamicViewModel @Inject constructor(
 
     private companion object {
         const val TAG = "DynamicViewModel"
-        val DEFAULT_CURSOR = DynamicCursor()
+        const val NO_NEW_ITEMS = "暂未获取到新动态，请点击重试"
     }
 }

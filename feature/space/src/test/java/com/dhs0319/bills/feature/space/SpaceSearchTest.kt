@@ -92,6 +92,30 @@ class SpaceSearchTest {
         assertEquals(SpaceFeed(listOf(video(1))), vm.uiState.value.videos)
     }
 
+    @Test fun dynamicSearchLimitsEmptyPagesAndRetriesAtTheFailedPage() = runTest {
+        val pages = mutableListOf<Int>()
+        val vm = SpaceSearchViewModel(saved, { 0 }, { _, _, _ -> error("意外的投稿请求") }, { _, _, page ->
+            pages += page
+            if (pages.size == 4) error("加载失败")
+            SpaceListPage(emptyList(), page < 4)
+        })
+        vm.submit("相机", DYNAMICS)
+        runCurrent()
+        assertNotNull(vm.uiState.value.dynamics!!.error)
+        assertFalse(vm.uiState.value.dynamics!!.canAutoLoad)
+        vm.ensureLoaded(DYNAMICS)
+        runCurrent()
+        assertEquals(listOf(1, 2, 3), pages)
+        vm.load(DYNAMICS)
+        runCurrent()
+        assertNotNull(vm.uiState.value.dynamics!!.error)
+        vm.load(DYNAMICS)
+        runCurrent()
+        assertEquals(listOf(1, 2, 3, 4, 4), pages)
+        assertNull(vm.uiState.value.dynamics!!.error)
+        assertFalse(vm.uiState.value.dynamics!!.hasMore)
+    }
+
     @Test fun repeatedLoadWhilePageIsInFlightDoesNotDuplicateRequest() = runTest {
         val pending = CompletableDeferred<SpaceListPage<SpaceVideo>>()
         var requests = 0

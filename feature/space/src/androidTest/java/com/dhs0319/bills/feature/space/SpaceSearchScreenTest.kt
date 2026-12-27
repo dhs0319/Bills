@@ -47,7 +47,12 @@ class SpaceSearchScreenTest {
                         state.value = if (text.isEmpty()) SpaceSearchState()
                             else SpaceSearchState(text, videos = SpaceFeed(listOf(video)))
                     },
-                    onLoad = {}
+                    onEnsureLoaded = { tab ->
+                        if (tab == SpaceSearchTab.DYNAMICS && state.value.dynamics == null) {
+                            state.value = state.value.copy(dynamics = SpaceFeed(listOf(post)))
+                        }
+                    },
+                    onLoad = { error("切换标签不应触发追加或重试") }
                 )
             }
         }

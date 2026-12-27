@@ -62,6 +62,8 @@ import com.dhs0319.bills.core.model.SpaceCategory
 import com.dhs0319.bills.core.model.SpacePlaylist
 import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.VideoTarget
+import com.dhs0319.bills.feature.dynamic.card.dynamicCards
+import com.dhs0319.bills.feature.dynamic.card.dynamicGridLayout
 import com.dhs0319.bills.feature.space.header.AvatarOverlap
 import com.dhs0319.bills.feature.space.header.BannerGap
 import com.dhs0319.bills.feature.space.header.SpaceBanner
@@ -152,7 +154,7 @@ internal fun SpaceContent(
     val header = state.header
     val animateProfile = remember { header == null }
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        val layout = spaceGridLayout(maxWidth, side)
+        val layout = dynamicGridLayout(maxWidth, side)
         val wide = layout.wide
         val columns = layout.columns
         val edge = layout.edge

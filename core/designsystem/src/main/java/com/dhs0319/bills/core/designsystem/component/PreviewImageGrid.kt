@@ -77,7 +77,8 @@ fun PreviewImageGrid(
     images: List<PreviewImage>,
     modifier: Modifier = Modifier,
     singleImageWidthFraction: Float = 0.72f,
-    imageShape: Shape = MaterialTheme.shapes.large
+    imageShape: Shape = MaterialTheme.shapes.large,
+    singleImageVariant: BiliImageVariant = BiliImageVariant.PreviewThumb
 ) {
     if (images.isEmpty()) return
 
@@ -98,6 +99,7 @@ fun PreviewImageGrid(
                     PreviewGridItem(
                         image = images[index],
                         single = images.size == 1,
+                        singleImageVariant = singleImageVariant,
                         shape = imageShape,
                         onClick = { previewIdx = index },
                         modifier = if (images.size == 1) {
@@ -129,6 +131,7 @@ fun PreviewImageGrid(
 private fun PreviewGridItem(
     image: PreviewImage,
     single: Boolean,
+    singleImageVariant: BiliImageVariant,
     shape: Shape,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -142,7 +145,7 @@ private fun PreviewGridItem(
             .clip(shape)
             .clickable(onClick = onClick),
         contentScale = ContentScale.Crop,
-        variant = if (single) BiliImageVariant.PreviewThumb else BiliImageVariant.GridThumb
+        variant = if (single) singleImageVariant else BiliImageVariant.GridThumb
     )
 }
 

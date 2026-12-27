@@ -46,6 +46,8 @@ import com.dhs0319.bills.core.designsystem.icon.MirroredSymbols
 import com.dhs0319.bills.core.model.LiveRoute
 import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.VideoTarget
+import com.dhs0319.bills.feature.dynamic.card.dynamicCards
+import com.dhs0319.bills.feature.dynamic.card.dynamicGridLayout
 
 private val searchTabs = SpaceSearchTab.entries.map { it.label }
 
@@ -61,7 +63,7 @@ internal fun SpaceSearchScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     SpaceSearchContent(
         viewModel.host, state, onBack, onOpenVideo, onOpenDynamic, onOpenLive, onOpenSpace,
-        viewModel::submit, viewModel::load
+        viewModel::submit, viewModel::ensureLoaded, viewModel::load
     )
 }
 
@@ -75,6 +77,7 @@ internal fun SpaceSearchContent(
     onOpenLive: (LiveRoute) -> Unit,
     onOpenSpace: (SpaceRoute) -> Unit,
     onSubmit: (String, SpaceSearchTab) -> Unit,
+    onEnsureLoaded: (SpaceSearchTab) -> Unit,
     onLoad: (SpaceSearchTab) -> Unit
 ) {
     val pager = rememberPagerState { searchTabs.size }
@@ -84,13 +87,13 @@ internal fun SpaceSearchContent(
         if (state.query.isBlank()) return@Column
 
         LaunchedEffect(selected, state.query) {
-            onLoad(selected)
+            onEnsureLoaded(selected)
         }
         val safe = WindowInsets.safeDrawing.asPaddingValues()
         val direction = LocalLayoutDirection.current
         val side = maxOf(safe.calculateLeftPadding(direction), safe.calculateRightPadding(direction))
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-            val layout = spaceGridLayout(maxWidth, side)
+            val layout = dynamicGridLayout(maxWidth, side)
             val videos = key(state.query) { rememberLazyStaggeredGridState() }
             val dynamics = key(state.query) { rememberLazyStaggeredGridState() }
             Column(Modifier.fillMaxSize()) {

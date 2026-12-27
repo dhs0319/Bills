@@ -33,6 +33,7 @@ enum class BiliImageVariant(
     PlayerCover,
     PreviewThumb,
     GridThumb,
+    PostThumb,
     Banner,
     Original(original = true)
 }
@@ -40,7 +41,7 @@ enum class BiliImageVariant(
 private data class PlayerCoverImage(val url: String)
 
 // Re-resolve the cover when the window width changes during rotation or resizing.
-private data class CardCoverImage(val url: String, val windowWidthDp: Int, val square: Boolean)
+private data class CardCoverImage(val url: String, val windowWidthDp: Int, val variant: BiliImageVariant)
 
 fun ComponentRegistry.Builder.addPlayerCoverMapper() {
     add(Mapper<PlayerCoverImage, String> { cover, options ->
@@ -51,8 +52,11 @@ fun ComponentRegistry.Builder.addPlayerCoverMapper() {
 fun ComponentRegistry.Builder.addCardCoverMapper() {
     add(Mapper<CardCoverImage, String> { cover, options ->
         val width = options.size.width.pxOrElse { 0 }
-        if (cover.square) gridThumbnailUrl(cover.url, width)
-        else coverThumbnailUrl(cover.url, width, options.size.height.pxOrElse { 0 })
+        when (cover.variant) {
+            BiliImageVariant.GridThumb -> gridThumbnailUrl(cover.url, width)
+            BiliImageVariant.PostThumb -> gridThumbnailUrl(cover.url, width, square = false)
+            else -> coverThumbnailUrl(cover.url, width, options.size.height.pxOrElse { 0 })
+        }
     })
 }
 
@@ -64,13 +68,14 @@ fun rememberBiliImageRequest(
 ): ImageRequest? {
     if (url.isNullOrBlank()) return null
     val context = LocalContext.current
-    val sized = variant == BiliImageVariant.CardCover || variant == BiliImageVariant.GridThumb
+    val sized = variant == BiliImageVariant.CardCover || variant == BiliImageVariant.GridThumb ||
+        variant == BiliImageVariant.PostThumb
     val windowWidthDp = if (sized) LocalConfiguration.current.screenWidthDp else 0
     return remember(context, url, variant, windowWidthDp, crossfade) {
         val data = when {
             variant.original -> originImageUrl(url)
             variant == BiliImageVariant.Avatar -> avatarThumbnailUrl(url)
-            sized -> CardCoverImage(url, windowWidthDp, square = variant == BiliImageVariant.GridThumb)
+            sized -> CardCoverImage(url, windowWidthDp, variant)
             variant == BiliImageVariant.PlayerCover -> PlayerCoverImage(url)
             else -> thumbnailUrl(url, variant.q)
         }

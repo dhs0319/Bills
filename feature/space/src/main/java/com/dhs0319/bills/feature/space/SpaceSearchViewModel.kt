@@ -115,7 +115,13 @@ internal class SpaceSearchViewModel internal constructor(
             publish(feed.copy(loading = true, error = null))
             job = viewModelScope.launch {
                 val result = try {
-                    search(host.mid, query, nextPage)
+                    pages.loadNext {
+                        val page = search(host.mid, query, nextPage)
+                        currentCoroutineContext().ensureActive()
+                        if (account != viewer()) return@launch
+                        nextPage++
+                        pages.accept(page.items, page.hasMore, continueOnEmpty = tab == SpaceSearchTab.DYNAMICS)
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -123,10 +129,7 @@ internal class SpaceSearchViewModel internal constructor(
                     if (account == viewer()) publish(feed.copy(error = "搜索${tab.label}失败，请重试"))
                     return@launch
                 }
-                currentCoroutineContext().ensureActive()
-                if (account != viewer()) return@launch
-                nextPage++
-                publish(pages.accept(result.items, result.hasMore))
+                publish(result)
             }
         }
     }

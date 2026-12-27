@@ -45,14 +45,15 @@ fun coverThumbnailUrl(
     }
 }
 
-// Multi-image posts always use square cells. Bucket sizes to share cache entries across layouts.
-fun gridThumbnailUrl(src: String, sidePx: Int): String? {
+// 多图使用方形裁剪，单图仅限制宽度，保留原始比例。
+fun gridThumbnailUrl(src: String, sidePx: Int, square: Boolean = true): String? {
     val side = when (sidePx) {
         in 1..240 -> 240
         in 241..360 -> 360
         in 361..480 -> 480
         in 481..640 -> 640
         in 641..960 -> 960
+        in 961..1280 -> if (square) return thumbnailUrl(src) else 1280
         else -> return thumbnailUrl(src)
     }
     val url = src.httpsImageUrl()
@@ -62,7 +63,8 @@ fun gridThumbnailUrl(src: String, sidePx: Int): String? {
     return url.replaceImageBody { body ->
         val original = body.substringBefore('@')
         if (original.endsWith(".gif", ignoreCase = true)) return thumbnailUrl(src)
-        "$original@${side}w_${side}h_1e_1c_${BILI_IMAGE_DEFAULT_Q}q.webp"
+        if (square) "$original@${side}w_${side}h_1e_1c_${BILI_IMAGE_DEFAULT_Q}q.webp"
+        else "$original@${side}w_${BILI_IMAGE_DEFAULT_Q}q.webp"
     }
 }
 

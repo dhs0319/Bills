@@ -28,7 +28,23 @@ class DynamicMentionsTest {
         val item = DynamicItem.newBuilder().addModules(Module.newBuilder().setModuleDesc(desc))
             .setExtend(Extend.newBuilder().setDescTextOpus(paragraph)).build()
         assertEquals(listOf(CommentUser(11, "用户A"), CommentUser(22, "用户B"), CommentUser(0, "用户C")),
-            item.mentionedUsers())
+            DynamicTextExtras(item, forSpace = true).mentions)
+    }
+
+    @Test fun bodyEmotesTakePriorityAndExtendedMentionsRemainAvailableOnlyInSpace() {
+        fun emote(name: String) = Description.newBuilder().setType(DescType.desc_type_emoji)
+            .setText(name).setIconUrl("https://example.com/emote.png")
+        val extend = Extend.newBuilder().addDesc(emote("[备用]"))
+            .addDesc(Description.newBuilder().setType(DescType.desc_type_aite).setText("@作者").setRid("42"))
+        val item = DynamicItem.newBuilder().setExtend(extend).addModules(
+            Module.newBuilder().setModuleDesc(ModuleDesc.newBuilder().addDesc(emote("[正文]")).addDesc(emote("[正文]")))
+        ).build()
+        val extras = DynamicTextExtras(item, forSpace = true)
+        assertEquals(listOf("[正文]"), extras.emotes.map { it.text })
+        assertEquals(listOf(CommentUser(42, "作者")), extras.mentions)
+        val fallback = DynamicTextExtras(item.toBuilder().clearModules().build(), forSpace = false)
+        assertEquals(listOf("[备用]"), fallback.emotes.map { it.text })
+        assertEquals(emptyList<CommentUser>(), fallback.mentions)
     }
 
     @Test fun originalAuthorMentionsBelongOnlyToTheForwardedText() {
@@ -36,7 +52,8 @@ class DynamicMentionsTest {
             Description.newBuilder().setType(DescType.desc_type_aite).setText("@作者").setRid("123")
         ).build()
         val item = DynamicItem.newBuilder().setExtend(extended).build()
-        assertEquals(emptyList<CommentUser>(), item.mentionedUsers())
-        assertEquals(listOf(CommentUser(123, "作者")), DynamicItem.getDefaultInstance().mentionedUsers(extended.origDescList))
+        assertEquals(emptyList<CommentUser>(), DynamicTextExtras(item, forSpace = true).mentions)
+        val origin = DynamicTextExtras(DynamicItem.getDefaultInstance(), forSpace = true, original = extended.origDescList)
+        assertEquals(listOf(CommentUser(123, "作者")), origin.mentions)
     }
 }
