@@ -17,14 +17,14 @@ fun selectPlaybackCdn(
 ): PlaybackCdn? {
     val dash = stream as? PlaybackStream.Dash ?: return null
     val videoUrls = mergePlaybackUrls(dash.videoUrl, dash.videoBackupUrls)
-    if (videoUrls.isEmpty()) return null
-    // TODO: 音视频线路目前各自按 mode 独立选择，后续再评估是否需要统一 host
+    val videoUrl = selectPlaybackUrl(videoUrls, mode) ?: return null
+    val audioUrls = if (audio == null) emptyList() else mergePlaybackUrls(audio.url, audio.backupUrls)
+    // 自定义线路可能改写主机名，故障回退仍需保留原始地址。
     return PlaybackCdn(
-        videoUrl = selectPlaybackUrl(videoUrls, mode) ?: return null,
-        audioUrl = selectPlaybackUrl(
-            urls = mergePlaybackUrls(audio?.url, audio?.backupUrls.orEmpty()),
-            mode = mode
-        )
+        videoUrl = videoUrl,
+        audioUrl = selectPlaybackUrl(audioUrls, mode),
+        videoCandidates = videoUrls,
+        audioCandidates = audioUrls
     )
 }
 
@@ -121,8 +121,12 @@ private fun parseQueryParams(rawQuery: String?): Map<String, String> {
         .toMap()
 }
 
-private fun mergePlaybackUrls(primaryUrl: String?, backupUrls: List<String>): List<String> {
-    return (listOfNotNull(primaryUrl) + backupUrls)
-        .filter(String::isNotBlank)
-        .distinct()
+private fun mergePlaybackUrls(primaryUrl: String, backupUrls: List<String>): List<String> {
+    if (backupUrls.isEmpty()) return if (primaryUrl.isBlank()) emptyList() else listOf(primaryUrl)
+    return buildList(backupUrls.size + 1) {
+        if (primaryUrl.isNotBlank()) add(primaryUrl)
+        for (url in backupUrls) {
+            if (url.isNotBlank() && url !in this) add(url)
+        }
+    }
 }

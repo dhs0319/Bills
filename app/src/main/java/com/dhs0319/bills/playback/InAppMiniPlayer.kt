@@ -175,7 +175,7 @@ private fun MiniPlayerTopControls(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = PlayerControlDefaults.HorizontalPadding, vertical = 2.dp),
-        horizontalArrangement = PlayerControlDefaults.actionArrangement(isFullscreen = false),
+        horizontalArrangement = PlayerControlDefaults.ActionArrangement,
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (isLive) LiveBadge()

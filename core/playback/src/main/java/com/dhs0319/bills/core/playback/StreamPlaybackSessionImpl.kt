@@ -209,10 +209,11 @@ class StreamPlaybackSessionImpl @Inject constructor(
                 currentVideoCdnMode = mode
                 if (_currentTarget.value !is StreamPlaybackTarget.Video) return@collect
                 val state = vodSession.value
-                if (state.playbackSource == null || state.currentStream == null) return@collect
+                val source = state.playbackSource ?: return@collect
+                val stream = state.currentStream ?: return@collect
                 // Changing the video CDN from settings must not switch an audio mini player back to video.
                 if (videoAudioHandoff != null || state.openingAudioOnly) return@collect
-                applyVideoSelection(state)
+                applyVideoSelection(stream, state.currentAudio, source.durationMs)
             }
         }
     }
@@ -448,18 +449,15 @@ class StreamPlaybackSessionImpl @Inject constructor(
     override fun switchVideoQuality(quality: Int) {
         if (_currentTarget.value !is StreamPlaybackTarget.Video) return
         val state = vodSession.value
+        if (videoAudioHandoff != null || state.openingAudioOnly) return
+        // 切换途中重新选择原画质，仍需取消未完成的请求。
+        if (state.currentStream?.quality == quality && pendingVideoSource == null &&
+            playerEngine.currentSource.value != null && playerEngine.playbackState.value.errorMessage == null
+        ) return
         val source = state.playbackSource ?: return
         val stream = source.streams.firstOrNull { it.quality == quality } ?: return
-        val audio = selectAudio(stream, source.audios, state.currentAudio?.id ?: 0)
-        applyVideoSelection(state = state.copy(currentStream = stream, currentAudio = audio))
-    }
-
-    override fun switchVideoAudio(audioId: Int) {
-        if (_currentTarget.value !is StreamPlaybackTarget.Video) return
-        val state = vodSession.value
-        val source = state.playbackSource ?: return
-        val audio = source.audios.firstOrNull { it.id == audioId } ?: return
-        applyVideoSelection(state = state.copy(currentAudio = audio))
+        val audio = selectVideoAudio(stream, source.audios, state.preferredAudioId)
+        applyVideoSelection(stream, audio, source.durationMs)
     }
 
     override suspend fun switchVideoToAudioOnly(): Boolean {
@@ -703,7 +701,8 @@ class StreamPlaybackSessionImpl @Inject constructor(
 
                 val stream = source.streams.firstOrNull { it.quality == preferredQualityValue }
                     ?: source.streams.firstOrNull()
-                val audio = selectAudio(stream, source.audios, preferredAudioId)
+                    ?: throw NoPlayableStreamException("暂无可用播放流")
+                val audio = selectVideoAudio(stream, source.audios, preferredAudioId)
                 val cdnMode = playerSettings.videoCdnMode.first()
                 currentVideoCdnMode = cdnMode
                 val engineSource = buildVideoEngineSource(
@@ -727,6 +726,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
                     playbackSource = source,
                     currentStream = stream,
                     currentAudio = audio,
+                    preferredAudioId = preferredAudioId,
                     error = null
                 )
                 val videoMetadata = playbackState.toMediaMetadata()
@@ -920,16 +920,13 @@ class StreamPlaybackSessionImpl @Inject constructor(
     )
 
     private fun applyVideoSelection(
-        state: PlayerSessionState
+        stream: PlaybackStream,
+        audio: PlaybackAudio?,
+        durationMs: Long
     ) {
-        val source = buildVideoEngineSource(
-            stream = state.currentStream,
-            audio = state.currentAudio,
-            cdnMode = currentVideoCdnMode,
-            durationMs = state.playbackSource?.durationMs
-        ) ?: return
-        if (source == pendingVideoSource && selectionJob?.isActive == true) return
         val loadScope = videoLoadScope ?: return
+        val source = buildVideoEngineSource(stream, audio, currentVideoCdnMode, durationMs) ?: return
+        if (source == pendingVideoSource && selectionJob?.isActive == true) return
         selectionJob?.cancel()
         val generation = ++selectionGeneration
         pendingVideoSource = source
@@ -939,11 +936,11 @@ class StreamPlaybackSessionImpl @Inject constructor(
                     playerEngine.setSource(source, currentPlaybackPositionMs(), currentPlayWhenReady())
                 }
                 if (generation != selectionGeneration) return@launch
-                vodSession.value = vodSession.value.copy(
-                    currentStream = state.currentStream,
-                    currentAudio = state.currentAudio
-                )
-                refreshVideoState()
+                val current = vodSession.value
+                if (current.currentStream !== stream || current.currentAudio !== audio) {
+                    vodSession.value = current.copy(currentStream = stream, currentAudio = audio)
+                    refreshVideoState()
+                }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 Logger.e(TAG, t) { "apply video selection failed msg=${t.message}" }
@@ -955,23 +952,11 @@ class StreamPlaybackSessionImpl @Inject constructor(
     }
 
     // vod: stream selection helpers
-    private fun selectAudio(
-        stream: PlaybackStream?,
-        audios: List<PlaybackAudio>,
-        preferredId: Int
-    ): PlaybackAudio? {
-        if (audios.isEmpty()) return null
-        val linkedId = (stream as? PlaybackStream.Dash)?.audioId
-        return audios.firstOrNull { it.id == preferredId && preferredId > 0 }
-            ?: audios.firstOrNull { it.id == linkedId }
-            ?: audios.firstOrNull()
-    }
-
     private fun buildVideoEngineSource(
-        stream: PlaybackStream?,
+        stream: PlaybackStream,
         audio: PlaybackAudio?,
         cdnMode: VideoCdnMode,
-        durationMs: Long?
+        durationMs: Long
     ): EngineSource? {
         return when (stream) {
             is PlaybackStream.Dash -> {
@@ -982,8 +967,8 @@ class StreamPlaybackSessionImpl @Inject constructor(
                     videoSampleMimeType = resolveVideoSampleMimeType(stream.codecId),
                     audioSampleMimeType = audio?.let { resolveAudioSampleMimeType(it.id) },
                     durationMs = durationMs,
-                    videoBackupUrls = listOf(stream.videoUrl) + stream.videoBackupUrls,
-                    audioBackupUrls = listOfNotNull(audio?.url) + audio?.backupUrls.orEmpty()
+                    videoBackupUrls = cdn.videoCandidates,
+                    audioBackupUrls = cdn.audioCandidates
                 )
             }
 
@@ -994,8 +979,6 @@ class StreamPlaybackSessionImpl @Inject constructor(
                     }
                 )
             }
-
-            null -> null
         }
     }
 
@@ -1008,8 +991,8 @@ class StreamPlaybackSessionImpl @Inject constructor(
     }
 
     private fun resolveAudioSampleMimeType(audioId: Int): String = when (audioId) {
-        30250 -> MimeTypes.AUDIO_E_AC3
-        30251 -> MimeTypes.AUDIO_FLAC
+        AUDIO_DOLBY -> MimeTypes.AUDIO_E_AC3
+        AUDIO_HI_RES -> MimeTypes.AUDIO_FLAC
         else -> MimeTypes.AUDIO_AAC
     }
 

@@ -89,7 +89,6 @@ import com.dhs0319.bills.core.model.VideoPlaybackState
 import com.dhs0319.bills.feature.video.R
 import com.dhs0319.bills.feature.video.VideoViewModel
 import com.dhs0319.bills.feature.video.formatSpeed
-import com.dhs0319.bills.feature.video.getAudioName
 import com.dhs0319.bills.feature.video.getQualityName
 import com.dhs0319.bills.core.model.playbackSpeedOptions
 import kotlinx.coroutines.delay
@@ -103,7 +102,6 @@ internal enum class PlayerVideoResizeMode {
 private enum class PlayerDialog {
     Subtitle,
     Quality,
-    Audio,
     Speed
 }
 
@@ -118,11 +116,10 @@ internal fun PlayerNavigationButtons(
     onBackClick: () -> Unit,
     onGoHome: () -> Unit,
     showHome: Boolean = true,
-    interactive: Boolean = true,
-    isFullscreen: Boolean = false
+    interactive: Boolean = true
 ) {
-    val button = Modifier.size(PlayerControlDefaults.headerButtonSize(isFullscreen))
-    val iconSize = PlayerControlDefaults.headerIconSize(isFullscreen)
+    val button = Modifier.size(PlayerControlDefaults.ButtonSize)
+    val iconSize = PlayerControlDefaults.IconSize
     if (!interactive) {
         val icon = button.wrapContentSize().size(iconSize)
         Icon(MirroredSymbols.ArrowBack, contentDescription = null, modifier = icon, tint = Color.White)
@@ -185,25 +182,6 @@ internal fun VideoPlayerPane(
                     }
                 ) { quality ->
                     viewModel.switchQuality(quality.toInt())
-                    dismissDialog()
-                }
-            }
-        }
-
-        PlayerDialog.Audio -> state.playbackSource?.let { source ->
-            val selectedAudioId = state.currentAudio?.id
-            remember(source.audios, selectedAudioId, viewModel, dismissDialog) {
-                PlayerOptionPanelState(
-                    title = "选择音频",
-                    options = source.audios.map { audio ->
-                        PlaybackOption(
-                            id = audio.id.toString(),
-                            label = getAudioName(audio.id),
-                            selected = audio.id == selectedAudioId
-                        )
-                    }
-                ) { audioId ->
-                    viewModel.switchAudio(audioId.toInt())
                     dismissDialog()
                 }
             }
@@ -299,105 +277,88 @@ internal fun VideoPlayerPane(
 
         val showPlaybackControls = showOverlay && showCtrl
         if (waiting || showPlaybackControls) {
+            val showTitle = isFull && showPlaybackControls
+            val overlay = settingsState.overlay
             PlayerTopControls(
                 isFullscreen = isFull,
-                statusBar = if (isFull && showPlaybackControls) {
-                    { FullscreenStatusBar(prefs = settingsState.overlay, viewModel = viewModel) }
-                } else null
-            ) {
-                val showTitle = isFull && showPlaybackControls
-                val titleArea = if (showTitle) Modifier.fillMaxWidth(0.5f) else Modifier
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .then(titleArea),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    PlayerNavigationButtons(
-                        onBackClick,
-                        onGoHome,
-                        showHome = !showTitle,
-                        interactive = canInteract,
-                        isFullscreen = isFull
-                    )
+                statusBar = if (showTitle && (overlay.showTime || overlay.showBattery || overlay.showNetworkSpeed)) {
+                    { FullscreenStatusBar(prefs = overlay, viewModel = viewModel) }
+                } else null,
+                navigation = {
+                    PlayerNavigationButtons(onBackClick, onGoHome, showHome = !showTitle, interactive = canInteract)
                     if (showTitle) {
-                        state.detail?.title?.takeIf(String::isNotBlank)?.let {
+                        state.detail?.title?.takeIf(String::isNotBlank)?.let { title ->
                             Text(
-                                text = it,
-                                style = MaterialTheme.typography.titleMedium,
+                                text = title,
+                                style = MaterialTheme.typography.titleSmall,
                                 color = Color.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Clip,
                                 softWrap = false,
                                 modifier = Modifier
-                                    .padding(end = 8.dp)
+                                    .padding(end = PlayerControlDefaults.HorizontalPadding)
                                     .basicMarquee(iterations = Int.MAX_VALUE)
                             )
                         }
                     }
                 }
+            ) {
                 if (showPlaybackControls) {
-                    val button = Modifier.size(PlayerControlDefaults.headerButtonSize(isFull))
-                    val icon = Modifier.size(PlayerControlDefaults.headerIconSize(isFull))
-                    Row(
-                        modifier = Modifier.align(Alignment.CenterEnd),
-                        horizontalArrangement = PlayerControlDefaults.actionArrangement(isFull),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (isFull) {
-                            val currentResizeMode = videoResizeMode
-                            val nextResizeMode = when (currentResizeMode) {
-                                PlayerVideoResizeMode.Fit -> PlayerVideoResizeMode.Zoom
-                                PlayerVideoResizeMode.Zoom -> PlayerVideoResizeMode.Fill
-                                PlayerVideoResizeMode.Fill -> PlayerVideoResizeMode.Fit
-                            }
-                            IconButton(
-                                onClick = { videoResizeMode = nextResizeMode },
-                                modifier = button
-                            ) {
-                                Icon(
-                                    imageVector = MaterialSymbols.Outlined.Aspect_ratio,
-                                    contentDescription = "画面尺寸：${videoResizeModeText(currentResizeMode)}，点击切换为${videoResizeModeText(nextResizeMode)}",
-                                    tint = Color.White,
-                                    modifier = icon
-                                )
-                            }
-                        }
-                        if (state.currentAudio?.url?.isNotBlank() == true) {
-                            IconButton(
-                                onClick = onOpenAudioOnly,
-                                modifier = button
-                            ) {
-                                Icon(
-                                    imageVector = MaterialSymbols.Outlined.Headphones,
-                                    contentDescription = "纯音频播放",
-                                    tint = Color.White,
-                                    modifier = icon
-                                )
-                            }
-                        }
-                        PlayerDanmakuButton(danmakuOn, isFull) {
-                            viewModel.updateDanmaku(settingsState.danmaku.copy(enabled = !danmakuOn))
+                    val button = Modifier.size(PlayerControlDefaults.ButtonSize)
+                    val icon = Modifier.size(PlayerControlDefaults.IconSize)
+                    if (isFull) {
+                        val currentResizeMode = videoResizeMode
+                        val nextResizeMode = when (currentResizeMode) {
+                            PlayerVideoResizeMode.Fit -> PlayerVideoResizeMode.Zoom
+                            PlayerVideoResizeMode.Zoom -> PlayerVideoResizeMode.Fill
+                            PlayerVideoResizeMode.Fill -> PlayerVideoResizeMode.Fit
                         }
                         IconButton(
-                            onClick = {
-                                showCtrl = !isFull
-                                activeDialog = null
-                                if (isFull) {
-                                    showPlaybackSheet = true
-                                } else {
-                                    onShowPlaybackSettings()
-                                }
-                            },
+                            onClick = { videoResizeMode = nextResizeMode },
                             modifier = button
                         ) {
                             Icon(
-                                imageVector = MaterialSymbols.OutlinedFilled.More_vert,
-                                contentDescription = "更多信息",
+                                imageVector = MaterialSymbols.Outlined.Aspect_ratio,
+                                contentDescription = "画面尺寸：${videoResizeModeText(currentResizeMode)}，点击切换为${videoResizeModeText(nextResizeMode)}",
                                 tint = Color.White,
                                 modifier = icon
                             )
                         }
+                    }
+                    if (state.currentAudio?.url?.isNotBlank() == true) {
+                        IconButton(
+                            onClick = onOpenAudioOnly,
+                            modifier = button
+                        ) {
+                            Icon(
+                                imageVector = MaterialSymbols.Outlined.Headphones,
+                                contentDescription = "纯音频播放",
+                                tint = Color.White,
+                                modifier = icon
+                            )
+                        }
+                    }
+                    PlayerDanmakuButton(danmakuOn) {
+                        viewModel.updateDanmaku(settingsState.danmaku.copy(enabled = !danmakuOn))
+                    }
+                    IconButton(
+                        onClick = {
+                            showCtrl = !isFull
+                            activeDialog = null
+                            if (isFull) {
+                                showPlaybackSheet = true
+                            } else {
+                                onShowPlaybackSettings()
+                            }
+                        },
+                        modifier = button
+                    ) {
+                        Icon(
+                            imageVector = MaterialSymbols.OutlinedFilled.More_vert,
+                            contentDescription = "更多信息",
+                            tint = Color.White,
+                            modifier = icon
+                        )
                     }
                 }
             }
@@ -693,13 +654,6 @@ private fun VideoPlayerOverlay(
                         text = if (subtitlesEnabled) "开" else "关",
                         onClick = { onShowOption(PlayerDialog.Subtitle) }
                     )
-                    if ((state.playbackSource?.audios?.size ?: 0) > 1) {
-                        PlayerControlTextButton(
-                            label = "音频",
-                            text = state.currentAudio?.let { getAudioName(it.id, short = true) } ?: "音频",
-                            onClick = { onShowOption(PlayerDialog.Audio) }
-                        )
-                    }
                     val qualityName = remember(state.playbackSource, state.currentStream) {
                         getQualityName(state.playbackSource, state.currentStream)
                     }
@@ -737,68 +691,58 @@ private fun FullscreenStatusBar(
     viewModel: VideoViewModel,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var time by remember { mutableStateOf<String?>(null) }
-    var battery by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(context, lifecycle, prefs.showTime, prefs.showBattery) {
-        time = null
-        battery = null
-        if (!prefs.showTime && !prefs.showBattery) return@LaunchedEffect
-        val timeFormat = if (prefs.showTime) android.text.format.DateFormat.getTimeFormat(context) else null
-        val batteryManager = if (prefs.showBattery) context.getSystemService(BatteryManager::class.java) else null
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                val now = System.currentTimeMillis()
-                time = timeFormat?.format(now)
-                battery = batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 }
-                delay(60_000L - now % 60_000L)
-            }
-        }
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 20.dp)
-            .padding(start = 32.dp, end = 28.dp)
-    ) {
-        time?.let { time ->
-            Text(
-                text = time,
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.9f),
-                modifier = Modifier.align(Alignment.Center)
-            )
-        }
-        Row(
-            modifier = Modifier.align(Alignment.CenterEnd),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (prefs.showNetworkSpeed) {
-                val speed by viewModel.downloadSpeedBytesPerSecond.collectAsStateWithLifecycle()
-                Text(
-                    text = formatPlaybackDownloadSpeed(speed),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.9f)
-                )
-            }
-            battery?.let { batteryPercent ->
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "$batteryPercent%",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.9f)
-                    )
-                    BatteryLevelIcon(batteryPercent = batteryPercent)
+    var time by remember(prefs.showTime) { mutableStateOf<String?>(null) }
+    var battery by remember(prefs.showBattery) { mutableStateOf<Int?>(null) }
+    if (prefs.showTime || prefs.showBattery) {
+        val context = LocalContext.current
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(context, lifecycle, prefs.showTime, prefs.showBattery) {
+            val timeFormat = if (prefs.showTime) android.text.format.DateFormat.getTimeFormat(context) else null
+            val batteryManager = if (prefs.showBattery) context.getSystemService(BatteryManager::class.java) else null
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    val now = System.currentTimeMillis()
+                    time = timeFormat?.format(now)
+                    battery = batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 }
+                    delay(60_000L - now % 60_000L)
                 }
             }
         }
     }
+
+    val color = Color.White.copy(alpha = 0.9f)
+    val style = MaterialTheme.typography.labelSmall
+    Row(
+        modifier = modifier.fillMaxWidth().heightIn(min = 20.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.weight(1f)) {
+            if (prefs.showNetworkSpeed) FullscreenNetworkSpeed(viewModel, color)
+        }
+        time?.let { Text(it, style = style, color = color, maxLines = 1) }
+        Row(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            battery?.let { batteryPercent ->
+                Text(text = "$batteryPercent%", style = style, color = color, maxLines = 1)
+                BatteryLevelIcon(batteryPercent = batteryPercent)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullscreenNetworkSpeed(viewModel: VideoViewModel, color: Color) {
+    val speed by viewModel.downloadSpeedBytesPerSecond.collectAsStateWithLifecycle()
+    Text(
+        text = formatPlaybackDownloadSpeed(speed),
+        style = MaterialTheme.typography.labelSmall,
+        color = color,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+    )
 }
 
 @Composable

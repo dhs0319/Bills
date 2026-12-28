@@ -131,37 +131,32 @@ internal fun DownloadPlayerPane(
         )
 
         if (showControls) {
-            PlayerTopControls(isFullscreen = isFull) {
-                val buttonSize = PlayerControlDefaults.headerButtonSize(isFull)
-                val icon = Modifier.size(PlayerControlDefaults.headerIconSize(isFull))
-                IconButton(
-                    onClick = onBackClick,
-                    modifier = Modifier.align(Alignment.TopStart).size(buttonSize)
-                ) {
-                    Icon(MirroredSymbols.ArrowBack, contentDescription = "返回", modifier = icon, tint = Color.White)
+            val button = Modifier.size(PlayerControlDefaults.ButtonSize)
+            val icon = Modifier.size(PlayerControlDefaults.IconSize)
+            PlayerTopControls(
+                isFullscreen = isFull,
+                navigation = {
+                    IconButton(onClick = onBackClick, modifier = button) {
+                        Icon(MirroredSymbols.ArrowBack, contentDescription = "返回", modifier = icon, tint = Color.White)
+                    }
                 }
-                Row(
-                    modifier = Modifier.align(Alignment.TopEnd),
-                    horizontalArrangement = PlayerControlDefaults.actionArrangement(isFull),
-                    verticalAlignment = Alignment.CenterVertically
+            ) {
+                PlayerDanmakuButton(danmakuConfig.enabled) {
+                    viewModel.updateDanmaku(danmakuConfig.copy(enabled = !danmakuConfig.enabled))
+                }
+                IconButton(
+                    onClick = {
+                        showSettingsSheet = true
+                        showSpeedDialog = false
+                    },
+                    modifier = button
                 ) {
-                    PlayerDanmakuButton(danmakuConfig.enabled, isFull) {
-                        viewModel.updateDanmaku(danmakuConfig.copy(enabled = !danmakuConfig.enabled))
-                    }
-                    IconButton(
-                        onClick = {
-                            showSettingsSheet = true
-                            showSpeedDialog = false
-                        },
-                        modifier = Modifier.size(buttonSize)
-                    ) {
-                        Icon(
-                            imageVector = MaterialSymbols.OutlinedFilled.More_vert,
-                            contentDescription = "更多设置",
-                            modifier = icon,
-                            tint = Color.White
-                        )
-                    }
+                    Icon(
+                        imageVector = MaterialSymbols.OutlinedFilled.More_vert,
+                        contentDescription = "更多设置",
+                        modifier = icon,
+                        tint = Color.White
+                    )
                 }
             }
 

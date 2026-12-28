@@ -176,7 +176,7 @@ internal fun LivePlayerPane(
 
         if (showCtrl) {
             PlayerTopControls(isFullscreen = isFull) {
-                PlayerDanmakuButton(danmakuOn, isFull, Modifier.align(Alignment.TopEnd)) {
+                PlayerDanmakuButton(danmakuOn) {
                     onToggleDanmaku(!danmakuOn)
                 }
             }

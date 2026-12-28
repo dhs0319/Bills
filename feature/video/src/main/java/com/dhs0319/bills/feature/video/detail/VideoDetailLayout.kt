@@ -56,6 +56,7 @@ internal fun VideoDetailLayout(
     detail: @Composable (summaryModifier: Modifier, tabsModifier: Modifier) -> Unit
 ) {
     val widePortrait = isExpandedWidth && !isLandscape
+    val portraitAudio = audioOnly && !isLandscape
     val phoneLandscape = !playerOnly && isLandscape && isPhoneLandscape()
     val windowInsets = when {
         playerOnly -> WindowInsets()
@@ -66,16 +67,15 @@ internal fun VideoDetailLayout(
     }
     val playerFrame = when {
         playerOnly -> Modifier
-        isLandscape -> Modifier.background(Color.Black)
         widePortrait -> Modifier.clip(MaterialTheme.shapes.extraLarge)
-        audioOnly -> Modifier
+        portraitAudio -> Modifier
         else -> Modifier.background(Color.Black)
     }
     // 全屏切换时保留同一个布局节点，避免原生视频层沿用上一帧的状态栏偏移。
     val playerInsets = if (!playerOnly && !isLandscape && !widePortrait && !audioOnly) {
         WindowInsets.statusBars
     } else WindowInsets()
-    val playerSize = if (playerOnly || widePortrait || audioOnly) Modifier.fillMaxSize() else Modifier.aspectRatio(PLAYER_ASPECT)
+    val playerSize = if (playerOnly || widePortrait || portraitAudio) Modifier.fillMaxSize() else Modifier.aspectRatio(PLAYER_ASPECT)
 
     // Replay the last placed layers on pop. The outgoing pager and lists leave hit testing
     // immediately, while the video SurfaceView keeps its own visibility and binding lifecycle.
@@ -129,16 +129,11 @@ internal fun VideoDetailLayout(
                 val columnWidth = ((width - gap) * if (phoneLandscape) 0.60f else 0.68f).roundToInt()
                 val summaryHeight = if (phoneLandscape) height * 0.26f
                     else maxOf(height * 0.34f, minOf(164.dp.toPx(), height * 0.5f))
-                val availableHeight = (height - summaryHeight).roundToInt()
-                val playerHeight = if (audioOnly) {
-                    // Keep the cover visible in short landscape windows.
-                    (availableHeight * 0.92f).roundToInt().coerceAtLeast(minOf(208.dp.roundToPx(), availableHeight))
-                } else availableHeight
                 val frame = playerMeasurable.measure(
                     Constraints(
                         minWidth = if (phoneLandscape) 0 else columnWidth,
                         maxWidth = columnWidth,
-                        maxHeight = playerHeight
+                        maxHeight = (height - summaryHeight).roundToInt()
                     )
                 )
                 val summary = if (exiting) null else measurables.first { it.layoutId == DetailSlot.Summary }
@@ -163,10 +158,8 @@ internal fun VideoDetailLayout(
             }
 
             else -> {
-                // Leave the tabs and part of their content visible even in a short window.
-                val maxPlayerHeight = if (audioOnly) {
-                    minOf(width * 0.90f, height * 0.50f).roundToInt()
-                } else height
+                // 竖屏听视频为封面留出空间，同时至少保留半屏详情。
+                val maxPlayerHeight = if (portraitAudio) minOf(width * 0.9f, height * 0.5f).roundToInt() else height
                 val frame = playerMeasurable.measure(constraints.copy(minHeight = 0, maxHeight = maxPlayerHeight))
                 val tabs = tabsMeasurable?.measure(Constraints.fixed(width, height - frame.height))
                 layout(width, height) {

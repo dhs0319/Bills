@@ -292,10 +292,6 @@ class VideoViewModel @Inject constructor(
         playbackController.switchVideoQuality(quality)
     }
 
-    fun switchAudio(audioId: Int) {
-        playbackController.switchVideoAudio(audioId)
-    }
-
     private var switchModeJob: Job? = null
 
     internal fun setAudioOnly(enabled: Boolean, onFailure: () -> Unit) {

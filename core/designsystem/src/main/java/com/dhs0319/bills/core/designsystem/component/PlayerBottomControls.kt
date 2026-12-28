@@ -5,9 +5,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -34,6 +36,7 @@ import com.composables.icons.materialsymbols.outlinedfilled.Play_arrow
 import com.dhs0319.bills.core.model.PlaybackProgress
 import kotlinx.coroutines.flow.StateFlow
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlayerBottomControls(
     isPlaying: Boolean,
@@ -44,7 +47,7 @@ fun PlayerBottomControls(
     onToggleFullscreen: () -> Unit,
     modifier: Modifier = Modifier,
     progress: (@Composable () -> Unit)? = null,
-    optionActions: @Composable RowScope.() -> Unit = {}
+    optionActions: @Composable () -> Unit = {}
 ) {
     val gradient = remember {
         Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.54f)))
@@ -52,8 +55,9 @@ fun PlayerBottomControls(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 68.dp)
             .background(gradient)
+            .playerInsets(isFullscreen, WindowInsetsSides.Bottom)
+            .heightIn(min = 68.dp)
             .padding(horizontal = PlayerControlDefaults.HorizontalPadding)
             .padding(bottom = 2.dp),
         verticalArrangement = Arrangement.Bottom
@@ -74,9 +78,16 @@ fun PlayerBottomControls(
                     tint = if (playEnabled) Color.White else Color.White.copy(alpha = 0.45f)
                 )
             }
-            Spacer(modifier = Modifier.weight(1f))
             if (isFullscreen) {
-                optionActions()
+                // 两端按钮始终保留完整宽度，窄屏或大字体时只换行中间的选项。
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    optionActions()
+                }
+            } else {
+                Spacer(Modifier.weight(1f))
             }
             IconButton(
                 onClick = onToggleFullscreen,

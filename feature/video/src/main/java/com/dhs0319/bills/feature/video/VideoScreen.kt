@@ -233,7 +233,7 @@ fun VideoScreen(
                         modifier = Modifier.fillMaxSize(),
                         viewModel = viewModel,
                         state = videoState,
-                        padStatusBar = !insetPlayer,
+                        isLandscape = isLandscape,
                         onBackClick = handleBack,
                         onGoHome = onGoHome,
                         onReturnToVideo = {
@@ -574,17 +574,14 @@ internal fun getCodecName(codecId: Int): String {
     }
 }
 
-internal fun getAudioName(
-    audioId: Int,
-    short: Boolean = false
-): String {
+internal fun getAudioName(audioId: Int): String {
     return when (audioId) {
         30216 -> "64K"
         30232 -> "132K"
         30280 -> "192K"
-        30250 -> if (short) "杜比" else "杜比全景声"
-        30251 -> if (short) "无损" else "Hi-Res 无损"
-        else -> if (short) "音频" else "音频 $audioId"
+        30250 -> "杜比全景声"
+        30251 -> "Hi-Res 无损"
+        else -> "音频 $audioId"
     }
 }
 

@@ -40,6 +40,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -50,6 +52,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -64,9 +67,9 @@ import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Replay
 import com.composables.icons.materialsymbols.outlined.Skip_next
 import com.composables.icons.materialsymbols.outlined.Skip_previous
-import com.composables.icons.materialsymbols.outlined.Smart_display
 import com.composables.icons.materialsymbols.outlined.Timer
 import com.composables.icons.materialsymbols.outlinedfilled.Play_arrow
+import com.dhs0319.bills.core.designsystem.R as DesignSystemR
 import com.dhs0319.bills.core.designsystem.component.BiliImageVariant
 import com.dhs0319.bills.core.designsystem.component.PlayerControlDefaults
 import com.dhs0319.bills.core.designsystem.component.PlaybackProgressBar
@@ -75,6 +78,7 @@ import com.dhs0319.bills.core.designsystem.component.rememberBiliImageRequest
 import com.dhs0319.bills.core.designsystem.icon.AppIcons
 import com.dhs0319.bills.core.model.PlaybackError
 import com.dhs0319.bills.core.model.PlaybackState
+import com.dhs0319.bills.core.model.ResolvedVideoIds
 import com.dhs0319.bills.core.model.VideoPlaybackState
 import com.dhs0319.bills.core.model.playbackSpeedOptions
 import com.dhs0319.bills.core.playback.audioTracks
@@ -90,7 +94,7 @@ internal fun VideoAudioPane(
     modifier: Modifier,
     viewModel: VideoViewModel,
     state: VideoPlaybackState,
-    padStatusBar: Boolean,
+    isLandscape: Boolean,
     onBackClick: () -> Unit,
     onGoHome: () -> Unit,
     onReturnToVideo: () -> Unit
@@ -103,10 +107,9 @@ internal fun VideoAudioPane(
     )
     Box(modifier.background(Color(0xFF302E35))) {
         AudioBackdrop(cover)
-        val insets = if (padStatusBar) Modifier.statusBarsPadding() else Modifier
         CompositionLocalProvider(LocalContentColor provides Color.White) {
             AudioPanel(
-                modifier = Modifier.fillMaxSize().then(insets),
+                isLandscape = isLandscape,
                 viewModel = viewModel,
                 state = state,
                 cover = cover,
@@ -139,21 +142,23 @@ private fun AudioBackdrop(cover: AsyncImagePainter) {
         repeat(4) { bitmap = Bitmap.createScaledBitmap(bitmap, bitmap.width / 2, bitmap.height / 2, true) }
         bitmap.asImageBitmap()
     }
+    val scrim = remember { Brush.verticalGradient(listOf(Color(0x88000000), Color(0xA6000000))) }
     Image(
         bitmap = backdrop,
         contentDescription = null,
         contentScale = ContentScale.FillBounds,
         filterQuality = FilterQuality.High,
         colorFilter = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0.58f) }) },
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier.fillMaxSize().drawWithContent {
+            drawContent()
+            drawRect(scrim)
+        }
     )
-    val scrim = remember { Brush.verticalGradient(listOf(Color(0x88000000), Color(0xA6000000))) }
-    Box(Modifier.fillMaxSize().background(scrim))
 }
 
 @Composable
 private fun AudioPanel(
-    modifier: Modifier,
+    isLandscape: Boolean,
     viewModel: VideoViewModel,
     state: VideoPlaybackState,
     cover: Painter,
@@ -162,9 +167,10 @@ private fun AudioPanel(
     onReturnToVideo: () -> Unit,
     onTimer: () -> Unit
 ) {
-    BoxWithConstraints(modifier) {
-        val compact = maxHeight < 208.dp
-        val compactControls = compact || maxWidth < 340.dp
+    // 横屏和宽屏由详情页处理系统栏，竖屏让背景延伸到状态栏下。
+    BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding()) {
+        val compactHeight = maxHeight < 208.dp
+        val compactControls = compactHeight || maxWidth < 340.dp
         Column(
             modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -189,26 +195,30 @@ private fun AudioPanel(
                     modifier = Modifier.align(Alignment.CenterEnd).size(PlayerControlDefaults.ButtonSize)
                 ) {
                     Icon(
-                        MaterialSymbols.Outlined.Smart_display,
+                        painter = painterResource(DesignSystemR.drawable.ic_play_video),
                         contentDescription = "切换到视频",
                         modifier = Modifier.size(PlayerControlDefaults.IconSize)
                     )
                 }
             }
             Box(
-                modifier = Modifier.weight(1f).fillMaxWidth(0.62f).padding(vertical = 8.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth(0.62f)
+                    .padding(vertical = if (isLandscape) 4.dp else 8.dp)
+                    .then(if (isLandscape && compactHeight) Modifier.clipToBounds() else Modifier),
                 contentAlignment = Alignment.Center
             ) {
-                if (!compact) AudioCover(cover)
+                if (isLandscape || !compactHeight) AudioCover(cover)
             }
             if (state.playerError != null || state.error != null) {
                 Text(
                     (state.error as? PlaybackError.NoPlayableStream)?.message ?: "播放失败，点击播放重试",
-                    style = MaterialTheme.typography.labelLarge
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             AudioControls(viewModel, state, compactControls, onTimer)
-            AudioProgress(viewModel, state)
+            AudioProgress(viewModel, state.ids, state.playbackSource?.durationMs ?: 0L)
         }
     }
 }
@@ -341,10 +351,10 @@ private fun AudioSeekButton(forward: Boolean, onSeek: (Long) -> Unit, modifier: 
 }
 
 @Composable
-private fun AudioProgress(viewModel: VideoViewModel, state: VideoPlaybackState) {
+private fun AudioProgress(viewModel: VideoViewModel, ids: ResolvedVideoIds, fallbackDurationMs: Long) {
     val progress by viewModel.playbackProgress.collectAsStateWithLifecycle()
-    val duration = progress.durationMs.takeIf { it > 0L } ?: state.playbackSource?.durationMs?.coerceAtLeast(0L) ?: 0L
-    val scrubState = remember(state.ids) { PlaybackScrubState() }
+    val duration = progress.durationMs.takeIf { it > 0L } ?: fallbackDurationMs.coerceAtLeast(0L)
+    val scrubState = remember(ids) { PlaybackScrubState() }
     val seconds = scrubState.displaySeconds(progress.positionMs)
     val label = MaterialTheme.typography.labelSmall
     val style = remember(label) { label.copy(fontFeatureSettings = "tnum") }
