@@ -18,6 +18,15 @@ class SmsLoginTest {
     }
 
     @Test
+    fun challengeAndVerificationBlockDuplicateRequests() {
+        val challenge = SmsLoginState.NeedGeetest("", "", "")
+        for (state in listOf(challenge, SmsLoginState.Logging, SmsLoginState.Success)) {
+            assertFalse(canSendSms("0".repeat(11), 86, state, 0))
+            assertFalse(state.canSubmitCode())
+        }
+    }
+
+    @Test
     fun onlySuccessfulSendAndFailedLoginAllowSubmittingCode() {
         assertTrue(SmsLoginState.SmsSent.canSubmitCode())
         assertTrue(SmsLoginState.Error("登录失败", canRetryLogin = true).canSubmitCode())

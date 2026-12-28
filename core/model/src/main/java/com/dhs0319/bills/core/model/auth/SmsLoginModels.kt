@@ -4,7 +4,8 @@ sealed class SmsLoginState {
     data object Idle : SmsLoginState()
     data object SendingSms : SmsLoginState()
     data object SmsSent : SmsLoginState()
-    data class NeedGeetest(
+    // 每次挑战独立处理，即使服务端返回相同字段也要重新创建验证弹窗。
+    class NeedGeetest(
         val gt: String,
         val challenge: String,
         val token: String
@@ -18,15 +19,6 @@ data class GeetestResult(
     val validate: String,
     val seccode: String,
     val challenge: String
-)
-
-class SmsCodeResult(
-    val loginSessionId: String = "",
-    val captchaKey: String = "",
-    val needGeetest: Boolean = false,
-    val geeGt: String = "",
-    val geeChallenge: String = "",
-    val recaptchaToken: String = ""
 )
 
 data class CountryCode(

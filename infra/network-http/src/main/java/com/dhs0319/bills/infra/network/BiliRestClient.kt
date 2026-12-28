@@ -6,12 +6,29 @@ import com.dhs0319.bills.core.common.LoginCheck
 import com.dhs0319.bills.infra.crypto.AppSigner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Cookie
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONObject
 import javax.inject.Inject
 import javax.inject.Singleton
+
+class LoginResponse internal constructor(
+    val body: JSONObject,
+    val region: String,
+    val cookies: List<Cookie>
+)
+
+internal fun Response.loginCookies(originalUrl: HttpUrl, businessCode: Int): List<Cookie> {
+    // 异常响应中的 JSON 也不能用于登录，即使其中已有完整凭据。
+    if (!isSuccessful || request.url != originalUrl || !originalUrl.isHttps) {
+        throw BiliApiException(-1, "登录响应异常，请重试")
+    }
+    return if (businessCode == 0) Cookie.parseAll(originalUrl, headers) else emptyList()
+}
 
 /**
  * B站 RESTful API 客户端
@@ -43,22 +60,20 @@ class BiliRestClient @Inject constructor(
         return json.requireApiSuccess(session.forLoginCheck(profile, params))
     }
 
-    /**
-     * 发送签名后的 POST 请求并读取指定响应头
-     */
-    suspend fun postSignedReadHeader(
+    suspend fun postLogin(
         url: String,
         params: Map<String, String>,
-        headerName: String,
-        profile: BiliRestProfile,
         checkCode: Boolean = true
-    ): Pair<JSONObject, String> {
-        val session = authProvider.session
-        val request = postRequest(url, params, profile, session)
+    ): LoginResponse {
+        val request = postRequest(url, params, BiliRestProfile.HD_LOGIN, authProvider.session)
         return okHttpClient.newCall(request).executeCancellable { response ->
             val json = JSONObject(response.body?.string() ?: throw BiliApiException(-1, "Empty response"))
-            if (checkCode) json.requireApiSuccess(session.forLoginCheck(profile, params))
-            json to response.header(headerName).orEmpty()
+            if (checkCode) json.requireApiSuccess(null)
+            LoginResponse(
+                json,
+                response.header("x-bili-metadata-legal-region").orEmpty(),
+                response.loginCookies(request.url, json.optInt("code", -1))
+            )
         }
     }
 

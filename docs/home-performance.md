@@ -1,6 +1,6 @@
 # Bills 首页推荐与列表页性能优化指南
 
-更新于 2026-12-27。首页「推荐」和 FM 已按各自接口调整分页与网格预取。第 6 节记录 FM 的扫码登录验证和其他标签跟进项，第 7 节记录推荐页验收结果。
+更新于 2026-12-28。首页「推荐」和 FM 已按各自接口调整分页与网格预取。第 6 节记录 FM 的扫码登录验证和其他标签跟进项，第 7 节记录推荐页验收结果。
 
 建议先回答三个问题：首屏是否发了两次相同请求？第一张可点击的卡片何时出现？卡片出现后还要等多久才看到封面？这三个问题分别对应请求调度、数据与界面、图片加载，修复方式不同。
 
@@ -18,7 +18,7 @@
 
 **首页推荐统一使用 `GET app.bilibili.com/x/v2/feed/index`。** 手机号和扫码登录成功后都通过 [AuthRepository](../core/auth/src/main/java/com/dhs0319/bills/core/auth/AuthRepository.kt) 保存当前账号。推荐请求读取当前账号凭证，游客保持匿名。已移除 HD 推荐开关和单独绑定流程，无需再次扫码。
 
-[推荐请求配置](../infra/network-http/src/main/java/com/dhs0319/bills/infra/network/BiliRestProfile.kt)随当前会话选择。扫码登录使用 HD 配置，短信登录、游客和缺少平台记录的旧账号保留原有 FEED 配置。兴趣提交在同一路径附加兴趣参数。同一账号重新登录也会重置分页和预取结果。
+[推荐请求配置](../infra/network-http/src/main/java/com/dhs0319/bills/infra/network/BiliRestProfile.kt)随当前会话选择。新扫码和短信登录都使用 HD 配置。原普通 Android 短信账号、游客和缺少平台记录的旧账号保留 FEED 配置。兴趣提交在同一路径附加兴趣参数。同一账号重新登录也会重置分页和预取结果。
 
 ```text
 应用启动 → 读取 DNS 设置、启动 DNS → prefetchInitialFeed ─┐

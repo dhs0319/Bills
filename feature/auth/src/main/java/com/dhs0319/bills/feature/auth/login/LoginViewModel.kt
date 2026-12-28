@@ -80,6 +80,7 @@ class LoginViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: LoginValidationException) {
+                session = null
                 _state.value = QrUiState.Error(e.message ?: "账号验证失败，请重试")
             } catch (_: Exception) {
                 currentCoroutineContext().ensureActive()
@@ -90,7 +91,10 @@ class LoginViewModel @Inject constructor(
     }
 
     fun pause() {
-        if (_state.value == QrUiState.SigningIn) return
+        if (_state.value != QrUiState.SigningIn) cancelLogin()
+    }
+
+    fun cancelLogin() {
         request?.cancel()
         request = null
     }

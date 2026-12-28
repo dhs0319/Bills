@@ -43,17 +43,9 @@ enum class BiliRestProfile(
         statistics = BiliConstants.STATISTICS_JSON_HD
     ),
     // 登录请求不附带已登录账号的信息。
-    QR_LOGIN(HD.appKey, HD.appSec, HD.appKeyName, HD.build, HD.mobiApp, HD.statistics),
-    SMS(
-        appKey = BiliConstants.APP_KEY_SMS,
-        appSec = BiliConstants.APP_SEC_SMS,
-        appKeyName = BiliConstants.APP_KEY_NAME,
-        build = BiliConstants.BUILD_STR,
-        mobiApp = BiliConstants.MOBI_APP,
-        statistics = BiliConstants.STATISTICS_JSON
-    );
+    HD_LOGIN(HD.appKey, HD.appSec, HD.appKeyName, HD.build, HD.mobiApp, HD.statistics);
 
-    val isLogin get() = this == QR_LOGIN || this == SMS
+    val isLogin get() = this == HD_LOGIN
     val channel get() = if (mobiApp == BiliConstants.MOBI_APP_HD) "master" else BiliConstants.CHANNEL
 }
 

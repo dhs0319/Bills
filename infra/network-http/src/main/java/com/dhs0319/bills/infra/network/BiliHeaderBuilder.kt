@@ -37,10 +37,7 @@ class BiliHeaderBuilder @Inject constructor(
         validatingLogin: Boolean,
         accessKey: String? = null
     ): Map<String, String> {
-        if (!profile.isLogin && !accessKey.isNullOrEmpty()) {
-            check(accessKey == session.accessToken) { "账号已切换，请重试" }
-        }
-        val mid = if (profile.isLogin) 0L else session.mid
+        val mid = profile.headerMid(session, accessKey)
         return buildMap {
             put("accept", "*/*")
             put("app-key", profile.appKeyName)
@@ -71,11 +68,20 @@ class BiliHeaderBuilder @Inject constructor(
             }
             put("x-bili-network-bin", metadataBuilder.buildNetworkBase64())
             // 校验候选账号时不能使用当前账号的票据。
-            val ticket = if (profile.isLogin || validatingLogin) "" else ticketGenerator.getTicketForHeader(mid, session.accessToken)
-            if (ticket.isNotEmpty()) {
-                put("x-bili-ticket", ticket)
+            if (!profile.isLogin && !validatingLogin) {
+                val ticket = ticketGenerator.getTicketForHeader(mid, session.accessToken)
+                if (ticket.isNotEmpty()) put("x-bili-ticket", ticket)
             }
             put("x-bili-trace-id", TraceIdGenerator.generate())
         }
     }
+}
+
+internal fun BiliRestProfile.headerMid(session: AuthSession, accessKey: String?): Long {
+    if (isLogin) {
+        check(accessKey.isNullOrEmpty()) { "登录请求不能携带已有账号凭据" }
+        return 0L
+    }
+    check(accessKey.isNullOrEmpty() || accessKey == session.accessToken) { "账号已切换，请重试" }
+    return session.mid
 }

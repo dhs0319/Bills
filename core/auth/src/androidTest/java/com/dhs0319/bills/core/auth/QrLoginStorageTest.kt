@@ -14,6 +14,16 @@ import org.junit.Test
 
 class QrLoginStorageTest {
     @Test
+    fun smsChallengeUrlPreservesTheOriginalAttempt() = runBlocking {
+        val session = SmsLoginSession("test", 86, "test", Any())
+        val data = JSONObject().put("recaptcha_url", "https://example.invalid/?gee_gt=test&gee_challenge=a%2Bb")
+        val response = JSONObject().put("code", 0).put("data", data)
+        val challenge = session.parseResponse(response) { error("无需预校验") } as SmsCodeResult.Challenge
+        assertSame(session, challenge.session)
+        assertEquals("a+b", challenge.state.challenge)
+    }
+
+    @Test
     fun confirmedAccountLeavesGuestModeAndCanBeSwitchedAfterReopening() = runBlocking {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val prefsName = "qr_login_test_${System.nanoTime()}"
@@ -30,7 +40,7 @@ class QrLoginStorageTest {
                 .put("expires_in", 7200)
                 .put("cookie_info", JSONObject().put("cookies", JSONArray().put(
                     JSONObject().put("name", "SESSDATA").put("value", "test-only")
-                )))
+                ).put(JSONObject().put("name", "bili_jct").put("value", "test-only"))))
             val result = parseQrPoll(JSONObject().put("code", 0).put("data", data), "")
                 as QrPollResult.Confirmed
             store.saveCredential(result.credential.copy(mid = 7, platform = LoginPlatform.ANDROID), region = "first")
@@ -98,7 +108,11 @@ class QrLoginStorageTest {
             assertTrue(reopened.session.legacyPlatform)
             assertTrue(AuthStore(context).session.legacyPlatform)
             val old = reopened.session
-            reopened.saveCredential(result.credential, User(42, "重新登录", ""))
+            val sms = parseLoginCredential(JSONObject()
+                .put("token_info", data)
+                .put("cookie_info", data.getJSONObject("cookie_info")))
+            reopened.saveCredential(sms, User(42, "重新登录", ""))
+            assertTrue(AuthStore(context).session.isHd)
             assertFalse(reopened.expireAccount(old))
             assertFalse(reopened.session.legacyPlatform)
             assertTrue(AuthStore(context).session.isHd)

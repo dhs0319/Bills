@@ -1,5 +1,6 @@
 package com.dhs0319.bills.feature.auth.sms
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -40,6 +41,13 @@ fun SmsLoginScreen(
     val logging = state is SmsLoginState.Logging
     val editable = !logging && state !is SmsLoginState.SendingSms && state !is SmsLoginState.Success
 
+    fun leave() {
+        viewModel.resetState()
+        onBack()
+    }
+
+    BackHandler(enabled = logging || state is SmsLoginState.SendingSms) { leave() }
+
     LaunchedEffect(state) {
         if (state is SmsLoginState.Success) {
             onLoginSuccess()
@@ -48,7 +56,7 @@ fun SmsLoginScreen(
 
     // 极验弹窗
     val geetestState = state
-    if (geetestState is SmsLoginState.NeedGeetest) {
+    if (geetestState is SmsLoginState.NeedGeetest) key(geetestState) {
         GeetestDialog(
             gt = geetestState.gt,
             challenge = geetestState.challenge,
@@ -66,7 +74,7 @@ fun SmsLoginScreen(
             TopAppBar(
                 title = { Text("手机号登录") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = { leave() }) {
                         Icon(MirroredSymbols.ArrowBack, contentDescription = "返回")
                     }
                 },
@@ -213,7 +221,10 @@ fun SmsLoginScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            TextButton(onClick = onSwitchToQr, enabled = !logging) {
+            TextButton(onClick = {
+                viewModel.resetState()
+                onSwitchToQr()
+            }, enabled = !logging) {
                 Text("扫码登录")
             }
         }

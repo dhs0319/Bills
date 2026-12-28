@@ -1,25 +1,34 @@
-# 扫码与短信统一使用 Android HD 登录（方案）
+# 扫码与短信统一使用 Android HD 登录
 
-**状态：未实施。** 基线：Bills `dev` / `5463d85`。当前扫码使用 HD 登录配置并保存 `ANDROID_HD`；短信仍使用独立的 `SMS` 配置并保存 `ANDROID`。本文只说明拟议变更和验收标准，不代表已修改或已通过服务端验证。
+**客户端已实现，真实短信和扫码对照待验收。** 以 Bills `dev` / `5463d85` 为改动前基线。新登录统一使用 `HD_LOGIN`，已保存账号继续按原有平台请求。
 
-**目标：** 新扫码和新短信登录使用同一 Android HD 客户端身份，且只在账号校验成功后保存 `LoginPlatform.ANDROID_HD`。不是简单地改一个枚举：本地标记不会重新签发旧令牌，却会改变后续业务请求使用的配置。
+**兼容原则**　登录接口决定新会话的客户端身份。修改旧账号的平台标记会改变后续请求配置，却无法重新签发凭据，因此升级时保留原标记。
 
 ## 参考依据与取舍
 
-| 来源 | 源码依据 | Bills 拟参考的部分 |
+| 来源 | 源码依据 | Bills 采用的部分 |
 | --- | --- | --- |
 | **BiliPai：主参考**（`2029a08`） | [短信请求使用 HD 配置](https://github.com/jay3-yy/BiliPai/blob/2029a0881b2ae3adb9074b5c7c1c68bf9d39b7c0/app/src/main/java/com/android/purebilibili/feature/login/LoginAppAuthPolicy.kt#L96-L105)；[短信登录](https://github.com/jay3-yy/BiliPai/blob/2029a0881b2ae3adb9074b5c7c1c68bf9d39b7c0/app/src/main/java/com/android/purebilibili/feature/login/LoginViewModel.kt#L464-L476)和[默认扫码登录](https://github.com/jay3-yy/BiliPai/blob/2029a0881b2ae3adb9074b5c7c1c68bf9d39b7c0/app/src/main/java/com/android/purebilibili/feature/login/LoginViewModel.kt#L1073-L1082)都显式保存 Android HD 平台。 | 参考“登录时用什么身份，成功后就记录什么平台”。这与 Bills 依据已保存平台选择业务请求配置的方式相符，不需要移植 BiliPai 的网络层。 |
 | **PiliPlus：仅交叉核对短信请求**（`34bb65c`） | [发验证码](https://github.com/bggRGjQaUbCoE/PiliPlus/blob/34bb65ceec175f9eb7e2f1c9b79a5c81698b545a/lib/http/login.dart#L125-L142)和[提交短信登录](https://github.com/bggRGjQaUbCoE/PiliPlus/blob/34bb65ceec175f9eb7e2f1c9b79a5c81698b545a/lib/http/login.dart#L309-L324)都传 `mobi_app=android_hd`；[保存凭据](https://github.com/bggRGjQaUbCoE/PiliPlus/blob/34bb65ceec175f9eb7e2f1c9b79a5c81698b545a/lib/pages/login/controller.dart#L961-L967)时不记录令牌平台。 | 用来确认发码与提交应使用一致的客户端身份，不采用其账号存储或业务选路方案。 |
 
-## 拟议变更与兼容边界
+## 实现与兼容边界
 
-1. **请求阶段：** 在 [AuthRepository](../core/auth/src/main/java/com/dhs0319/bills/core/auth/AuthRepository.kt) 中让短信区号、发码、验证码预校验、提交登录共用扫码已有的 [HD 客户端配置](../infra/network-http/src/main/java/com/dhs0319/bills/infra/network/BiliRestProfile.kt)。保留各自端点、验证码挑战和用户确认步骤。登录仍属于独立配置，不直接复用已登录账号的业务请求头，避免携带当前账号身份或票据。
-2. **保存阶段：** 保留[扫码顶层令牌和短信嵌套令牌的解析](../core/auth/src/main/java/com/dhs0319/bills/core/auth/QrLogin.kt)，维持扫码对 `SESSDATA` 的检查。候选凭据用 HD 配置通过 `mine` [校验账号 `mid`](../core/auth/src/main/java/com/dhs0319/bills/core/auth/MineProfile.kt) 后，才[保存](../core/auth/src/main/java/com/dhs0319/bills/core/auth/AuthStore.kt)为 `ANDROID_HD`。取消、校验失败或中途切号不能覆盖当前会话。
-3. **旧账号与游客：** 不批量改写 `ANDROID`、`UNKNOWN` 或旧备份，不强制退出。升级、重启、导入和切号均保留原平台；只有该账号重新登录并验证成功后才替换凭据。游客保持匿名。不调整存储格式，不在本方案中增加 Cookie 登录、令牌续期或改变播放协议。
+1. [AuthRepository](../core/auth/src/main/java/com/dhs0319/bills/core/auth/AuthRepository.kt) 使用独立的 [HD_LOGIN 配置](../infra/network-http/src/main/java/com/dhs0319/bills/infra/network/BiliRestProfile.kt) 获取和轮询二维码、获取区号、发送短信、预校验和提交登录。登录请求不携带当前账号身份和票据。
+2. [短信会话](../core/auth/src/main/java/com/dhs0319/bills/core/auth/SmsLogin.kt) 从首次发码绑定账号会话、号码和区号。极验回调沿用本次登录标识，用户主动重发时重新生成。修改号码、区号或离开页面会取消当前操作。切换账号或同一账号重新登录后，旧请求不能提交新会话。
+3. [两种登录响应](../core/auth/src/main/java/com/dhs0319/bills/core/auth/QrLogin.kt) 共用解析器，支持顶层或嵌套令牌。新登录必须包含有效的账号标识、非空令牌、网页会话和 CSRF 字段。使用候选账号的 HD 配置请求 `mine`，通过[账号校验](../core/auth/src/main/java/com/dhs0319/bills/core/auth/MineProfile.kt)后才[保存](../core/auth/src/main/java/com/dhs0319/bills/core/auth/AuthStore.kt)。失败时保留原会话，不拼接旧账号的 Cookie。
+4. 保留旧 `ANDROID`、`UNKNOWN` 和备份平台信息，游客保持匿名。只有重新登录并验证成功的账号才会替换为 `ANDROID_HD`。存储格式、播放协议和已有会话的过期处理保持原样。
 
-## 实施后先验什么（计划，未执行）
+### 登录 Cookie 的来源
 
-**核心问题：短信能否建立与现有扫码等效的 HD 会话？** 用同一测试账号、同一设备、同一构建和播放设置，先扫码记录基线，再用短信重新登录做对照。扫码正常只能证明共享业务路径可用，不能证明短信取得的凭据可用。先验下列差异；后面的完整接口清单用于定位异常，不是逐项重测清单。
+短信提交和扫码确认共用 [登录响应处理](../infra/network-http/src/main/java/com/dhs0319/bills/infra/network/BiliRestClient.kt)。优先保留 JSON 中的有效字段，缺少网页会话、CSRF 或账号标识时，只从同一次成功响应的 `Set-Cookie` 补齐。发码、极验、等待扫码及历史会话均不参与合并，无需额外请求。
+
+响应头中的 Cookie 必须适用于业务 API 根路径。同名响应头以最后一次设置为准，过期或已删除的值不能补缺。账号标识与令牌中的账号不一致，或合并后仍缺少网页会话或 CSRF 时，登录失败并保留原账号。相关用例见[凭据解析测试](../core/auth/src/test/java/com/dhs0319/bills/core/auth/QrLoginTest.kt)和[响应头测试](../infra/network-http/src/test/java/com/dhs0319/bills/infra/network/BiliRestProfileTest.kt)。
+
+## 实机验收计划
+
+在同一设备、构建和播放设置下，先记录尚未重新登录的普通 Android 短信测试账号，再用同一账号扫码登录，最后通过短信登录。缺少旧账号时将该组标记为未覆盖，不修改平台标记来模拟旧会话。
+
+除下列抽查外，对照推荐与 FM 首批有效条数、续批和刷新，检查视频搜索、收藏、历史，以及回复与收到喜欢中的评论跳转。批次条数可以变化，重点检查是否提前结束、持续重复或出现鉴权失败。
 
 ### 必验：从短信发码到会话恢复
 
@@ -41,9 +50,9 @@
 
 **何时扩大范围：** 必验项和三条抽查均通过，且没有新的业务异常，就不默认重测全部 REST/gRPC。`mine` 不过，先定位短信请求与候选凭据，不继续测业务；只有写入失败，先区分添加与依赖 Cookie 的移除；只有播放异常，先对照取流返回的画质和音轨。另有一个明确的平台行为差异：[听视频无游标续批](../feature/home/src/main/java/com/dhs0319/bills/feature/home/listen/ListenHomeViewModel.kt#L38-L50)，宜用构造的“列表非空、无下一页游标”响应验证，不必等待线上恰好返回。其他异常再沿下方接口清单扩到同一调用链。
 
-**本地验证（实施时）：** 更新[凭据解析测试](../core/auth/src/test/java/com/dhs0319/bills/core/auth/QrLoginTest.kt)和[请求配置测试](../infra/network-http/src/test/java/com/dhs0319/bills/infra/network/BiliRestProfileTest.kt)，覆盖两种响应都建立 HD 会话、登录不继承旧账号身份、旧会话配置不变；运行 `:core:auth:testDebugUnitTest`、`:infra:network-http:testDebugUnitTest`、`:app:assembleDebug`。本地通过不替代真实短信验收。只记录通过/失败、端点、业务错误码和是否命中挑战，不记录手机号、验证码、账号 ID、Cookie、令牌或签名材料。
+**本地验证**　运行 `:core:auth:testDebugUnitTest`、`:infra:network-http:testDebugUnitTest`、`:feature:auth:testDebugUnitTest`、`:feature:home:testDebugUnitTest` 和 `:app:assembleDebug`。另有[隔离存储测试](../core/auth/src/androidTest/java/com/dhs0319/bills/core/auth/QrLoginStorageTest.kt)覆盖重启、切号、备份导入和同账号重新登录，需在设备上运行。验收只记录必要的结果和业务错误码，不记录手机号、验证码、账号 ID、Cookie、令牌或签名材料。
 
-## 若实施，哪些接口会受影响？
+## 新短信登录影响哪些接口？
 
 **不止登录、推荐、动态、消息、搜索和播放。** 对新短信登录而言，除登录请求本身外，评论、收藏、历史、稍后再看、个人空间、直播、热门、专栏、听视频、下载取流和部分启动请求也会按 HD 身份发出。原扫码账号已走 HD；旧短信账号在成功重新登录前不变。接口地址不换，服务端是否返回相同数据或接受全部操作不能靠静态分析断言。
 
@@ -55,8 +64,8 @@
 
 | 场景与调用位置 | HTTP 方法与路径 | 新短信登录的影响 |
 | --- | --- | --- |
-| [短信登录](../core/auth/src/main/java/com/dhs0319/bills/core/auth/AuthRepository.kt) | GET `/x/passport-login/country`；POST `/x/passport-login/sms/send`、`/x/safecenter/captcha/pre`、`/x/passport-login/login/sms` | 原显式 `SMS` → HD 登录配置。验证码预检按需调用；仅把返回令牌改标不会改变这四项。 |
-| 扫码 | POST `/x/passport-tv-login/qrcode/auth_code`、`/x/passport-tv-login/qrcode/poll` | 现有 `QR_LOGIN` 已复用 HD；合并配置不应改变扫码行为。 |
+| [短信登录](../core/auth/src/main/java/com/dhs0319/bills/core/auth/AuthRepository.kt) | GET `/x/passport-login/country`；POST `/x/passport-login/sms/send`、`/x/safecenter/captcha/pre`、`/x/passport-login/login/sms` | 原 `SMS` 配置统一为 `HD_LOGIN`，验证码预检按需调用。 |
+| 扫码 | POST `/x/passport-tv-login/qrcode/auth_code`、`/x/passport-tv-login/qrcode/poll` | 原 `QR_LOGIN` 合并至 `HD_LOGIN`，继续使用 HD 身份。 |
 | 账号校验、资料、退出 | GET `/x/v2/account/mine`、`/x/v2/account/myinfo`；POST `/x/passport-login/revoke` | 随会话 `APP` → `HD`。`mine` 是保存前对候选账号的验证，发码成功不能代替它。 |
 | [首页推荐](../core/feed/src/main/java/com/dhs0319/bills/core/feed/FeedRepository.kt)、[兴趣](../core/feed/src/main/java/com/dhs0319/bills/core/feed/InterestRepository.kt)、[不感兴趣及撤销](../core/feed/src/main/java/com/dhs0319/bills/core/feed/FeedDislikeRepository.kt) | GET `/x/v2/feed/index`、`/x/v2/feed/uinterest`、`/x/feed/dislike`、`/x/feed/dislike/cancel` | 仅 `index` 是 `FEED` → `HD`，其余是 `APP` → `HD`。原 `FEED` 已带平板标识，但不是完整 HD 配置。 |
 | [专栏推荐](../core/article/src/main/java/com/dhs0319/bills/core/article/ArticleRecommendRepository.kt) | GET `/x/article/recommends/plus` | `APP` → `HD`。 |
