@@ -125,3 +125,45 @@
 | [短信验证码页面](../feature/auth/src/main/java/com/dhs0319/bills/feature/auth/sms/GeetestDialog.kt)、[通用 WebView](../feature/webview/src/main/java/com/dhs0319/bills/feature/webview/WebViewScreen.kt)、[更新检查](../core/settings/src/main/java/com/dhs0319/bills/core/settings/update/AppUpdateChecker.kt) | 验证码 WebView 加载 `static.geetest.com/static/js/gt.0.4.9.js` 及 SDK 资源；通用 WebView 加载路由 URL；更新检查 GET 仓库 `latest.json` | 不按 `isHd` 构造请求；短信挑战是否发生由上游决定。通用 WebView 未发现应用生产导航注册；交给系统浏览器或下载器的请求不算 Bills 内置接口。 |
 
 本地数据库、搜索历史、已发布记录、本地播放和缓存命中均不单增远端接口。清单说明的是**该提交中能从客户端源码追到的请求与条件**，不包含服务端内部转发，也不代表已实测每个服务端分支。
+
+## 附录：Android HD 登录后的 4K 取流问题与修复方案
+
+### 问题现象
+
+统一扫码和短信为 Android HD 登录后，同一账号、同一视频分 P 出现 4K 丢失：
+
+- 账号登录使用 `HD_LOGIN`，[凭据解析](../core/auth/src/main/java/com/dhs0319/bills/core/auth/QrLogin.kt#L79)保存 `ANDROID_HD`，业务请求默认跟随会话平台，见 [AuthSession.isHd](../core/auth/src/main/java/com/dhs0319/bills/core/auth/AuthStore.kt#L349)。
+- [在线取流](../core/playback/src/main/java/com/dhs0319/bills/core/playback/repository/VideoPlayerRepositoryImpl.kt#L43) 调用 `PlayViewUnite`，请求为 `qn=80`、`fnval=4048`、`isNeedTrial=true`，由 [BiliGrpcClient](../infra/network-grpc/src/main/java/com/dhs0319/bills/infra/grpc/BiliGrpcClient.kt#L41) 与 [GrpcHeaderBuilder](../infra/network-grpc/src/main/java/com/dhs0319/bills/infra/grpc/GrpcHeaderBuilder.kt#L36)生成请求头。
+- HD 身份下，响应中的 `qnPanel` 列出 4K（`120`）和 1080P60（`116`），但 `streamList` 中这两档是 `CONTENT_NOT_SET`，主备媒体地址均为 0；可播档位最高为 1080P（`80`）。
+- 同一 HD 登录令牌，仅把 `PlayViewUnite` 的 gRPC 请求头换成普通 Android 客户端身份后，`120` 与 `116` 均返回 DASH 媒体，主备地址非空。
+- 因此问题不在画质菜单高亮、默认选档、Media3 解码或 `qn` 请求值，而在服务端按**播放请求使用的客户端身份**下发了不同媒体内容。
+- HD 身份的 `/x/v2/account/mine` 返回 `vip.status=0`，但同一令牌的普通 Android 取流身份仍能返回 4K；不能仅据此认定账号权益过期。
+- [启动初始化](../app/src/main/java/com/dhs0319/bills/AppInitializer.kt#L93-L94)会把“需要4k”开关写回关闭，退出后再次启动也会保持关闭。该行为按现有设计保留；排查或验收前需先按现有流程打开开关，避免把开关状态误归因于登录方式。
+
+### 修复方案
+
+**目标：** 保留扫码和短信的 `HD_LOGIN` 登录、`ANDROID_HD` 会话与现有账号校验，仅让**在线点播**的 `PlayViewUnite` 使用普通 Android 客户端身份。不要切换登录平台，不要修改 `mine` 校验、Cookie 合并、切号隔离或其他业务请求。
+
+1. 在公共 gRPC 层增加**单次请求**的客户端身份选择：
+   - 在 `infra/network-grpc` 新增客户端身份枚举，例如 `GrpcClientIdentity { Account, AndroidPhone }`。
+   - `BiliGrpcClient.call` 增加默认参数 `clientIdentity = Account`；`GrpcHeaderBuilder.build` 接收同一参数。默认路径仍使用 `session.appProfile`，现有调用不受影响。
+   - `AndroidPhone` 映射到 `BiliRestProfile.APP`，只影响 `app-key`、`user-agent`、`x-bili-device-bin`、`x-bili-fawkes-req-bin`、`x-bili-metadata-bin` 等客户端标识与元数据；`mid`、令牌、`legalRegion`、票据、`authorization` 和鉴权失败复核仍来自原会话。
+   - 不要为这次请求构造新的 `AuthSession`，不要修改 `AuthStore`。
+
+2. 只修改在线点播调用：
+   - 在 [VideoPlayerRepositoryImpl.fetchPlaybackSource](../core/playback/src/main/java/com/dhs0319/bills/core/playback/repository/VideoPlayerRepositoryImpl.kt#L43-L60) 的 `PlayViewUnite` 调用中显式传入普通 Android 身份。
+   - 保持 `buildRequest` 的 `qn`、`fnval`、`isNeedTrial` 等业务参数不变；问题不在这些字段。
+   - 游客 Web 取流分支与本次修复无关，保持现状。
+
+3. 明确边界：
+   - 不修改 [AppInitializer](../app/src/main/java/com/dhs0319/bills/AppInitializer.kt#L93-L94) 的“需要4k”清零逻辑，保持退出后再次启动仍关闭；复现或验收时按现有流程重新打开开关。
+   - 不要只改 `qn=120` 或仅设置 `fourk`；HD 身份下即使列出 4K 面板，也可能没有媒体地址。
+   - 不要把 HD 登录凭据保存为 `ANDROID`；候选账号的 `mine` 会改用普通 Android 配置，无法确认 HD 登录签发的账号。
+   - 不要全局关闭 HD 会话；动态、消息、搜索、心跳、字幕和弹幕继续跟随当前会话。
+   - [离线下载取源](../core/download/src/main/java/com/dhs0319/bills/core/download/VideoDownloadRepository.kt#L302-L322)虽然也调用 `PlayViewUnite`，但属于另一条业务链路；本方案默认不覆盖下载。若需下载 4K，应单独决定是否传入同一客户端身份并单独处理。
+
+### 修复要点
+
+- `qnPanel` 只描述可展示画质；播放器只能播放 `streamList` 中带实际媒体地址的流，不能用菜单是否出现“4K”判断修复效果。
+- 修复应覆盖扫码和短信两种 HD 登录入口，使用支持 4K 的同一分 P，并在新播放会话中重新取流，避免小窗或缓存复用旧源；按现有设计先确认“需要4k”开关已打开。
+- 本地回归应覆盖登录与 gRPC 默认行为；若实现单次身份选择，应补充请求身份映射测试，确保默认路径仍跟随会话、仅在线点播设例外。
