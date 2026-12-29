@@ -46,6 +46,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -72,6 +73,7 @@ import com.dhs0319.bills.core.designsystem.component.PlayerTopControls
 import com.dhs0319.bills.core.designsystem.component.PlayerControlTextButton
 import com.dhs0319.bills.core.designsystem.component.formatPlaybackDownloadSpeed
 import com.dhs0319.bills.core.designsystem.component.rememberBiliImageRequest
+import com.dhs0319.bills.core.designsystem.theme.LocalAppFontScale
 import com.dhs0319.bills.core.designsystem.R as DesignSystemR
 import com.dhs0319.bills.infra.player.danmaku.DanmakuLayer
 import com.dhs0319.bills.infra.player.danmaku.rememberDanmakuOverlayState
@@ -291,6 +293,8 @@ internal fun VideoPlayerPane(
                             Text(
                                 text = title,
                                 style = MaterialTheme.typography.titleSmall,
+                                fontSize = 15.sp * LocalAppFontScale.current,
+                                lineHeight = 22.sp,
                                 color = Color.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Clip,
