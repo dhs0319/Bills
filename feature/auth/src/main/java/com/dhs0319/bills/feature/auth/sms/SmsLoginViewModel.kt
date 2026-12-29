@@ -3,13 +3,15 @@ package com.dhs0319.bills.feature.auth.sms
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dhs0319.bills.core.auth.AuthRepository
+import com.dhs0319.bills.core.auth.LoginValidationException
+import com.dhs0319.bills.core.auth.SmsCodeResult
 import com.dhs0319.bills.core.model.CountryCode
 import com.dhs0319.bills.core.model.GeetestResult
-import com.dhs0319.bills.core.model.SmsCodeResult
 import com.dhs0319.bills.core.model.SmsLoginState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,8 +37,8 @@ class SmsLoginViewModel @Inject constructor(
     val countdown: StateFlow<Int> = _countdown.asStateFlow()
 
     private var countdownJob: Job? = null
-    private var sentCode: SmsCodeResult? = null
-    private var pendingTel = ""
+    private var request: Job? = null
+    private var pending: SmsCodeResult? = null
 
     private val _countryList = MutableStateFlow<List<CountryCode>>(emptyList())
     val countryList: StateFlow<List<CountryCode>> = _countryList.asStateFlow()
@@ -51,13 +53,14 @@ class SmsLoginViewModel @Inject constructor(
         if (_loadingCountries.value || _countryList.value.isNotEmpty()) return
         viewModelScope.launch {
             _loadingCountries.value = true
-            authRepo.getCountryCodes()
-                .onSuccess { response ->
+            try {
+                authRepo.getCountryCodes().onSuccess { response ->
                     _countryList.value = response.list
-                    if (pendingTel.isEmpty()) _selectedCountry.value = response.default
+                    if (_state.value == SmsLoginState.Idle) _selectedCountry.value = response.default
                 }
-                .onFailure { /* 失败保持默认 +86 */ }
-            _loadingCountries.value = false
+            } finally {
+                _loadingCountries.value = false
+            }
         }
     }
 
@@ -70,74 +73,62 @@ class SmsLoginViewModel @Inject constructor(
     fun sendSms(tel: String) {
         val cid = _selectedCountry.value.countryCode
         if (!canSendSms(tel, cid, _state.value, _countdown.value)) return
-        sentCode = null
-        pendingTel = tel
-        doSendSms(tel, cid)
-    }
-
-    private fun doSendSms(
-        tel: String, cid: Int,
-        geeValidate: String = "", geeSeccode: String = "",
-        geeChallenge: String = "", recaptchaToken: String = ""
-    ) {
-        viewModelScope.launch {
-            _state.value = SmsLoginState.SendingSms
-
-            authRepo.sendSmsCode(tel, cid, geeValidate, geeSeccode, geeChallenge, recaptchaToken)
-                .onSuccess { result ->
-                    if (result.needGeetest) {
-                        _state.value = SmsLoginState.NeedGeetest(
-                            gt = result.geeGt,
-                            challenge = result.geeChallenge,
-                            token = result.recaptchaToken
-                        )
-                    } else {
-                        sentCode = result
-                        _state.value = SmsLoginState.SmsSent
-                        startCountdown()
-                    }
-                }
-                .onFailure { e ->
-                    _state.value = SmsLoginState.Error(e.message ?: "发送验证码失败")
-                }
-        }
+        send { authRepo.sendSmsCode(tel, cid) }
     }
 
     fun onGeetestResult(result: GeetestResult, challenge: SmsLoginState.NeedGeetest) {
-        if (_state.value !== challenge) return
-        doSendSms(
-            tel = pendingTel,
-            cid = _selectedCountry.value.countryCode,
-            geeValidate = result.validate,
-            geeSeccode = result.seccode,
-            geeChallenge = result.challenge,
-            recaptchaToken = challenge.token
-        )
+        val previous = pending as? SmsCodeResult.Challenge ?: return
+        if (_state.value !== challenge || previous.state !== challenge) return
+        send { authRepo.continueSms(previous, result) }
+    }
+
+    private fun send(action: suspend () -> Result<SmsCodeResult>) {
+        pending = null
+        _state.value = SmsLoginState.SendingSms
+        request = viewModelScope.launch {
+            val response = action()
+            ensureActive()
+            val result = response.getOrElse {
+                _state.value = SmsLoginState.Error(it.message ?: "发送验证码失败")
+                return@launch
+            }
+            pending = result
+            when (result) {
+                is SmsCodeResult.Challenge -> _state.value = result.state
+                is SmsCodeResult.Sent -> {
+                    _state.value = SmsLoginState.SmsSent
+                    startCountdown()
+                }
+            }
+        }
     }
 
     fun login(tel: String, code: String) {
-        val cid = _selectedCountry.value.countryCode
-        val sent = sentCode ?: return
-        if (tel != pendingTel || code.length != 6 || !_state.value.canSubmitCode()) return
-        viewModelScope.launch {
-            _state.value = SmsLoginState.Logging
-
-            authRepo.loginBySms(tel, cid, code, sent)
-                .onSuccess { credential ->
-                    authRepo.saveCredential(credential)
-                    authRepo.syncLoginProfile(credential)
-                    sentCode = null
-                    _state.value = SmsLoginState.Success
-                }
-                .onFailure { e ->
-                    _state.value = SmsLoginState.Error(e.message ?: "登录失败", canRetryLogin = true)
-                }
+        val sent = pending as? SmsCodeResult.Sent ?: return
+        if (code.length != 6 || !_state.value.canSubmitCode()) return
+        if (!sent.matches(tel, _selectedCountry.value.countryCode)) return
+        _state.value = SmsLoginState.Logging
+        request = viewModelScope.launch {
+            val response = authRepo.loginBySms(code, sent)
+            ensureActive()
+            response.onSuccess {
+                pending = null
+                _state.value = SmsLoginState.Success
+            }.onFailure { e ->
+                val retryCode = e !is LoginValidationException
+                if (!retryCode) pending = null
+                _state.value = SmsLoginState.Error(e.message ?: "登录失败", canRetryLogin = retryCode)
+            }
         }
     }
 
     fun resetState() {
-        sentCode = null
-        pendingTel = ""
+        request?.cancel()
+        request = null
+        countdownJob?.cancel()
+        countdownJob = null
+        _countdown.value = 0
+        pending = null
         _state.value = SmsLoginState.Idle
     }
 

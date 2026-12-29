@@ -5,7 +5,6 @@ import com.dhs0319.bills.infra.crypto.BuvidFetcher
 import com.dhs0319.bills.infra.crypto.DeviceIdentity
 import com.dhs0319.bills.infra.crypto.GuestIdGenerator
 import com.dhs0319.bills.infra.crypto.HwIdGenerator
-import com.dhs0319.bills.infra.crypto.LegalRegionCache
 import com.dhs0319.bills.infra.crypto.RegionCodeCache
 import com.dhs0319.bills.infra.crypto.TicketGenerator
 import com.dhs0319.bills.infra.network.NetworkFailureEvents
@@ -91,14 +90,6 @@ object NetworkModule {
     @Singleton
     fun provideRegionCodeCache(): RegionCodeCache {
         return RegionCodeCache()
-    }
-
-    @Provides
-    @Singleton
-    fun provideLegalRegionCache(
-        @ApplicationContext context: Context
-    ): LegalRegionCache {
-        return LegalRegionCache(context)
     }
 
     @Provides

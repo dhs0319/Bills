@@ -136,6 +136,12 @@ internal class SpaceCollectionPages {
     private val webKeys = mutableSetOf<String>()
     private val items = mutableStateListOf<SpaceCategory.Collection>()
 
+    fun reset() {
+        indices.clear()
+        webKeys.clear()
+        items.clear()
+    }
+
     fun seed(tabs: List<SpaceCategory.Collection>, profile: SpaceProfile): SpaceFeed<SpaceCategory.Collection> {
         tabs.forEachIndexed { index, tab -> indices[tab.key] = index }
         items.addAll(tabs)
@@ -172,9 +178,20 @@ internal class SpacePages<T, K>(private val key: (T) -> K) {
         items.clear()
     }
 
-    fun accept(page: List<T>, hasMore: Boolean): SpaceFeed<T> {
-        val fresh = page.filter { seen.add(key(it)) }
+    fun accept(page: List<T>, hasMore: Boolean, continueOnEmpty: Boolean = false): SpaceFeed<T> {
+        val fresh = page.filterTo(ArrayList(page.size)) { seen.add(key(it)) }
         if (fresh.isNotEmpty()) items.addAll(fresh)
-        return SpaceFeed(items = items.toList(), hasMore = hasMore && fresh.isNotEmpty())
+        return SpaceFeed(items = items.toList(), hasMore = hasMore && (fresh.isNotEmpty() || continueOnEmpty))
+    }
+
+    // 只在游标可推进时跨过空页或全重复页，连续三页无新增则交给用户手动继续。
+    inline fun loadNext(fetch: () -> SpaceFeed<T>): SpaceFeed<T> {
+        val start = items.size
+        var attempts = 0
+        while (true) {
+            val result = fetch()
+            if (!result.hasMore || result.items.size > start) return result
+            if (++attempts == 3) return result.copy(error = "连续多页没有新动态，请重试")
+        }
     }
 }

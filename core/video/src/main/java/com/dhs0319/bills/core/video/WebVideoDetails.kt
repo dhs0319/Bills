@@ -21,6 +21,8 @@ import com.dhs0319.bills.core.model.VideoStat
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.model.VideoTargetTool
 import com.dhs0319.bills.infra.network.BiliRestClient
+import com.dhs0319.bills.infra.network.BiliRestProfile
+import com.dhs0319.bills.infra.network.appProfile
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -40,18 +42,21 @@ class WebVideoDetails @Inject constructor(
     private val auth: AuthProvider
 ) {
     private val cards = DetailCache<Long, OwnerCounts>(16, 60_000)
-    private val recommendations = DetailCache<Pair<Long, Long>, List<VideoRelate>>(4, 60_000)
+    private val recommendations = DetailCache<Pair<Any, Long>, List<VideoRelate>>(4, 60_000)
     private val tags = DetailCache<Long, List<String>>(8, 60_000)
-    private val followsViewer = DetailCache<Pair<Long, Long>, Boolean>(16, 60_000)
+    private val followsViewer = DetailCache<Pair<Any, Long>, Boolean>(16, 60_000)
 
     // Use the same signed REST transport as the existing page-cover lookup. Only the
     // viewer-specific calls need login. The reverse relation is keyed by both accounts.
-    private suspend fun get(path: String, params: Map<String, String>, personalized: Boolean = false) =
-        rest.getSigned(
+    private suspend fun get(path: String, params: Map<String, String>, personalized: Boolean = false): JSONObject {
+        val session = auth.session
+        return rest.getSigned(
             url = "${BiliConstants.BASE_URL_API}/x/$path",
-            params = if (personalized) params + ("access_key" to auth.accessToken) else params,
+            params = if (personalized) params + ("access_key" to session.accessToken) else params,
+            profile = if (personalized) session.appProfile else BiliRestProfile.APP,
             cancelWithCaller = true
         )
+    }
 
     internal suspend fun fetch(
         ids: VideoRequestIds,
@@ -90,13 +95,13 @@ class WebVideoDetails @Inject constructor(
     }
 
     suspend fun ownerFollowsViewer(mid: Long): Boolean = withContext(Dispatchers.IO) {
-        val viewer = auth.mid
-        if (viewer <= 0 || viewer == mid) return@withContext false
+        val viewer = auth.session
+        if (viewer.mid <= 0 || viewer.mid == mid) return@withContext false
         optional {
-            followsViewer.getOrLoad(viewer to mid) {
+            followsViewer.getOrLoad(viewer.cacheKey to mid) {
                 val attribute = get("space/acc/relation", mapOf("mid" to mid.toString()), personalized = true)
                     .getJSONObject("data").getJSONObject("be_relation").optInt("attribute")
-                (attribute in 2..6).takeIf { auth.mid == viewer }
+                (attribute in 2..6).takeIf { auth.session === viewer }
             }
         } == true
     }
@@ -115,12 +120,12 @@ class WebVideoDetails @Inject constructor(
     }
 
     suspend fun related(aid: Long): List<VideoRelate> = withContext(Dispatchers.IO) {
-        val viewer = auth.mid
+        val viewer = auth.session
         optional {
-            recommendations.getOrLoad(viewer to aid) {
-                get("web-interface/archive/related", mapOf("aid" to aid.toString()), personalized = viewer > 0)
+            recommendations.getOrLoad(viewer.cacheKey to aid) {
+                get("web-interface/archive/related", mapOf("aid" to aid.toString()), personalized = viewer.mid > 0)
                     .getJSONArray("data").objects(::mapRelated)
-                    .takeIf { it.isNotEmpty() && auth.mid == viewer }
+                    .takeIf { it.isNotEmpty() && auth.session === viewer }
             }
         }.orEmpty()
     }

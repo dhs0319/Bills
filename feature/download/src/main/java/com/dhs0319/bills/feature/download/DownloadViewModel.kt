@@ -239,11 +239,12 @@ class DownloadViewModel @Inject constructor(
 
     private suspend fun parseInput(input: String): VideoDownloadRequest {
         val state = _formState.value
-        val epId = VideoTargetTool.epId(input)
+        val link = VideoTargetTool.ParsedUri(input)
+        val epId = link.epId()
             ?: EP_REGEX.find(input)?.groupValues?.get(1)?.toLongOrNull()
-        val seasonId = VideoTargetTool.arg(input, "season_id")
+        val seasonId = link.arg("season_id")
             ?.toLongOrNull()
-            ?: VideoTargetTool.arg(input, "seasonId")?.toLongOrNull()
+            ?: link.arg("seasonId")?.toLongOrNull()
             ?: SS_REGEX.find(input)?.groupValues?.get(1)?.toLongOrNull()
         if ((epId != null && epId > 0L) || (seasonId != null && seasonId > 0L)) {
             val result = detailRepository.fetchVideoDetail(
@@ -274,11 +275,10 @@ class DownloadViewModel @Inject constructor(
             )
         }
 
-        val bvid = VideoTargetTool.bvid(input) ?: BV_REGEX.find(input)?.value
-        val aid = VideoTargetTool.aid(input)
-            ?: AV_REGEX.find(input)?.groupValues?.get(1)?.toLongOrNull()
-            ?: input.toLongOrNull()
-        val cid = VideoTargetTool.cid(input)
+        val bvid = link.bvid() ?: BV_REGEX.find(input)?.value
+        val aid = link.aid()
+            ?: AV_REGEX.find(input)?.groupValues?.get(1)?.toLongOrNull()?.takeIf { it > 0L }
+        val cid = link.cid()
         if (aid == null && bvid == null) error("请输入链接、av号或BV号")
         val result = detailRepository.fetchVideoDetail(
             ids = VideoRequestIds(

@@ -13,6 +13,7 @@ import com.dhs0319.bills.core.common.BiliConstants
 import com.dhs0319.bills.core.common.UserAgentBuilder
 import com.dhs0319.bills.core.common.log.Logger
 import datacenter.hakase.protobuf.AndroidDeviceInfoOuterClass
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -55,33 +56,44 @@ class TicketGenerator(
     private val deviceInfoCollector = DeviceInfoCollector(context, deviceIdentity)
     private val backgroundRefreshing = AtomicBoolean(false)
 
+    // 同一快照读取归属、票据和有效期。旧缓存没有归属时按未命中处理。
+    private class CachedTicket(val mid: Long, val value: String, val expiresAt: Long)
+    @Volatile private var saved: CachedTicket? = null
+
+    private fun snapshot(): CachedTicket = saved ?: synchronized(this) {
+        saved ?: CachedTicket(
+            prefs.getLong("ticket_mid", -1L),
+            prefs.getString("ticket", "").orEmpty(),
+            prefs.getLong("ticket_expire_at_ms", 0L)
+        ).also { saved = it }
+    }
+
+    private fun currentTicket(mid: Long, minRemaining: Long = 0L): String? =
+        snapshot().takeIf {
+            it.mid == mid && it.value.isNotEmpty() && it.expiresAt - System.currentTimeMillis() > minRemaining
+        }?.value
+
     suspend fun getOrRefresh(mid: Long = 0, accessKey: String = ""): String {
-        val now = System.currentTimeMillis()
-        val ticket = cachedTicket()
-        val expireAt = expireAtMs()
-        if (ticket.isNotEmpty() && expireAt - now >= REFRESH_THRESHOLD_MS) return ticket
-        return refresh(mid, accessKey) ?: cachedTicket().takeIf { it.isNotEmpty() && expireAtMs() > System.currentTimeMillis() }.orEmpty()
+        return currentTicket(mid, REFRESH_THRESHOLD_MS) ?: refresh(mid, accessKey) ?: currentTicket(mid).orEmpty()
     }
 
     fun getTicketForHeader(mid: Long = 0, accessKey: String = ""): String {
-        val now = System.currentTimeMillis()
-        val ticket = cachedTicket()
-        val expireAt = expireAtMs()
-        if (expireAt == 0L || expireAt - now < REFRESH_THRESHOLD_MS) {
-            refreshInBackground(mid, accessKey)
-        }
-        return if (ticket.isNotEmpty() && expireAt > now) ticket else ""
+        val ticket = snapshot().takeIf { it.mid == mid && it.value.isNotEmpty() }
+        val remaining = (ticket?.expiresAt ?: 0L) - System.currentTimeMillis()
+        if (remaining < REFRESH_THRESHOLD_MS) refreshInBackground(mid, accessKey)
+        return if (remaining > 0) ticket?.value.orEmpty() else ""
     }
 
     fun getTicketInfo(): Map<String, String> {
-        return mapOf(
-            "ticket" to cachedTicket(),
-            "expireAt" to expireAtMs().toString()
-        )
+        val ticket = snapshot()
+        return mapOf("ticket" to ticket.value, "expireAt" to ticket.expiresAt.toString())
     }
 
+    @Synchronized
     fun clearCachedTicket() {
+        saved = CachedTicket(-1L, "", 0L)
         prefs.edit {
+            remove("ticket_mid")
             remove("ticket")
             remove("ticket_expire_at_ms")
         }
@@ -91,18 +103,16 @@ class TicketGenerator(
         return deviceInfoCollector.collect(mid)
     }
 
-    private fun cachedTicket(): String = prefs.getString("ticket", "") ?: ""
-
-    private fun expireAtMs(): Long = prefs.getLong("ticket_expire_at_ms", 0)
-
     private fun refreshInBackground(mid: Long, accessKey: String) {
         if (!backgroundRefreshing.compareAndSet(false, true)) return
         bgScope.launch {
             try {
                 refresh(mid, accessKey)
                 Logger.d(TAG) { "后台刷新 ticket 完成" }
-            } catch (e: Exception) {
-                Logger.w(TAG) { "后台刷新 ticket 失败: ${e.message}" }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Logger.w(TAG) { "后台刷新 ticket 失败" }
             } finally {
                 backgroundRefreshing.set(false)
             }
@@ -111,30 +121,28 @@ class TicketGenerator(
 
     private suspend fun refresh(mid: Long, accessKey: String = ""): String? {
         return refreshMutex.withLock {
-            val now = System.currentTimeMillis()
-            val cached = cachedTicket()
-            val expireAt = expireAtMs()
-            if (cached.isNotEmpty() && expireAt - now >= REFRESH_THRESHOLD_MS) return@withLock cached
+            val before = snapshot()
+            currentTicket(mid, REFRESH_THRESHOLD_MS)?.let { return@withLock it }
 
             Logger.d(TAG) { "Refreshing ticket..." }
-            var lastError: Exception? = null
 
             for (attempt in 1..MAX_RETRY) {
                 try {
                     val ticket = fetchFromServer(mid, accessKey)
-                    saveTicket(ticket.ticket, ticket.createdAt, ticket.ttl)
+                    if (!saveTicket(before, mid, ticket)) return@withLock null
                     Logger.d(TAG) { "Ticket refreshed, ttl=${ticket.ttl}s" }
                     return@withLock ticket.ticket
-                } catch (e: Exception) {
-                    lastError = e
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
                     if (attempt == MAX_RETRY) break
                     val delayMs = minOf(attempt * 1000L, 15_000L)
-                    Logger.w(TAG) { "Attempt $attempt failed: ${e.message}, retry in ${delayMs}ms" }
+                    Logger.w(TAG) { "第 $attempt 次刷新失败，稍后重试" }
                     delay(delayMs)
                 }
             }
 
-            Logger.e(TAG, lastError) { "All $MAX_RETRY attempts failed" }
+            Logger.e(TAG) { "请求票据刷新失败" }
             null
         }
     }
@@ -165,7 +173,7 @@ class TicketGenerator(
         val networkBytes = buildNetworkProtobuf()
         val localeBytes = buildLocaleProtobuf()
         val fawkesBytes = buildFawkesProtobuf()
-        val oldTicket = cachedTicket()
+        val oldTicket = currentTicket(mid).orEmpty()
 
         val httpRequest = Request.Builder()
             .url("${BiliConstants.BASE_URL_APP}/$TICKET_ENDPOINT")
@@ -309,12 +317,17 @@ class TicketGenerator(
         }.build().toByteArray()
     }
 
-    private fun saveTicket(ticket: String, createdAtSeconds: Long, ttlSeconds: Long) {
-        val createdAtMs = if (createdAtSeconds > 0) createdAtSeconds * 1000 else System.currentTimeMillis()
-        val expireAtMs = createdAtMs + ttlSeconds * 1000
+    @Synchronized
+    private fun saveTicket(before: CachedTicket, mid: Long, ticket: TicketResp): Boolean {
+        if (saved !== before) return false
+        val createdAtMs = if (ticket.createdAt > 0) ticket.createdAt * 1000 else System.currentTimeMillis()
+        val expireAtMs = createdAtMs + ticket.ttl * 1000
+        saved = CachedTicket(mid, ticket.ticket, expireAtMs)
         prefs.edit {
-            putString("ticket", ticket)
+            putLong("ticket_mid", mid)
+            putString("ticket", ticket.ticket)
             putLong("ticket_expire_at_ms", expireAtMs)
         }
+        return true
     }
 }

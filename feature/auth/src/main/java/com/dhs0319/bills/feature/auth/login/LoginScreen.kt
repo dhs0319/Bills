@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -53,6 +54,11 @@ fun LoginScreen(
     onSwitchToSms: () -> Unit = {}
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    fun leave() {
+        viewModel.cancelLogin()
+        onBack()
+    }
+    BackHandler(enabled = state == QrUiState.SigningIn) { leave() }
     LifecycleResumeEffect(viewModel) {
         viewModel.resume()
         onPauseOrDispose { viewModel.pause() }
@@ -66,7 +72,7 @@ fun LoginScreen(
             TopAppBar(
                 title = { Text("扫码登录") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = { leave() }) {
                         Icon(MirroredSymbols.ArrowBack, contentDescription = "返回")
                     }
                 },
@@ -91,7 +97,7 @@ fun LoginScreen(
                 is QrUiState.Active -> QrLoginContent(current, viewModel::refresh)
                 QrUiState.SigningIn, QrUiState.Success -> {
                     CircularProgressIndicator()
-                    Text("登录成功，正在加载账号信息…")
+                    Text("正在验证账号…")
                 }
                 is QrUiState.Error -> {
                     Text(current.message, color = MaterialTheme.colorScheme.error)

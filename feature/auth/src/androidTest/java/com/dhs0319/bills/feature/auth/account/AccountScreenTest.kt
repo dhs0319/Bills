@@ -19,6 +19,7 @@ class AccountScreenTest {
     private val saved = mapOf(42L to AccountProfile("测试账号", "", "", 5, 20.0))
     private var accounts by mutableStateOf<Map<Long, AccountProfile?>?>(null)
     private var currentMid by mutableStateOf(42L)
+    private var loginRequests = 0
 
     private fun show() {
         compose.setContent {
@@ -27,7 +28,7 @@ class AccountScreenTest {
                     accounts = accounts,
                     currentMid = currentMid,
                     onBack = {},
-                    onAddAccount = {},
+                    onAddAccount = { loginRequests++ },
                     onSwitch = { currentMid = it },
                     onRemove = { accounts = accounts.orEmpty() - it },
                     onLogout = { error("切换到游客后不应退出其他账号") }
@@ -46,6 +47,23 @@ class AccountScreenTest {
         compose.onNodeWithText("测试账号").assertIsDisplayed()
         compose.onNodeWithText("游客").assertIsDisplayed()
         compose.onNodeWithText("添加账号").assertIsDisplayed()
+    }
+
+    @Test
+    fun expiredAccountDisappearsAndGuestCanAddAnAccount() {
+        accounts = saved
+        show()
+        compose.onNodeWithContentDescription("退出登录").performClick()
+        compose.onNodeWithText("退出当前账号").assertIsDisplayed()
+        compose.runOnIdle {
+            accounts = emptyMap()
+            currentMid = 0L
+        }
+        compose.onNodeWithText("退出当前账号").assertDoesNotExist()
+        compose.onNodeWithText("测试账号").assertDoesNotExist()
+        compose.onNodeWithText("游客").assertIsDisplayed()
+        compose.onNodeWithText("添加账号").performClick()
+        compose.runOnIdle { assertEquals(1, loginRequests) }
     }
 
     @Test

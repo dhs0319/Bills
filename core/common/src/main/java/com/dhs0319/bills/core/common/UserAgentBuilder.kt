@@ -5,9 +5,10 @@ package com.dhs0319.bills.core.common
  */
 object UserAgentBuilder {
 
-    fun buildGrpcUserAgent(model: String, osVer: String): String {
+    fun buildGrpcUserAgent(model: String, osVer: String, hd: Boolean = false): String {
+        val version = if (hd) BiliConstants.VERSION_HD else BiliConstants.VERSION
         return "Dalvik/2.1.0 (Linux; U; Android $osVer; $model Build/PQ3A.190605.07021633) " +
-                "${BiliConstants.VERSION} ${buildBiliAppTail(model, osVer)}"
+                "$version ${buildBiliAppTail(model, osVer, hd)}"
     }
 
     fun buildRestfulUserAgent(model: String, osVer: String, hd: Boolean = false): String {

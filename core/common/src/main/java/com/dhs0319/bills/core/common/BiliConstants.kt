@@ -17,10 +17,6 @@ object BiliConstants {
     const val APP_SEC_HD = "b5475a8825547a4fc26c7d518eaaa02e"
     const val APP_KEY_NAME_HD = "android_hd"
 
-    // 手机号登录专用 appkey
-    const val APP_KEY_SMS = "783bbb7264451d82"
-    const val APP_SEC_SMS = "2653583c8873dea268ab9386918b1d65"
-
     const val BUILD = 8620300
     const val BUILD_STR = "8620300"
 

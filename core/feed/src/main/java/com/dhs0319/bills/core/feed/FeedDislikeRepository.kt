@@ -8,7 +8,7 @@ import com.dhs0319.bills.core.model.ThreePointReasonKind
 import com.dhs0319.bills.core.model.VideoTargetTool
 import com.dhs0319.bills.infra.network.BiliRestClient
 import com.dhs0319.bills.infra.network.BiliRestParamBuilder
-import com.dhs0319.bills.infra.network.BiliRestProfile
+import com.dhs0319.bills.infra.network.appProfile
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -23,7 +23,8 @@ class FeedDislikeRepository @Inject constructor(
     // 撤回时沿用原卡片的上报参数，无需附带原因。
     suspend fun updateDislike(context: FeedDislikeContext, reason: ThreePointReason?): String {
         val ts = System.currentTimeMillis() / 1000
-        val params = restParamBuilder.app(BiliRestProfile.APP, ts, authStore.accessToken) + buildMap {
+        val account = authStore.session
+        val params = restParamBuilder.app(account.appProfile, ts, account.accessToken) + buildMap {
             putBaseContext(context)
             put("action_id", pageActionTracker.currentActionId())
             if (reason != null) {
@@ -35,6 +36,7 @@ class FeedDislikeRepository @Inject constructor(
         restClient.getSigned(
             url = BiliConstants.BASE_URL_APP + endpoint,
             params = params,
+            profile = account.appProfile,
             cancelWithCaller = true
         )
         return reason?.toast?.ifBlank { "已提交" } ?: "已撤销"

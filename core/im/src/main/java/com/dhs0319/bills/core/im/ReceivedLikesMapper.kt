@@ -11,12 +11,20 @@ import com.dhs0319.bills.core.model.User
 import com.dhs0319.bills.core.model.im.MsgFeedCursor
 import com.dhs0319.bills.core.model.im.ReceivedLikeItem
 import com.dhs0319.bills.core.model.im.ReceivedLikeType
-import com.dhs0319.bills.core.model.im.ReceivedLikesPage
+import com.dhs0319.bills.core.model.im.MsgFeedPage
 
 internal fun receivedLikesRequest(cursor: MsgFeedCursor?, pageSize: Long): MsgListReq =
+    msgFeedRequest(MsgTabType.ReceiveLike, MsgFeedFilterType.MsgFeed_All, cursor, pageSize)
+
+internal fun msgFeedRequest(
+    tab: MsgTabType,
+    filter: MsgFeedFilterType,
+    cursor: MsgFeedCursor?,
+    pageSize: Long
+): MsgListReq =
     MsgListReq.newBuilder()
-        .setTabType(MsgTabType.ReceiveLike)
-        .setFilterType(MsgFeedFilterType.MsgFeed_All)
+        .setTabType(tab)
+        .setFilterType(filter)
         .setPagesize(pageSize)
         .apply {
             cursor?.let {
@@ -31,19 +39,19 @@ internal fun receivedLikesRequest(cursor: MsgFeedCursor?, pageSize: Long): MsgLi
         }
         .build()
 
-internal fun MsgListRsp.toReceivedLikesPage(): ReceivedLikesPage = ReceivedLikesPage(
-    items = (topCardsList + msgCardsList).mapNotNull { it.toReceivedLikeItem() }
-        .distinctBy { it.key },
-    cursor = if (hasCursor() && !limit.limit) {
-        MsgFeedCursor(
-            id = cursor.id,
-            time = cursor.time,
-            replymsgid = cursor.replymsgid,
-            isEnd = cursor.isEnd
-        )
-    } else null,
-    notice = limit.desc.takeIf { it.isNotBlank() }
-)
+internal fun MsgListRsp.toReceivedLikesPage(): MsgFeedPage<ReceivedLikeItem> =
+    toMsgFeedPage { it.toReceivedLikeItem() }.let { page ->
+        if (topCardsCount == 0) page else page.copy(items = page.items.distinctBy { it.key })
+    }
+
+internal inline fun <T> MsgListRsp.toMsgFeedPage(mapper: (MsgFeedMsgCard) -> T?): MsgFeedPage<T> =
+    MsgFeedPage(
+        items = (if (topCardsCount == 0) msgCardsList else topCardsList + msgCardsList).mapNotNull(mapper),
+        cursor = if (hasCursor() && !limit.limit) {
+            MsgFeedCursor(cursor.id, cursor.time, cursor.replymsgid, cursor.isEnd)
+        } else null,
+        notice = limit.desc.takeIf { it.isNotBlank() }
+    )
 
 private fun MsgFeedMsgCard.toReceivedLikeItem(): ReceivedLikeItem? {
     val (type, msg) = when {

@@ -7,14 +7,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridItemScope
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -94,7 +92,7 @@ fun <T> AdaptiveMediaGrid(
     key: (index: Int, item: T) -> Any = { index, _ -> index },
     contentType: (index: Int, item: T) -> Any? = { _, _ -> null },
     isFullLine: ((T) -> Boolean)? = null,
-    loadingContent: @Composable LazyStaggeredGridItemScope.() -> Unit,
+    loadingContent: (@Composable LazyStaggeredGridItemScope.() -> Unit)? = null,
     headerContent: (@Composable LazyStaggeredGridItemScope.() -> Unit)? = null,
     separatorIndex: Int? = null,
     separatorContent: (@Composable LazyStaggeredGridItemScope.() -> Unit)? = null,
@@ -103,11 +101,15 @@ fun <T> AdaptiveMediaGrid(
         DefaultGridError(msg)
     },
     loadMoreContent: @Composable LazyStaggeredGridItemScope.() -> Unit = {
-        DefaultGridLoadMore()
+        LoadMoreIndicator()
     },
     showLoadMoreErrorMessage: Boolean = true,
     itemContent: @Composable LazyStaggeredGridItemScope.(item: T) -> Unit
 ) {
+    if (items.isEmpty() && isRefreshing && loadingContent == null) {
+        PageLoading(modifier)
+        return
+    }
     val gridState = state ?: rememberLazyStaggeredGridState()
     val validSeparatorIndex = separatorIndex?.takeIf {
         separatorContent != null && it > 0 && it < items.size
@@ -161,7 +163,7 @@ fun <T> AdaptiveMediaGrid(
             contentPadding = contentPadding
         ) {
             when {
-                items.isEmpty() && isRefreshing -> {
+                items.isEmpty() && isRefreshing && loadingContent != null -> {
                     items(
                         count = loadingPlaceholderCount,
                         key = { index -> "loading_$index" },
@@ -279,16 +281,4 @@ private fun DefaultGridError(message: String) {
         color = MaterialTheme.colorScheme.error,
         modifier = Modifier.padding(16.dp)
     )
-}
-
-@Composable
-private fun DefaultGridLoadMore() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        CircularProgressIndicator(modifier = Modifier.size(24.dp))
-    }
 }

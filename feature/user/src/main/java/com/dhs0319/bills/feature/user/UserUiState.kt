@@ -6,5 +6,5 @@ import com.dhs0319.bills.core.auth.MineProfile
 @Immutable
 data class UserUiState(
     val profile: MineProfile = MineProfile(),
-    val showAccountExpiredDialog: Boolean = profile.needsLogin
+    val showAccountExpiredDialog: Boolean = profile.expired
 )

@@ -5,13 +5,14 @@ import com.bapis.bilibili.relation.interfaces.FollowingReq
 import com.bapis.bilibili.relation.interfaces.ModifyRelationReply
 import com.dhs0319.bills.core.auth.AccountRelationChanges
 import com.dhs0319.bills.core.auth.AuthStore
+import com.dhs0319.bills.core.common.AuthSession
 import com.dhs0319.bills.core.common.BiliConstants
 import com.dhs0319.bills.core.model.VideoTargetTool
 import com.dhs0319.bills.infra.crypto.BiliSessionId
 import com.dhs0319.bills.infra.grpc.BiliGrpcClient
 import com.dhs0319.bills.infra.network.BiliRestClient
 import com.dhs0319.bills.infra.network.BiliRestParamBuilder
-import com.dhs0319.bills.infra.network.BiliRestProfile
+import com.dhs0319.bills.infra.network.appProfile
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -59,14 +60,14 @@ class VideoActionRepository @Inject constructor(
     }
 
     suspend fun setLiked(aid: Long, liked: Boolean): String? {
-        requireAidAndToken(aid)
+        val account = requireAidAndToken(aid)
         val json = restClient.postSigned(
             url = "${BiliConstants.BASE_URL_APP}$LIKE_ENDPOINT",
-            params = appParams() + mapOf(
+            params = appParams(account) + mapOf(
                 "aid" to aid.toString(),
                 "like" to if (liked) "0" else "1"
             ),
-            profile = BiliRestProfile.APP
+            profile = account.appProfile
         )
         versions.invalidate(aid)
         return json.optJSONObject("data")
@@ -75,14 +76,14 @@ class VideoActionRepository @Inject constructor(
     }
 
     suspend fun setDisliked(aid: Long, disliked: Boolean): String? {
-        requireAidAndToken(aid)
+        val account = requireAidAndToken(aid)
         val json = restClient.postSigned(
             url = "${BiliConstants.BASE_URL_APP}$DISLIKE_ENDPOINT",
-            params = appParams() + mapOf(
+            params = appParams(account) + mapOf(
                 "aid" to aid.toString(),
                 "dislike" to if (disliked) "0" else "1"
             ),
-            profile = BiliRestProfile.APP
+            profile = account.appProfile
         )
         versions.invalidate(aid)
         return json.optJSONObject("data")
@@ -91,30 +92,30 @@ class VideoActionRepository @Inject constructor(
     }
 
     suspend fun addCoins(aid: Long, amount: Int) {
-        requireAidAndToken(aid)
+        val account = requireAidAndToken(aid)
         require(amount in 1..2) { "投币数量无效" }
         restClient.postSigned(
             url = "${BiliConstants.BASE_URL_APP}$COIN_ENDPOINT",
-            params = appParams() + mapOf(
+            params = appParams(account) + mapOf(
                 "aid" to aid.toString(),
                 "multiply" to amount.toString(),
                 "select_like" to "0"
             ),
-            profile = BiliRestProfile.APP
+            profile = account.appProfile
         )
         versions.invalidate(aid)
     }
 
     suspend fun fetchFavoriteFolders(aid: Long): List<VideoFavoriteFolder> {
-        requireAidAndToken(aid)
+        val account = requireAidAndToken(aid)
         val json = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_API}$FAVORITE_FOLDERS_ENDPOINT",
-            params = appParams() + mapOf(
-                "up_mid" to authStore.mid.toString(),
+            params = appParams(account) + mapOf(
+                "up_mid" to account.mid.toString(),
                 "type" to VIDEO_RESOURCE_TYPE,
                 "rid" to aid.toString()
             ),
-            profile = BiliRestProfile.APP
+            profile = account.appProfile
         )
         val list = json.optJSONObject("data")?.optJSONArray("list") ?: return emptyList()
         return buildList {
@@ -140,11 +141,11 @@ class VideoActionRepository @Inject constructor(
         addFolderIds: Set<Long>,
         removeFolderIds: Set<Long>
     ) {
-        requireAidAndToken(aid)
+        val account = requireAidAndToken(aid)
         if (addFolderIds.isEmpty() && removeFolderIds.isEmpty()) return
         restClient.postSigned(
             url = "${BiliConstants.BASE_URL_API}$FAVORITE_DEAL_ENDPOINT",
-            params = appParams() + buildMap {
+            params = appParams(account) + buildMap {
                 put("rid", aid.toString())
                 put("type", VIDEO_RESOURCE_TYPE)
                 if (addFolderIds.isNotEmpty()) {
@@ -154,21 +155,23 @@ class VideoActionRepository @Inject constructor(
                     put("del_media_ids", removeFolderIds.joinToString(","))
                 }
             },
-            profile = BiliRestProfile.APP
+            profile = account.appProfile
         )
         versions.invalidate(aid)
     }
 
-    private fun requireAidAndToken(aid: Long) {
+    private fun requireAidAndToken(aid: Long): AuthSession {
         check(aid > 0L) { "视频信息无效" }
-        check(authStore.accessToken.isNotBlank()) { "请先登录" }
+        val account = authStore.session
+        check(account.accessToken.isNotBlank()) { "请先登录" }
+        return account
     }
 
-    private fun appParams(): Map<String, String> {
+    private fun appParams(account: AuthSession): Map<String, String> {
         return restParamBuilder.app(
-            profile = BiliRestProfile.APP,
+            profile = account.appProfile,
             ts = System.currentTimeMillis() / 1000,
-            accessKey = authStore.accessToken
+            accessKey = account.accessToken
         )
     }
 

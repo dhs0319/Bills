@@ -7,12 +7,12 @@ internal class WatchLaterFirstPageCache(private val nowMillis: () -> Long) {
     private var version = 0L
     private var entry: Entry? = null
 
-    private data class Entry(val mid: Long, val time: Long, val page: WatchLaterPage)
+    private data class Entry(val mid: Long, val sessionKey: Any, val time: Long, val page: WatchLaterPage)
 
     @Synchronized
-    fun get(mid: Long): WatchLaterPage? {
+    fun get(mid: Long, sessionKey: Any): WatchLaterPage? {
         val cached = entry ?: return null
-        if (cached.mid == mid && nowMillis() - cached.time < 15_000L) return cached.page
+        if (cached.mid == mid && cached.sessionKey === sessionKey && nowMillis() - cached.time < 15_000L) return cached.page
         entry = null
         return null
     }
@@ -25,9 +25,9 @@ internal class WatchLaterFirstPageCache(private val nowMillis: () -> Long) {
     }
 
     @Synchronized
-    fun put(requestVersion: Long, mid: Long, page: WatchLaterPage) {
+    fun put(requestVersion: Long, mid: Long, sessionKey: Any, page: WatchLaterPage) {
         if (version == requestVersion && mid > 0L && page.items.isNotEmpty()) {
-            entry = Entry(mid, nowMillis(), page)
+            entry = Entry(mid, sessionKey, nowMillis(), page)
         }
     }
 }

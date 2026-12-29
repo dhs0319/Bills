@@ -66,7 +66,7 @@ sealed interface HistoryTarget {
     data class Live(val route: LiveRoute) : HistoryTarget
 
     @Immutable
-    data class Article(val opusId: String) : HistoryTarget
+    data class Article(val opusId: String, val opusType: Int) : HistoryTarget
 }
 
 enum class WatchLaterTab(

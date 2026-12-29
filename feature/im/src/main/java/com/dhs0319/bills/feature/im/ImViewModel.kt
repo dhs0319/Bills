@@ -44,7 +44,7 @@ class ImViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            authRepo.currentMidFlow.collectLatest { mid ->
+            authRepo.sessionMids.collectLatest { mid ->
                 reqId += 1L
                 authVersion += 1L
                 cache.clear()

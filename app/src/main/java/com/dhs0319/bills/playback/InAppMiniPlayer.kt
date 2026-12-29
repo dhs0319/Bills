@@ -4,7 +4,6 @@ import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,7 +32,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Player
@@ -45,6 +43,7 @@ import com.composables.icons.materialsymbols.outlinedfilled.Fullscreen
 import com.composables.icons.materialsymbols.outlinedfilled.Play_arrow
 import com.dhs0319.bills.core.designsystem.component.BiliAsyncImage
 import com.dhs0319.bills.core.designsystem.component.BiliImageVariant
+import com.dhs0319.bills.core.designsystem.component.PlayerControlDefaults
 import com.dhs0319.bills.core.designsystem.icon.AppIcons
 import com.dhs0319.bills.core.model.StreamPlaybackSessionState
 import com.dhs0319.bills.core.model.StreamPlaybackTarget
@@ -113,7 +112,7 @@ fun InAppMiniPlayer(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(74.dp)
+                    .height(68.dp)
                     .background(bottomScrim)
             )
 
@@ -175,7 +174,8 @@ private fun MiniPlayerTopControls(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 2.dp),
+            .padding(horizontal = PlayerControlDefaults.HorizontalPadding, vertical = 2.dp),
+        horizontalArrangement = PlayerControlDefaults.ActionArrangement,
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (isLive) LiveBadge()
@@ -219,16 +219,13 @@ private fun LiveBadge() {
 private fun MiniPlayerIconButton(
     icon: ImageVector,
     contentDescription: String,
-    onClick: () -> Unit,
-    buttonSize: Dp = 40.dp,
-    iconSize: Dp = 19.dp
+    onClick: () -> Unit
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
-            .size(buttonSize)
+            .size(PlayerControlDefaults.ButtonSize)
             .clickable(
-                interactionSource = interactionSource,
+                interactionSource = null,
                 indication = null,
                 role = Role.Button,
                 onClick = onClick
@@ -239,7 +236,7 @@ private fun MiniPlayerIconButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = Color.White,
-            modifier = Modifier.size(iconSize)
+            modifier = Modifier.size(PlayerControlDefaults.IconSize)
         )
     }
 }
@@ -252,11 +249,10 @@ private fun MiniPlayerBottomControls(
     onTogglePlay: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val playInteractionSource = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 10.dp, end = 6.dp, top = 18.dp, bottom = 4.dp),
+            .padding(horizontal = PlayerControlDefaults.HorizontalPadding, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(
@@ -282,23 +278,10 @@ private fun MiniPlayerBottomControls(
                 )
             }
         }
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .clickable(
-                    interactionSource = playInteractionSource,
-                    indication = null,
-                    role = Role.Button,
-                    onClick = onTogglePlay
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = if (playRequested) AppIcons.Pause else MaterialSymbols.OutlinedFilled.Play_arrow,
-                contentDescription = if (playRequested) "暂停" else "播放",
-                tint = Color.White,
-                modifier = Modifier.size(20.dp)
-            )
-        }
+        MiniPlayerIconButton(
+            icon = if (playRequested) AppIcons.Pause else MaterialSymbols.OutlinedFilled.Play_arrow,
+            contentDescription = if (playRequested) "暂停" else "播放",
+            onClick = onTogglePlay
+        )
     }
 }

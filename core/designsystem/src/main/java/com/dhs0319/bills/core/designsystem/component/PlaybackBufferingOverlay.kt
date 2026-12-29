@@ -20,8 +20,8 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.dhs0319.bills.core.designsystem.R
+import kotlin.math.roundToLong
 import kotlinx.coroutines.delay
-import java.util.Locale
 
 @Composable
 fun PlaybackBufferingOverlay(
@@ -61,12 +61,10 @@ fun PlaybackBufferingOverlay(
 }
 
 fun formatPlaybackDownloadSpeed(bytesPerSecond: Long): String {
-    val kilobytesPerSecond = bytesPerSecond.coerceAtLeast(0L) / 1024.0
-    return if (kilobytesPerSecond >= 1024.0) {
-        String.format(Locale.US, "%.1f MB/s", kilobytesPerSecond / 1024.0)
-    } else {
-        "${kilobytesPerSecond.toInt()} KB/s"
-    }
+    if (bytesPerSecond <= 0L) return "0 KB/s"
+    if (bytesPerSecond < 1024 * 1024) return "${bytesPerSecond / 1024} KB/s"
+    val tenths = (bytesPerSecond * 10.0 / (1024 * 1024)).roundToLong()
+    return "${tenths / 10}.${tenths % 10} MB/s"
 }
 
 private const val BUFFERING_INDICATOR_DELAY_MS = 300L

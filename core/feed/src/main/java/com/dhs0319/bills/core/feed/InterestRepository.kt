@@ -10,7 +10,7 @@ import com.dhs0319.bills.core.model.InterestPageMaterial
 import com.dhs0319.bills.core.model.UinterestResponse
 import com.dhs0319.bills.infra.network.BiliRestClient
 import com.dhs0319.bills.infra.network.BiliRestParamBuilder
-import com.dhs0319.bills.infra.network.BiliRestProfile
+import com.dhs0319.bills.infra.network.appProfile
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -25,15 +25,15 @@ class InterestRepository @Inject constructor(
 ) {
 
     suspend fun fetchUinterest(): UinterestResponse {
-        val accessToken = authStore.accessToken
-        check(accessToken.isNotBlank()) { "请先登录" }
+        val account = authStore.session
+        check(account.accessToken.isNotBlank()) { "请先登录" }
         val ts = System.currentTimeMillis() / 1000
         val json = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_APP}$UINTEREST_ENDPOINT",
-            params = restParamBuilder.app(BiliRestProfile.APP, ts, accessToken) + mapOf(
+            params = restParamBuilder.app(account.appProfile, ts, account.accessToken) + mapOf(
                 "need_all_label" to "1"
             ),
-            profile = BiliRestProfile.APP
+            profile = account.appProfile
         )
         return withContext(Dispatchers.Default) {
             val data = json.getJSONObject("data")

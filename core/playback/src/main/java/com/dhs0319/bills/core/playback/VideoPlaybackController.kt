@@ -43,7 +43,6 @@ interface VideoPlaybackController {
     fun seekTo(positionMs: Long)
     fun setSpeed(speed: Float)
     fun switchVideoQuality(quality: Int)
-    fun switchVideoAudio(audioId: Int)
     suspend fun switchVideoToAudioOnly(): Boolean
     suspend fun restoreVideoFromAudioOnly(): Boolean
 }

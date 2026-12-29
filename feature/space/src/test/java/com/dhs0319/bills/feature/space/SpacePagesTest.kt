@@ -136,6 +136,35 @@ class SpacePagesTest {
         assertFalse(pages.accept(emptyList(), true).canAutoLoad)
     }
 
+    @Test fun advancingDynamicPagesSkipDuplicatesAndEmptyResultsWithoutChangingThePreviousSnapshot() {
+        val previous = pages.accept(listOf("a"), true)
+        val responses = listOf(listOf("a"), emptyList(), listOf("a", "b"))
+        var calls = 0
+        val feed = pages.loadNext {
+            pages.accept(responses[calls++], hasMore = true, continueOnEmpty = true)
+        }
+        assertEquals(3, calls)
+        assertEquals(listOf("a"), previous.items)
+        assertEquals(listOf("a", "b"), feed.items)
+        assertTrue(feed.canAutoLoad)
+    }
+
+    @Test fun staleCursorOrLastPageStopsImmediately() {
+        pages.accept(listOf("a"), true)
+        var calls = 0
+        val duplicate = pages.loadNext {
+            calls++
+            pages.accept(listOf("a"), hasMore = true, continueOnEmpty = false)
+        }
+        assertEquals(SpaceFeed(listOf("a")), duplicate)
+        val end = pages.loadNext {
+            calls++
+            pages.accept(emptyList(), hasMore = false, continueOnEmpty = true)
+        }
+        assertEquals(duplicate, end)
+        assertEquals(2, calls)
+    }
+
     @Test fun replacementResetsSeenKeys() {
         pages.accept(listOf("a", "b"), true)
         pages.reset()

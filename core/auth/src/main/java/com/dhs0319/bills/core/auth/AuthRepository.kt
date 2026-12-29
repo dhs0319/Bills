@@ -1,20 +1,19 @@
 package com.dhs0319.bills.core.auth
 
-import androidx.core.net.toUri
+import com.dhs0319.bills.core.common.AuthSession
+import com.dhs0319.bills.core.common.BiliConstants
 import com.dhs0319.bills.core.common.log.Logger
-import com.dhs0319.bills.core.model.LoginCredential
 import com.dhs0319.bills.core.model.CountryCode
 import com.dhs0319.bills.core.model.CountryListResponse
-import com.dhs0319.bills.core.model.SmsCodeResult
+import com.dhs0319.bills.core.model.GeetestResult
+import com.dhs0319.bills.core.model.LoginCredential
 import com.dhs0319.bills.core.model.User
-import java.security.MessageDigest
 import com.dhs0319.bills.infra.crypto.DeviceIdentity
 import com.dhs0319.bills.infra.crypto.GuestIdGenerator
-import com.dhs0319.bills.core.common.BiliConstants
 import com.dhs0319.bills.infra.network.BiliRestClient
 import com.dhs0319.bills.infra.network.BiliRestParamBuilder
-import com.dhs0319.bills.infra.network.BiliRestProfile
-import com.dhs0319.bills.infra.crypto.LegalRegionCache
+import com.dhs0319.bills.infra.network.BiliRestProfile.HD_LOGIN
+import com.dhs0319.bills.infra.network.appProfile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -22,9 +21,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -36,13 +35,15 @@ class AuthRepository @Inject constructor(
     private val guestIdGenerator: GuestIdGenerator,
     private val deviceIdentity: DeviceIdentity,
     private val restParamBuilder: BiliRestParamBuilder,
-    private val cacheManager: CacheManager,
-    private val legalRegionCache: LegalRegionCache
+    private val cacheManager: CacheManager
 ) {
 
     private val _currentMidFlow = MutableStateFlow(authStore.mid)
     val currentMidFlow: StateFlow<Long> = _currentMidFlow.asStateFlow()
     private val profileSessions = MutableStateFlow(MineProfileSession(_currentMidFlow.value))
+
+    // 账号 ID 不变时，新的登录会话仍会触发依赖登录态的页面重载。
+    val sessionMids: Flow<Long> = profileSessions.map { it.mid }
 
     companion object {
         private const val TAG = "AuthRepository"
@@ -66,20 +67,20 @@ class AuthRepository @Inject constructor(
             publishAccount()
         }
 
-    private fun publishAccount(newLogin: Boolean = false) {
+    private fun publishAccount(newLogin: Boolean = false, verified: User? = null, expired: Boolean = false) {
         val mid = authStore.mid
-        if (newLogin || mid != profileSessions.value.mid) {
-            profileSessions.value = MineProfileSession(mid)
-        }
         _currentMidFlow.value = mid
+        if (newLogin || mid != profileSessions.value.mid) {
+            profileSessions.value = MineProfileSession(mid, verified, expired)
+        }
     }
 
     suspend fun getQrCode(): QrLoginSession {
+        val accountKey = authStore.session.cacheKey
         val sessionId = cacheManager.generateLoginSessionId()
-        val profile = BiliRestProfile.QR_LOGIN
         val json = restClient.postSigned(
             url = "${BiliConstants.BASE_URL_PASSPORT}$QR_AUTH_CODE_ENDPOINT",
-            params = restParamBuilder.passport(profile, System.currentTimeMillis() / 1000) + mapOf(
+            params = loginParams() + mapOf(
                 "app_id" to "",
                 "code" to "",
                 "device_tourist_id" to cacheManager.guestId,
@@ -88,9 +89,9 @@ class AuthRepository @Inject constructor(
                 "login_session_id" to sessionId,
                 "spm_id" to "from_spmid"
             ),
-            profile = profile
+            profile = HD_LOGIN
         )
-        return parseQrSession(json.getJSONObject("data"), sessionId)
+        return parseQrSession(json.getJSONObject("data"), sessionId, accountKey)
     }
 
     suspend fun waitForQrLogin(
@@ -100,12 +101,11 @@ class AuthRepository @Inject constructor(
     ): QrPollResult = awaitQrConfirmation(remainingMillis, onScanned) { pollQrCode(session) }
 
     private suspend fun pollQrCode(session: QrLoginSession): QrPollResult {
-        val profile = BiliRestProfile.QR_LOGIN
         val (dt, deviceMeta) = guestIdGenerator.generateLoginDtAndDeviceMeta(session.sessionId)
             ?: error("暂时无法获取登录所需的设备信息")
-        val (json, region) = restClient.postSignedReadHeader(
+        val response = restClient.postLogin(
             url = "${BiliConstants.BASE_URL_PASSPORT}$QR_POLL_ENDPOINT",
-            params = restParamBuilder.passport(profile, System.currentTimeMillis() / 1000) + mapOf(
+            params = loginParams() + mapOf(
                 "auth_code" to session.authCode,
                 "device_tourist_id" to cacheManager.guestId,
                 "device_meta" to deviceMeta,
@@ -114,27 +114,26 @@ class AuthRepository @Inject constructor(
                 "login_session_id" to session.sessionId,
                 "spm_id" to "from_spmid"
             ),
-            headerName = "x-bili-metadata-legal-region",
-            profile = profile,
             checkCode = false
         )
-        return parseQrPoll(json, region)
+        return parseQrPoll(response.body, response.region, response.cookies)
     }
 
     suspend fun logout(mid: Long) {
-        if (authStore.mid != mid || mid <= 0) return
-        val accessToken = authStore.accessToken
+        val session = authStore.session
+        if (session.mid != mid || mid <= 0) return
+        val accessToken = session.accessToken
         try {
             val ts = System.currentTimeMillis() / 1000
 
             restClient.postSigned(
                 url = "${BiliConstants.BASE_URL_PASSPORT}$REVOKE_ENDPOINT",
-                params = restParamBuilder.passport(BiliRestProfile.APP, ts, accessToken) + mapOf(
+                params = restParamBuilder.passport(session.appProfile, ts, accessToken) + mapOf(
                     "from_access_key" to accessToken,
                     "mid" to mid.toString(),
                     "revoke_type" to "2"
                 ),
-                profile = BiliRestProfile.APP
+                profile = session.appProfile
             )
         } catch (e: CancellationException) {
             throw e
@@ -143,21 +142,27 @@ class AuthRepository @Inject constructor(
         }
         // 等待期间可能切换账号，或同一账号已经重新登录。
         if (!authStore.matchesAccount(mid, accessToken)) return
-        if (authStore.mid == mid) {
-            cacheManager.clearSession()
-            legalRegionCache.clear()
-        }
+        if (authStore.mid == mid && authStore.session !== session) return
         removeAccount(mid)
     }
 
-    fun completeQrLogin(result: QrPollResult.Confirmed) {
-        legalRegionCache.set(result.region)
-        saveCredential(result.credential)
-    }
+    suspend fun completeQrLogin(session: QrLoginSession, result: QrPollResult.Confirmed) =
+        completeLogin(result.credential, result.region, session.accountKey)
 
-    fun saveCredential(credential: LoginCredential) {
-        authStore.saveCredential(credential)
-        publishAccount(newLogin = true)
+    private suspend fun completeLogin(credential: LoginCredential, region: String, accountKey: Any) {
+        val pending = credential.toAuthSession(region)
+        verifyLogin(
+            expectedMid = pending.mid,
+            fetch = { fetchMineInfo(pending, validatingLogin = true) },
+            stillCurrent = { authStore.session.cacheKey === accountKey }
+        ) { verified ->
+            val user = if (verified.sign.isBlank()) {
+                verified.withCachedSign(authStore.getUserInfo(verified.mid))
+            } else verified
+            cacheManager.clearTicketCache()
+            authStore.saveCredential(credential, user, region)
+            publishAccount(newLogin = true, verified = user)
+        }
     }
 
     val accountProfiles = authStore.accountProfiles
@@ -166,191 +171,163 @@ class AuthRepository @Inject constructor(
         withContext(Dispatchers.IO) { authStore.loadAccountProfiles() }
 
     fun switchAccount(mid: Long): LoginCredential? {
-        val result = authStore.switchAccount(mid)
-        publishAccount()
+        val result = authStore.switchAccount(mid) ?: return null
+        publishAccount(newLogin = true)
         return result
     }
 
     fun removeAccount(mid: Long) {
+        val active = mid == authStore.mid
         authStore.removeAccount(mid)
-        publishAccount()
+        if (active) publishGuest(expired = false)
+    }
+
+    private fun publishGuest(expired: Boolean) {
+        cacheManager.clearSession()
+        cacheManager.clearTicketCache()
+        publishAccount(expired = expired)
     }
 
     fun getUserInfo(): User? = authStore.getUserInfo()
 
-    // 登录已经完成，弱网下限制账号管理页头像和昵称的等待时间。
-    suspend fun syncLoginProfile(credential: LoginCredential) {
-        val session = profileSessions.value
-        if (session.mid != credential.mid || authStore.accessToken != credential.accessToken) return
-        try {
-            withTimeoutOrNull(3_000) { session.myInfo { fetchMyInfo(session, credential.accessToken) } }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            Logger.w(TAG) { "登录后同步账号资料失败" }
-        }
-    }
-
     @OptIn(ExperimentalCoroutinesApi::class)
+    // 过期提示随移除后的游客会话一起发布，避免切换会话时丢失提示。
     val mineProfiles: Flow<MineProfile> = profileSessions.transformLatest { session ->
-        val cached = authStore.getUserInfo()?.takeIf { it.mid == session.mid }
-        emit(MineProfile(cached, mid = session.mid))
-        if (session.mid <= 0L || profileSessions.value !== session) return@transformLatest
-        val accessToken = authStore.accessToken
-        val profile = session.resolve(
-            fetchMine = { fetchMineInfo(accessToken) },
-            fetchMyInfo = { fetchMyInfo(session, accessToken) },
-            cached = cached
-        )
-        if (profileSessions.value === session) emit(profile)
+        val account = authStore.session
+        fun isCurrent() = profileSessions.value === session && authStore.session === account && account.mid == session.mid
+        if (!isCurrent()) return@transformLatest
+        if (session.mid <= 0L) {
+            emit(session.guestProfile())
+            return@transformLatest
+        }
+        val verified = session.freshMine()
+        val cached = verified ?: authStore.getUserInfo(session.mid)
+        val fetchMine: suspend () -> User? = { fetchMineInfo(account) }
+        val fetchInfo: suspend () -> User = { fetchMyInfo(account) }
+        if (verified == null) {
+            emit(MineProfile(cached, mid = session.mid))
+            if (!isCurrent()) return@transformLatest
+        }
+        val profile = session.resolve(fetchMine, fetchInfo, cached)
+        if (!isCurrent()) return@transformLatest
+        if (profile != null) {
+            emit(profile)
+            if (!session.awaitExpiry(account, ::isCurrent, fetchMine, fetchInfo)) return@transformLatest
+        }
+        if (isCurrent() && authStore.expireAccount(account)) publishGuest(expired = true)
     }
 
-    private suspend fun fetchMyInfo(session: MineProfileSession, accessToken: String): User {
+    private suspend fun fetchMyInfo(account: AuthSession): User {
         val ts = System.currentTimeMillis() / 1000
         val json = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_APP}$MY_INFO_ENDPOINT",
-            params = restParamBuilder.app(BiliRestProfile.APP, ts, accessToken) + mapOf(
+            params = restParamBuilder.app(account.appProfile, ts, account.accessToken) + mapOf(
                 "buvid" to deviceIdentity.buvid,
                 "local_id" to deviceIdentity.buvid
             ),
-            profile = BiliRestProfile.APP,
-            cancelWithCaller = true
+            profile = account.appProfile,
+            cancelWithCaller = true,
+            reportLoginFailure = false
         )
         val user = checkNotNull(parseAccountInfo(json.getJSONObject("data")))
-        if (user.mid == session.mid && profileSessions.value === session) {
-            authStore.saveUserInfo(user)
+        if (user.mid == account.mid && authStore.session === account) {
+            if (authStore.getUserInfo(account.mid) != user) authStore.saveUserInfo(user)
         }
         return user
     }
 
-    private suspend fun fetchMineInfo(accessToken: String): User? {
+    private suspend fun fetchMineInfo(account: AuthSession, validatingLogin: Boolean = false): User? {
         val ts = System.currentTimeMillis() / 1000
         val json = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_APP}$MINE_ENDPOINT",
-            params = restParamBuilder.app(BiliRestProfile.APP, ts, accessToken),
-            profile = BiliRestProfile.APP,
-            cancelWithCaller = true
+            params = restParamBuilder.app(account.appProfile, ts, account.accessToken),
+            profile = account.appProfile,
+            cancelWithCaller = true,
+            pending = account.takeIf { validatingLogin },
+            reportLoginFailure = false
         )
-        return parseAccountInfo(json.getJSONObject("data"))
+        return parseMineInfo(json.getJSONObject("data"))
     }
 
     // ── 短信登录 ──
 
-    suspend fun sendSmsCode(
-        tel: String, cid: Int,
-        geeValidate: String = "", geeSeccode: String = "",
-        geeChallenge: String = "", recaptchaToken: String = ""
-    ): Result<SmsCodeResult> = runCatching {
-        val ts = System.currentTimeMillis() / 1000
-        val loginSessionId = generateLoginSessionId()
-        cacheManager.saveSession(cacheManager.guestId, cacheManager.sessionId, loginSessionId)
+    suspend fun sendSmsCode(tel: String, cid: Int): Result<SmsCodeResult> = runCatching {
+        val session = SmsLoginSession(tel, cid, cacheManager.generateLoginSessionId(), authStore.session.cacheKey)
+        cacheManager.saveSession(cacheManager.guestId, cacheManager.sessionId, session.sessionId)
+        sendSmsCode(session)
+    }.onFailure { if (it is CancellationException) throw it }
 
-        val params = restParamBuilder.passport(BiliRestProfile.SMS, ts) + buildMap {
-            put("cid", cid.toString())
-            put("tel", tel)
-            put("login_session_id", loginSessionId)
-            if (geeValidate.isNotEmpty()) put("gee_validate", geeValidate)
-            if (geeSeccode.isNotEmpty()) put("gee_seccode", geeSeccode)
-            if (geeChallenge.isNotEmpty()) put("gee_challenge", geeChallenge)
-            if (recaptchaToken.isNotEmpty()) put("recaptcha_token", recaptchaToken)
+    suspend fun continueSms(challenge: SmsCodeResult.Challenge, result: GeetestResult) = runCatching {
+        sendSmsCode(challenge.session, result, challenge.state.token)
+    }.onFailure { if (it is CancellationException) throw it }
+
+    private suspend fun sendSmsCode(
+        session: SmsLoginSession,
+        geetest: GeetestResult? = null,
+        recaptchaToken: String = ""
+    ): SmsCodeResult {
+        session.checkCurrent(authStore.session)
+        val params = loginParams() + buildMap {
+            put("cid", session.cid.toString())
+            put("tel", session.tel)
+            put("login_session_id", session.sessionId)
+            if (geetest != null) {
+                put("gee_validate", geetest.validate)
+                put("gee_seccode", geetest.seccode)
+                put("gee_challenge", geetest.challenge)
+                if (recaptchaToken.isNotEmpty()) put("recaptcha_token", recaptchaToken)
+            }
         }
-
         val json = restClient.postSignedRaw(
             url = "${BiliConstants.BASE_URL_PASSPORT}$SMS_SEND_ENDPOINT",
             params = params,
-            profile = BiliRestProfile.SMS
+            profile = HD_LOGIN
         )
-
-        val code = json.optInt("code", -1)
-        val data = json.optJSONObject("data")
-
-        when (code) {
-            0 -> {
-                val recaptchaUrl = data?.optString("recaptcha_url").orEmpty()
-                if (recaptchaUrl.isEmpty()) {
-                    parseSentSms(data, loginSessionId)
-                } else {
-                    // 成功但需要极验 (recaptcha_url 非空)
-                    val uri = recaptchaUrl.toUri()
-                    SmsCodeResult(
-                        needGeetest = true,
-                        geeGt = uri.getQueryParameter("gee_gt").orEmpty(),
-                        geeChallenge = uri.getQueryParameter("gee_challenge").orEmpty(),
-                        recaptchaToken = uri.getQueryParameter("recaptcha_token").orEmpty()
-                    )
-                }
-            }
-            86214 -> {
-                // 86214: 极验参数在 data 中
-                SmsCodeResult(
-                    needGeetest = true,
-                    geeGt = data?.optString("gee_gt").orEmpty(),
-                    geeChallenge = data?.optString("gee_challenge").orEmpty(),
-                    recaptchaToken = data?.optString("recaptcha_token").orEmpty()
-                )
-            }
-            // 2400: 需要先 preCapture
-            2400 -> preCapture()
-            else -> throw Exception(json.optString("message", "发送验证码失败 (code=$code)"))
+        session.checkCurrent(authStore.session)
+        return session.parseResponse(json) {
+            val pre = restClient.postSigned(
+                url = "${BiliConstants.BASE_URL_PASSPORT}$PRE_CAPTURE_ENDPOINT",
+                params = loginParams(),
+                profile = HD_LOGIN
+            )
+            session.checkCurrent(authStore.session)
+            pre.getJSONObject("data")
         }
-    }.onFailure { if (it is CancellationException) throw it }
-
-    private suspend fun preCapture(): SmsCodeResult {
-        val ts = System.currentTimeMillis() / 1000
-        val json = restClient.postSigned(
-            url = "${BiliConstants.BASE_URL_PASSPORT}$PRE_CAPTURE_ENDPOINT",
-            params = restParamBuilder.passport(BiliRestProfile.SMS, ts),
-            profile = BiliRestProfile.SMS
-        )
-        val data = json.getJSONObject("data")
-        return SmsCodeResult(
-            needGeetest = true,
-            geeGt = data.optString("gee_gt", ""),
-            geeChallenge = data.optString("gee_challenge", ""),
-            recaptchaToken = data.optString("recaptcha_token", "")
-        )
     }
 
-    suspend fun loginBySms(
-        tel: String, cid: Int, code: String, sent: SmsCodeResult
-    ): Result<LoginCredential> = runCatching {
-        val ts = System.currentTimeMillis() / 1000
-        val loginSessionId = sent.loginSessionId
-        require(loginSessionId.isNotBlank() && sent.captchaKey.isNotBlank())
+    suspend fun loginBySms(code: String, sent: SmsCodeResult.Sent): Result<Unit> = runCatching {
+        val session = sent.session
+        session.checkCurrent(authStore.session)
+        val (dt, deviceMeta) = guestIdGenerator.generateLoginDtAndDeviceMeta(session.sessionId)
+            ?: error("暂时无法获取登录所需的设备信息")
+        session.checkCurrent(authStore.session)
 
-        val (dt, deviceMeta) = guestIdGenerator.generateLoginDtAndDeviceMeta(loginSessionId)
-            ?: throw Exception("生成 dt 和 device_meta 失败")
-
-        val params = restParamBuilder.passport(BiliRestProfile.SMS, ts) + mapOf(
+        val params = loginParams() + mapOf(
             "captcha_key" to sent.captchaKey,
-            "cid" to cid.toString(),
+            "cid" to session.cid.toString(),
             "code" to code,
             "device_tourist_id" to cacheManager.guestId,
             "device_meta" to deviceMeta,
             "dt" to dt,
             "from_pv" to "main.my-information.my-login.0.click",
             "from_url" to "bilibili://user_center/mine",
-            "login_session_id" to loginSessionId,
-            "tel" to tel
+            "login_session_id" to session.sessionId,
+            "tel" to session.tel
         )
 
-        val (json, legalRegion) = restClient.postSignedReadHeader(
+        val response = restClient.postLogin(
             url = "${BiliConstants.BASE_URL_PASSPORT}$SMS_LOGIN_ENDPOINT",
-            params = params,
-            headerName = "x-bili-metadata-legal-region",
-            profile = BiliRestProfile.SMS
+            params = params
         )
-        val credential = parseLoginCredential(json.getJSONObject("data"))
-        legalRegionCache.set(legalRegion)
-        credential
+        val credential = parseLoginCredential(response.body.getJSONObject("data"), response.cookies)
+        completeLogin(credential, response.region, session.accountKey)
     }.onFailure { if (it is CancellationException) throw it }
 
     suspend fun getCountryCodes(): Result<CountryListResponse> = runCatching {
-        val ts = System.currentTimeMillis() / 1000
         val json = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_PASSPORT}$COUNTRY_CODE_ENDPOINT",
-            params = restParamBuilder.passport(BiliRestProfile.SMS, ts),
-            profile = BiliRestProfile.SMS,
+            params = loginParams(),
+            profile = HD_LOGIN,
             cancelWithCaller = true
         )
         val data = json.getJSONObject("data")
@@ -370,18 +347,5 @@ class AuthRepository @Inject constructor(
         CountryListResponse(default = default, list = list)
     }.onFailure { if (it is CancellationException) throw it }
 
-    private fun generateLoginSessionId(): String {
-        val buvid = deviceIdentity.buvid
-        val tsMs = System.currentTimeMillis().toString()
-        val input = buvid + tsMs
-        val md = MessageDigest.getInstance("MD5")
-        return md.digest(input.toByteArray()).joinToString("") { "%02x".format(it) }
-    }
-
-}
-
-internal fun parseSentSms(data: JSONObject?, loginSessionId: String): SmsCodeResult {
-    val key = data?.opt("captcha_key") as? String
-    check(!key.isNullOrBlank() && key != "null") { "未收到有效验证码信息，请重试" }
-    return SmsCodeResult(loginSessionId = loginSessionId, captchaKey = key)
+    private fun loginParams() = restParamBuilder.passport(HD_LOGIN, System.currentTimeMillis() / 1000)
 }

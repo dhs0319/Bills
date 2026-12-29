@@ -27,9 +27,7 @@ data class ListenItem(
 
 data class ListenRcmdResult(
     val items: List<ListenItem>,
-    val historyLen: Long,
-    val hasMore: Boolean,
-    val nextPageToken: String
+    val nextPageToken: String?
 )
 
 data class ListenPlayInfo(

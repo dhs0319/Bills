@@ -5,6 +5,7 @@ import android.util.Base64
 import com.dhs0319.bills.core.common.BiliConstants
 import com.dhs0319.bills.core.common.UserAgentBuilder
 import com.dhs0319.bills.core.common.log.Logger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -32,7 +33,6 @@ class GuestIdGenerator(
         private const val TAG = "GuestIdGenerator"
         private const val GET_KEY_ENDPOINT = "/x/passport-login/web/key"
         private const val GUEST_ID_ENDPOINT = "/x/passport-user/guest/reg"
-        private const val MAX_ERROR_BODY_LOG_BYTES = 4_096L
         private const val AES_LETTER = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
     }
 
@@ -62,14 +62,11 @@ class GuestIdGenerator(
 
             val ts = (System.currentTimeMillis() / 1000).toString()
             val deviceInfoJson = deviceInfoCollector.buildGuestDeviceInfoJson()
-            Logger.d(TAG) { "设备信息: $deviceInfoJson" }
             val payload = generateDtAndEncryptedPayload(deviceInfoJson) ?: run {
                 Logger.e(TAG) { "生成 guest device_info 失败" }
                 return null
             }
             val (dtValue, encryptedDeviceInfo) = payload
-            Logger.d(TAG) { "dt (RSA Base64): ${dtValue.take(50)}..." }
-            Logger.d(TAG) { "device_info (Hex): ${encryptedDeviceInfo.take(50)}..." }
 
             val params = mapOf(
                 "build" to BiliConstants.BUILD_STR,
@@ -88,7 +85,6 @@ class GuestIdGenerator(
             )
 
             val signedBody = AppSigner.sign(params)
-            Logger.d(TAG) { "签名后的参数: ${signedBody.take(200)}..." }
 
             val requestBody = signedBody.toRequestBody(
                 "application/x-www-form-urlencoded; charset=utf-8".toMediaTypeOrNull()
@@ -121,30 +117,24 @@ class GuestIdGenerator(
 
                     if (response.code == 200) {
                         val json = JSONObject(response.body?.string() ?: "")
-                        Logger.d(TAG) { "服务器响应: $json" }
 
                         if (json.getInt("code") == 0) {
-                            val guestId = json.getJSONObject("data").getLong("guest_id").toString()
-                            Logger.d(TAG) { "成功获取 guestid: $guestId" }
-                            guestId
+                            json.getJSONObject("data").getLong("guest_id").toString()
                         } else {
                             val code = json.optInt("code", -1)
-                            val msg = json.optString("message")
-                            Logger.e(TAG) { "API 返回错误: code=$code, message=$msg" }
+                            Logger.e(TAG) { "获取游客标识失败（$code）" }
                             null
                         }
                     } else {
                         Logger.e(TAG) { "HTTP 错误: ${response.code}" }
-                        if (Logger.isDebug) {
-                            val bodyText = response.peekBody(MAX_ERROR_BODY_LOG_BYTES).string()
-                            Logger.e(TAG) { "响应内容: $bodyText" }
-                        }
                         null
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Logger.e(TAG, e) { "获取 guestid 异常" }
+            Logger.e(TAG) { "获取游客标识异常（${e.javaClass.simpleName}）" }
             null
         }
     }
@@ -158,7 +148,6 @@ class GuestIdGenerator(
         val cached = prefs.getString("guest_id", null)
 
         if (!cached.isNullOrEmpty()) {
-            Logger.d(TAG) { "使用缓存的 guestid: $cached" }
             return cached
         }
 
@@ -168,12 +157,11 @@ class GuestIdGenerator(
                 .putString("guest_id", guestId)
                 .putLong("cache_time", System.currentTimeMillis())
                 .apply()
-            Logger.d(TAG) { "获取并缓存新的 guestid: $guestId" }
             return guestId
         }
 
         val fallback = System.currentTimeMillis().toString()
-        Logger.w(TAG) { "获取 guestid 失败，使用备用值: $fallback" }
+        Logger.w(TAG) { "获取游客标识失败，使用备用值" }
         return fallback
     }
 
@@ -233,8 +221,10 @@ class GuestIdGenerator(
             }
 
             dtValue to encryptedPayload
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Logger.e(TAG, e) { "生成 dt 和设备载荷失败" }
+            Logger.e(TAG) { "生成设备载荷失败（${e.javaClass.simpleName}）" }
             null
         }
     }
@@ -271,8 +261,10 @@ class GuestIdGenerator(
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Logger.e(TAG, e) { "获取 RSA 密钥异常" }
+            Logger.e(TAG) { "获取公钥异常（${e.javaClass.simpleName}）" }
             false
         }
     }

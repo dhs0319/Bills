@@ -25,7 +25,7 @@ class BiliRestParamBuilder @Inject constructor(
         return buildMap {
             put("build", profile.build)
             put("c_locale", LOCALE)
-            put("channel", BiliConstants.CHANNEL)
+            put("channel", profile.channel)
             put("disable_rcmd", ZERO)
             put("mobi_app", profile.mobiApp)
             put("platform", BiliConstants.PLATFORM)

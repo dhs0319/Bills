@@ -26,8 +26,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
@@ -60,7 +58,8 @@ fun DynamicPostCard(
     modifier: Modifier = Modifier,
     wide: Boolean = false,
     host: SpaceRoute? = null,
-    hostAvatar: String? = null
+    hostAvatar: String? = null,
+    extraMenuItems: (@Composable (dismiss: () -> Unit) -> Unit)? = null
 ) {
     val open = remember(item, onOpenDynamic, onOpenLive, onOpenVideo) {
         {
@@ -73,9 +72,9 @@ fun DynamicPostCard(
             }
         }
     }
-    val openSpace = remember(host, onOpenSpace) {
+    val openSpace = if (host == null) onOpenSpace else remember(host, onOpenSpace) {
         { route: SpaceRoute ->
-            val current = host != null && if (route.mid > 0L && host.mid > 0L) {
+            val current = if (route.mid > 0L && host.mid > 0L) {
                 route.mid == host.mid
             } else {
                 !route.name.isNullOrBlank() && route.name == host.name
@@ -94,7 +93,7 @@ fun DynamicPostCard(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            PostHeader(item, host?.name, hostAvatar)
+            PostHeader(item, host, hostAvatar, openSpace, extraMenuItems)
             val text = remember(item) { item.postText() }
             item.topic?.trim('#', ' ')?.takeIf { it.isNotBlank() && text?.startsWith("#$it") != true }?.let {
                 Text("# $it", style = MaterialTheme.typography.titleSmall, color = colors.primary,
@@ -102,17 +101,6 @@ fun DynamicPostCard(
             }
             if (!text.isNullOrBlank()) PostText(text, item.emotes, item.mentions, open, openSpace)
             PostMedia(item, open, openSpace)
-            item.commentPreview?.let { comment ->
-                val line = colors.outlineVariant
-                Text(
-                    comment, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.drawBehind {
-                        val start = Offset(1.dp.toPx(), 0f)
-                        drawLine(line, start, start.copy(y = size.height), strokeWidth = 2.dp.toPx())
-                    }.padding(start = 9.dp)
-                )
-            }
             item.stats?.let {
                 DynamicStatsRow(
                     stats = it, modifier = Modifier.padding(top = 3.dp, bottom = 2.dp),
@@ -124,22 +112,35 @@ fun DynamicPostCard(
 }
 
 @Composable
-private fun PostHeader(item: DynamicItem, hostName: String?, hostAvatar: String?) {
+private fun PostHeader(
+    item: DynamicItem,
+    host: SpaceRoute?,
+    hostAvatar: String?,
+    onOpenSpace: (SpaceRoute) -> Unit,
+    extraMenuItems: (@Composable (dismiss: () -> Unit) -> Unit)?
+) {
     val colors = MaterialTheme.colorScheme
     val author = item.author
-    val name = author?.name ?: hostName ?: "未知作者"
+    val name = author?.name ?: host?.name ?: "未知作者"
+    val route = item.spaceRoute
+    val authorModifier = if (host == null && route != null) {
+        Modifier.clickable(onClickLabel = "打开作者空间") { onOpenSpace(route) }
+    } else Modifier
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        AvatarImage(author?.avatar ?: hostAvatar, name, Modifier.size(40.dp))
+        AvatarImage(author?.avatar ?: hostAvatar, name, authorModifier.size(40.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                name, style = MaterialTheme.typography.titleSmall,
+                name, modifier = authorModifier, style = MaterialTheme.typography.titleSmall,
                 color = colors.primary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
             )
-            val meta = remember(item) {
-                listOfNotNull(item.publishedText ?: author?.pubAction, author?.pubLocation)
-                    .joinToString(" · ")
+            val published = item.publishedText ?: author?.pubAction
+            val location = author?.pubLocation
+            val meta = when {
+                location.isNullOrBlank() -> published
+                published.isNullOrBlank() -> location
+                else -> "$published · $location"
             }
-            if (meta.isNotBlank()) {
+            if (!meta.isNullOrBlank()) {
                 Text(meta, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -149,13 +150,13 @@ private fun PostHeader(item: DynamicItem, hostName: String?, hostAvatar: String?
                 modifier = Modifier.background(colors.primary.copy(alpha = 0.12f), MaterialTheme.shapes.extraSmall)
                     .padding(horizontal = 7.dp, vertical = 3.dp))
         }
-        PostMenu(item.id)
+        PostMenu(item.id, extraMenuItems)
     }
 }
 
 @Composable
-private fun PostMenu(id: String) {
-    // Defer menu setup until the first tap, then keep it for the dismiss animation.
+private fun PostMenu(id: String, extraMenuItems: (@Composable (dismiss: () -> Unit) -> Unit)?) {
+    // 首次点击后才创建菜单，关闭时保留退场动画。
     var show by remember { mutableStateOf<Boolean?>(null) }
     Box {
         IconButton(onClick = { show = true }, modifier = Modifier.size(32.dp)) {
@@ -167,6 +168,7 @@ private fun PostMenu(id: String) {
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
         DropdownMenu(expanded = expanded, onDismissRequest = { show = false }) {
+            extraMenuItems?.invoke { show = false }
             DropdownMenuItem(
                 text = { Text("复制动态链接") },
                 onClick = {

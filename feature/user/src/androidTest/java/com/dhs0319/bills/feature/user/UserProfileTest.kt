@@ -10,11 +10,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.dhs0319.bills.core.auth.MineProfile
@@ -24,6 +26,7 @@ import com.dhs0319.bills.core.designsystem.theme.ThemeMode
 import com.dhs0319.bills.core.model.User
 import com.dhs0319.bills.feature.user.collage.UserCollageSection
 import com.dhs0319.bills.feature.user.collage.rememberUserCollagePalette
+import com.dhs0319.bills.feature.user.component.AccountExpiredDialog
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -36,9 +39,8 @@ class UserProfileTest {
     private fun show(mode: ThemeMode) {
         compose.setContent {
             BiliTheme(ThemeConfig(themeMode = mode)) {
-                UserContent(
+                UserScreen(
                     state = state,
-                    onDismissExpired = { state = state.copy(showAccountExpiredDialog = false) },
                     onNavigateToAccount = { openedAccount = true },
                     onNavigateToSettings = {},
                     onNavigate = {},
@@ -60,7 +62,7 @@ class UserProfileTest {
         compose.onNodeWithText("UID: 42").assertIsDisplayed()
         compose.runOnIdle { state = UserUiState(MineProfile(user)) }
         compose.onNodeWithText(user.name).assertIsDisplayed()
-        compose.onNodeWithText("请重新登录").assertDoesNotExist()
+        compose.onNodeWithText("账号已过期，请重新登录").assertDoesNotExist()
         compose.onNodeWithText("硬币 0.0", substring = true).assertIsDisplayed()
         compose.onAllNodesWithText("--").assertCountEquals(3)
         compose.runOnIdle { state = UserUiState(MineProfile(user, hasStats = true)) }
@@ -95,14 +97,37 @@ class UserProfileTest {
     }
 
     @Test
-    fun confirmedExpiryCanBeDismissedAndSameAccountCanReturn() {
-        state = UserUiState(MineProfile(needsLogin = true))
-        show(ThemeMode.LIGHT)
-        compose.onNodeWithText("请重新登录").assertIsDisplayed()
+    fun expiredDialogOnlyNeedsAcknowledgement() {
+        state = UserUiState(MineProfile(expired = true))
+        compose.setContent {
+            BiliTheme {
+                if (state.showAccountExpiredDialog) {
+                    AccountExpiredDialog { state = state.copy(showAccountExpiredDialog = false) }
+                }
+            }
+        }
+        compose.onNodeWithText("账号已过期，请重新登录").assertIsDisplayed()
+        compose.onNodeWithText("重新登录").assertDoesNotExist()
         compose.onNodeWithText("知道了").performClick()
-        compose.onNodeWithText("请重新登录").assertDoesNotExist()
-        compose.runOnIdle { state = UserUiState(MineProfile(User(42, "重新登录", ""))) }
-        compose.onNodeWithText("重新登录").assertIsDisplayed()
-        compose.onNodeWithText("点击登录").assertDoesNotExist()
+        compose.onNodeWithText("账号已过期，请重新登录").assertDoesNotExist()
+    }
+
+    @Test
+    fun expiredDialogSupportsLargeTextInDarkMode() {
+        var visible by mutableStateOf(true)
+        compose.setContent {
+            BiliTheme(ThemeConfig(themeMode = ThemeMode.DARK)) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                    if (visible) AccountExpiredDialog { visible = false }
+                }
+            }
+        }
+        val message = compose.onNodeWithText("账号已过期，请重新登录").assertIsDisplayed()
+        val button = compose.onNodeWithText("知道了").assertIsDisplayed()
+        val bounds = button.fetchSemanticsNode().boundsInRoot
+        assertTrue(message.fetchSemanticsNode().boundsInRoot.bottom <= bounds.top)
+        assertTrue(bounds.height >= button.fetchSemanticsNode().size.height - 1f)
+        button.performTouchInput { click(center) }
+        message.assertDoesNotExist()
     }
 }

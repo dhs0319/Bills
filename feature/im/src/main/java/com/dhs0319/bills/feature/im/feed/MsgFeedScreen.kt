@@ -48,7 +48,7 @@ fun MsgFeedScreen(
     vm: MsgFeedViewModel = hiltViewModel()
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
-    var detailRecord by remember { mutableStateOf<PublishedRecord?>(null) }
+    var detailRecord by remember(state.sessionId) { mutableStateOf<PublishedRecord?>(null) }
 
     BackHandler(enabled = detailRecord != null) {
         detailRecord = null
@@ -90,6 +90,9 @@ fun MsgFeedScreen(
                         layout = SlidingTabLayout.Content
                     )
                     MsgFeedPane(
+                        state = state,
+                        onRefresh = vm::refresh,
+                        onLoadMore = vm::loadMore,
                         onOpenCommentDetail = { record ->
                             detailRecord = record
                         },

@@ -40,6 +40,10 @@ class ReplyDetailRequestTest {
             val sent = DetailListReq.parseFrom(request.toByteArray())
 
             assertEquals(2, sent.modeValue)
+            assertEquals(123L, sent.oid)
+            assertEquals(1L, sent.type)
+            assertEquals(456L, sent.root)
+            assertEquals(789L, sent.rpid)
             assertEquals(offset, sent.pagination.offset)
         }
     }

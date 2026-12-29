@@ -23,60 +23,60 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhs0319.bills.core.designsystem.component.AvatarImage
 import com.dhs0319.bills.core.designsystem.component.BiliPullToRefreshBox
 import com.dhs0319.bills.core.designsystem.component.CoverImage
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
+import com.dhs0319.bills.core.designsystem.component.showAppToast
 import com.dhs0319.bills.core.model.PUBLISHED_RECORD_KIND_COMMENT
 import com.dhs0319.bills.core.model.PublishedRecord
 import com.dhs0319.bills.core.model.im.MsgFeedItem
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
-fun MsgFeedPane(
+internal fun MsgFeedPane(
+    state: MsgFeedUiState<MsgFeedItem>,
+    onRefresh: () -> Unit,
+    onLoadMore: () -> Unit,
     modifier: Modifier = Modifier,
-    onOpenCommentDetail: (PublishedRecord) -> Unit,
-    vm: MsgFeedViewModel = hiltViewModel()
+    onOpenCommentDetail: (PublishedRecord) -> Unit
 ) {
-    val state by vm.uiState.collectAsStateWithLifecycle()
-
-    LaunchedEffect(Unit) {
-        vm.initLoad()
-    }
+    val context = LocalContext.current
 
     BiliPullToRefreshBox(
         isRefreshing = state.isRefreshing,
-        onRefresh = { vm.refresh() },
+        onRefresh = onRefresh,
         modifier = modifier
     ) {
         if (state.items.isEmpty()) {
+            if (state.canLoadMore && !state.isBusy && state.loadMoreError == null && state.errorMessage == null) {
+                LaunchedEffect(state.cursor) { onLoadMore() }
+            }
             when {
-                state.isLoading -> {
+                state.isBusy -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
                     }
                 }
-                !state.errorMessage.isNullOrBlank() -> {
+                state.errorMessage != null || state.loadMoreError != null -> {
                     StateMessageCard(
-                        text = state.errorMessage.orEmpty(),
+                        text = state.errorMessage ?: state.loadMoreError.orEmpty(),
                         modifier = Modifier.fillMaxSize().padding(16.dp),
                         isError = true,
                         actionText = "重试",
-                        onAction = { vm.refresh() }
+                        onAction = if (state.loadMoreError != null) onLoadMore else onRefresh
                     )
                 }
                 else -> {
                     StateMessageCard(
-                        text = "暂无通知",
+                        text = if (state.isLoggedIn) state.notice ?: "暂无通知" else "请先登录",
                         modifier = Modifier.fillMaxSize().padding(16.dp)
                     )
                 }
@@ -87,23 +87,23 @@ fun MsgFeedPane(
         val listState = rememberLazyListState()
         LaunchedEffect(
             listState,
-            state.items.size,
-            state.canLoadMore,
-            state.isLoadingMore,
+            state.cursor,
+            state.isBusy,
+            state.errorMessage,
             state.loadMoreError
         ) {
             snapshotFlow {
                 val total = listState.layoutInfo.totalItemsCount
                 val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
                 state.canLoadMore &&
-                    !state.isLoadingMore &&
-                    state.loadMoreError.isNullOrBlank() &&
+                    !state.isBusy &&
+                    state.errorMessage == null && state.loadMoreError == null &&
                     total > 0 &&
                     last >= total - 4
             }
                 .distinctUntilChanged()
                 .collect { shouldLoadMore ->
-                    if (shouldLoadMore) vm.loadMore()
+                    if (shouldLoadMore) onLoadMore()
                 }
         }
 
@@ -117,13 +117,25 @@ fun MsgFeedPane(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(state.items, key = { it.msgId }) { item ->
+                state.errorMessage?.let { message ->
+                    item(key = "refresh_error") {
+                        StateMessageCard(
+                            text = message,
+                            isError = true,
+                            actionText = "重试",
+                            onAction = onRefresh
+                        )
+                    }
+                }
+                items(state.items, key = { it.key }) { item ->
                     MsgFeedCard(
                         item = item,
                         onClick = {
                             val record = item.toPublishedRecord()
                             if (record != null) {
                                 onOpenCommentDetail(record)
+                            } else {
+                                context.showAppToast("暂时无法打开该消息对应的内容")
                             }
                         }
                     )
@@ -145,7 +157,7 @@ fun MsgFeedPane(
                             modifier = Modifier.padding(vertical = 8.dp),
                             isError = true,
                             actionText = "重试",
-                            onAction = { vm.loadMore() }
+                            onAction = onLoadMore
                         )
                     }
                 }
@@ -241,12 +253,14 @@ private fun MsgFeedCard(
     }
 }
 
-private fun MsgFeedItem.toPublishedRecord(): PublishedRecord? {
+internal fun MsgFeedItem.toPublishedRecord(): PublishedRecord? {
+    val replyId = sourceId.takeIf { it > 0L } ?: rootId
+    if (subjectId <= 0L || businessId <= 0L || replyId <= 0L) return null
     val user = users.firstOrNull()
     return PublishedRecord(
-        key = "feed_${msgId}",
+        key = "feed_$key",
         kind = PUBLISHED_RECORD_KIND_COMMENT,
-        itemId = sourceId.takeIf { it > 0L } ?: rootId,
+        itemId = replyId,
         targetId = subjectId,
         targetType = businessId,
         senderMid = user?.mid ?: 0L,

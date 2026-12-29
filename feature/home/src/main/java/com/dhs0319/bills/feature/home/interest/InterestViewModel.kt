@@ -40,7 +40,7 @@ class InterestViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            authRepo.currentMidFlow.collect { mid ->
+            authRepo.sessionMids.collect { mid ->
                 loadJob?.cancel()
                 _uiState.value = InterestUiState(isLoggedIn = mid > 0L)
                 if (mid > 0L) refresh()

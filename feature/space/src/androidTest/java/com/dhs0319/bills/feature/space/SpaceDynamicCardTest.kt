@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import com.dhs0319.bills.core.designsystem.theme.BiliTheme
 import com.dhs0319.bills.core.designsystem.theme.ThemeConfig
 import com.dhs0319.bills.core.designsystem.theme.ThemeMode
+import com.dhs0319.bills.core.model.CommentEmote
 import com.dhs0319.bills.core.model.CommentUser
 import com.dhs0319.bills.core.model.DynamicBody
 import com.dhs0319.bills.core.model.DynamicForwardItem
@@ -143,17 +144,33 @@ class SpaceDynamicCardTest {
         compose.runOnIdle { assertEquals(null, opened) }
     }
 
+    @Test fun bodyAndForwardedTextUseSeparateInlineEmotesAndOpenThePost() {
+        val body = CommentEmote("[doge_金箍]", "file:///body.png")
+        val original = DynamicForwardItem(
+            "原作者", "原文[doge]", null, null, null,
+            emotes = listOf(CommentEmote("[doge]", "file:///origin.png"))
+        )
+        show(post.copy(body = DynamicBody.Forward("[doge_金箍]今天", original), emotes = listOf(body)))
+        assertEquals(1, tapTextPart("今天").placeholderRects.filterNotNull().size)
+        compose.runOnIdle {
+            assertEquals(post.id, opened)
+            opened = null
+        }
+        assertEquals(1, tapTextPart("原文").placeholderRects.filterNotNull().size)
+        compose.runOnIdle { assertEquals(post.id, opened) }
+    }
+
     @Test fun videoShowsMetadataAndOpensThePlayer() {
         val video = VideoTarget.Ugc(12, 34)
         val title = "这是一条视频动态"
         show(post.copy(
             body = DynamicBody.Archive(null, title, "file:///cover.png", "热门",
                 listOf("25:02", "99.9万播放", "4439弹幕")),
-            topTag = null, topic = null, videoTarget = video, desc = title, commentPreview = "用户：评论内容"
+            topTag = null, topic = null, videoTarget = video, desc = title
         ))
         compose.onNodeWithText("25:02", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithText("4439弹幕", substring = true, useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithText("用户：评论内容", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("评论 2916", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(title).performClick()
         compose.runOnIdle { assertEquals(video, opened) }
     }

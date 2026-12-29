@@ -260,7 +260,9 @@ data class PlaybackSource(
 @Immutable
 data class PlaybackCdn(
     val videoUrl: String,
-    val audioUrl: String?
+    val audioUrl: String?,
+    val videoCandidates: List<String>,
+    val audioCandidates: List<String>
 )
 
 sealed interface PlaybackError {
@@ -279,6 +281,8 @@ data class PlayerSessionState(
     val playbackSource: PlaybackSource? = null,
     val currentStream: PlaybackStream? = null,
     val currentAudio: PlaybackAudio? = null,
+    // 0 表示自动，切换画质时不能把上次自动选中的音轨当成用户偏好。
+    val preferredAudioId: Int = 0,
     val waitingForPlay: Boolean = false,
     val isPreparing: Boolean = false,
     val error: PlaybackError? = null,

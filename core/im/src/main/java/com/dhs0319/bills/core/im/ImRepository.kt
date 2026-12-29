@@ -40,16 +40,15 @@ import com.bapis.bilibili.im.interfaces.v1.RspTotalUnread
 import com.bapis.bilibili.im.type.Msg
 import com.google.protobuf.MessageLite
 import com.google.protobuf.Parser
-import com.bapis.bilibili.im.gateway.interfaces.v1.Cursor
 import com.bapis.bilibili.im.gateway.interfaces.v1.MsgFeedFilterType
 import com.bapis.bilibili.im.gateway.interfaces.v1.MsgListReq
 import com.bapis.bilibili.im.gateway.interfaces.v1.MsgListRsp
 import com.bapis.bilibili.im.gateway.interfaces.v1.MsgTabType
-import com.dhs0319.bills.core.model.User
 import com.dhs0319.bills.core.model.im.MsgFeedCursor
-import com.dhs0319.bills.core.model.im.MsgFeedItem
 import com.dhs0319.bills.core.model.im.MsgFeedPage
-import com.dhs0319.bills.core.model.im.ReceivedLikesPage
+import com.dhs0319.bills.core.model.im.ReceivedLikeItem
+import com.dhs0319.bills.core.model.im.MsgFeedItem
+import com.dhs0319.bills.core.model.MsgFeedFilter
 import com.dhs0319.bills.core.model.im.NewFollowersPage
 import com.dhs0319.bills.core.common.AuthProvider
 import com.dhs0319.bills.core.common.BiliConstants
@@ -70,7 +69,7 @@ import com.dhs0319.bills.core.model.ImUnreadBadge
 import com.dhs0319.bills.infra.grpc.BiliGrpcClient
 import com.dhs0319.bills.infra.network.BiliRestClient
 import com.dhs0319.bills.infra.network.BiliRestParamBuilder
-import com.dhs0319.bills.infra.network.BiliRestProfile
+import com.dhs0319.bills.infra.network.appProfile
 import javax.inject.Inject
 import javax.inject.Singleton
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -95,13 +94,14 @@ class ImRepository @Inject constructor(
 ) {
 
     suspend fun fetchNewFollowers(page: Int = 1, pageSize: Int = 20): NewFollowersPage {
-        val mid = authProvider.mid
+        val session = authProvider.session
+        val mid = session.mid
         require(mid > 0L) { "请先登录" }
         require(page > 0 && pageSize in 1..50)
         val params = restParamBuilder.app(
-            BiliRestProfile.APP,
+            session.appProfile,
             System.currentTimeMillis() / 1000L,
-            authProvider.accessToken
+            session.accessToken
         ) + mapOf(
             "vmid" to mid.toString(),
             "pn" to page.toString(),
@@ -112,7 +112,7 @@ class ImRepository @Inject constructor(
         val json = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_API}/x/relation/fans",
             params = params,
-            profile = BiliRestProfile.APP
+            profile = session.appProfile
         )
         return withContext(Dispatchers.Default) {
             json.toNewFollowersPage(page, pageSize, mid)
@@ -130,7 +130,8 @@ class ImRepository @Inject constructor(
     }
 
     suspend fun fetchTotalUnread(): ImUnreadBadge {
-        require(authProvider.mid > 0L) { "请先登录" }
+        val session = authProvider.session
+        require(session.mid > 0L) { "请先登录" }
         val reply = grpcClient.call(
             endpoint = TOTAL_UNREAD_ENDPOINT,
             requestBytes = ReqTotalUnread.newBuilder()
@@ -140,6 +141,7 @@ class ImRepository @Inject constructor(
                 .build()
                 .toByteArray(),
             parser = RspTotalUnread.parser(),
+            checkLoginOnUnknown = session.legacyPlatform,
             cancelWithCaller = true
         )
         return reply.toImUnreadBadge()
@@ -197,7 +199,7 @@ class ImRepository @Inject constructor(
         talkerId: Long,
         sessionType: Int
     ): ImConversationPage {
-        val reply = fetchSessionMsgs(
+        return fetchSessionMsgs(
             talkerId = talkerId,
             sessionType = sessionType,
             beginSeqNo = null,
@@ -205,9 +207,6 @@ class ImRepository @Inject constructor(
             size = DEFAULT_PAGE_SIZE,
             order = ORDER_DESC
         )
-        return withContext(Dispatchers.Default) {
-            reply.toConversationPage()
-        }
     }
 
     suspend fun fetchOlderMessages(
@@ -216,7 +215,7 @@ class ImRepository @Inject constructor(
         beforeSeqNo: Long,
         size: Int = 20
     ): ImConversationPage {
-        val reply = fetchSessionMsgs(
+        return fetchSessionMsgs(
             talkerId = talkerId,
             sessionType = sessionType,
             beginSeqNo = 0L,
@@ -224,9 +223,6 @@ class ImRepository @Inject constructor(
             size = size,
             order = ORDER_DESC
         )
-        return withContext(Dispatchers.Default) {
-            reply.toConversationPage()
-        }
     }
 
     suspend fun sendConversationMessage(
@@ -247,7 +243,8 @@ class ImRepository @Inject constructor(
         msgType: Int,
         content: String
     ): ImMessage {
-        val mid = authProvider.mid
+        val session = authProvider.session
+        val mid = session.mid
         require(mid > 0L) { "请先登录" }
         require(talkerId > 0L && sessionType > 0) { "会话信息无效" }
         val cliMsgId = buildCliMsgId()
@@ -266,7 +263,7 @@ class ImRepository @Inject constructor(
             .setCookie("")
             .setCookie2("")
             .setErrorCode(0)
-            .setDevId(getDeviceId(authProvider.mid))
+            .setDevId(getDeviceId(mid))
             .build()
         val reply = grpcClient.call(
             endpoint = SEND_MSG_ENDPOINT,
@@ -293,7 +290,8 @@ class ImRepository @Inject constructor(
                 .setAckSeqno(ackSeqNo)
                 .build()
                 .toByteArray(),
-            parser = com.bapis.bilibili.im.interfaces.v1.DummyRsp.parser()
+            parser = com.bapis.bilibili.im.interfaces.v1.DummyRsp.parser(),
+            cancelWithCaller = true
         )
         notifySessionListChanged(unreadChanged = true)
     }
@@ -335,120 +333,36 @@ class ImRepository @Inject constructor(
     }
 
     suspend fun fetchMsgFeedList(
-        filterType: com.dhs0319.bills.core.model.MsgFeedFilter = com.dhs0319.bills.core.model.MsgFeedFilter.ALL,
+        filterType: MsgFeedFilter = MsgFeedFilter.ALL,
         cursor: MsgFeedCursor? = null,
         pageSize: Long = 20
-    ): MsgFeedPage {
-        val mid = authProvider.mid
-        require(mid > 0L) { "请先登录" }
-        val req = MsgListReq.newBuilder()
-            .setTabType(MsgTabType.ReceiveReply)
-            .setFilterType(
-                when (filterType) {
-                    com.dhs0319.bills.core.model.MsgFeedFilter.ALL -> MsgFeedFilterType.MsgFeed_All
-                    com.dhs0319.bills.core.model.MsgFeedFilter.AT_ME -> MsgFeedFilterType.MsgFeed_AtMe
-                }
-            )
-            .setPagesize(pageSize)
-        
-        cursor?.let {
-            req.cursor = Cursor.newBuilder()
-                .setId(it.id)
-                .setTime(it.time)
-                .setReplymsgid(it.replymsgid)
-                .setIsEnd(it.isEnd)
-                .build()
+    ): MsgFeedPage<MsgFeedItem> {
+        val filter = when (filterType) {
+            MsgFeedFilter.ALL -> MsgFeedFilterType.MsgFeed_All
+            MsgFeedFilter.AT_ME -> MsgFeedFilterType.MsgFeed_AtMe
         }
-
-        val reply = grpcClient.call(
-            endpoint = MSG_FEED_LIST_ENDPOINT,
-            requestBytes = req.build().toByteArray(),
-            parser = MsgListRsp.parser()
-        )
+        val reply = fetchNotifications(msgFeedRequest(MsgTabType.ReceiveReply, filter, cursor, pageSize))
         return withContext(Dispatchers.Default) {
-            val mappedCards = reply.msgCardsList.mapNotNull { card ->
-                val type = card.msgType.name
-                val id = card.msgId
-                val time = card.msgTime
-                val item = card.msgItem
-                if (item.hasReplyCard()) {
-                    val replyCard = item.replyCard
-                    val msg = replyCard.replyMsg
-                    val biz = replyCard.replyBiz
-                    MsgFeedItem(
-                        msgId = id,
-                        msgTime = time,
-                        msgType = type,
-                        users = msg.usersList.map { u ->
-                            User(
-                                mid = u.mid,
-                                name = u.nickname,
-                                avatar = u.avatar.httpsImageUrlOrNull() ?: ""
-                            )
-                        },
-                        coverImage = msg.coverImage.httpsImageUrlOrNull(),
-                        subjectId = android.net.Uri.parse(msg.nativeUri).lastPathSegment?.toLongOrNull() ?: 0L,
-                        rootId = biz.rootId,
-                        sourceId = biz.sourceId,
-                        businessId = msg.businessId,
-                        sourceContent = biz.sourceContent,
-                        rootReplyContent = biz.rootReplyContent,
-                        targetReplyContent = biz.targetReplyContent
-                    )
-                } else if (item.hasAtCard()) {
-                    val atCard = item.atCard
-                    val msg = atCard.atMsg
-                    val biz = atCard.atBiz
-                    MsgFeedItem(
-                        msgId = id,
-                        msgTime = time,
-                        msgType = type,
-                        users = msg.usersList.map { u ->
-                            User(
-                                mid = u.mid,
-                                name = u.nickname,
-                                avatar = u.avatar.httpsImageUrlOrNull() ?: ""
-                            )
-                        },
-                        coverImage = msg.coverImage.httpsImageUrlOrNull(),
-                        subjectId = biz.subjectId,
-                        rootId = biz.rootId,
-                        sourceId = biz.sourceId,
-                        businessId = msg.businessId,
-                        sourceContent = biz.sourceContent,
-                        rootReplyContent = "",
-                        targetReplyContent = ""
-                    )
-                } else null
-            }
-            MsgFeedPage(
-                cursor = if (reply.hasCursor()) {
-                    val c = reply.cursor
-                    MsgFeedCursor(
-                        id = c.id,
-                        time = c.time,
-                        replymsgid = c.replymsgid,
-                        isEnd = c.isEnd
-                    )
-                } else null,
-                msgCards = mappedCards
-            )
+            reply.toMsgFeedPage { it.toMsgFeedItem() }
         }
     }
 
     suspend fun fetchReceivedLikes(
         cursor: MsgFeedCursor? = null,
         pageSize: Long = 20
-    ): ReceivedLikesPage {
+    ): MsgFeedPage<ReceivedLikeItem> {
+        val reply = fetchNotifications(receivedLikesRequest(cursor, pageSize))
+        return withContext(Dispatchers.Default) { reply.toReceivedLikesPage() }
+    }
+
+    private suspend fun fetchNotifications(request: MsgListReq): MsgListRsp {
         require(authProvider.mid > 0L) { "请先登录" }
-        val reply = grpcClient.call(
+        return grpcClient.call(
             endpoint = MSG_FEED_LIST_ENDPOINT,
-            requestBytes = receivedLikesRequest(cursor, pageSize).toByteArray(),
-            parser = MsgListRsp.parser()
+            requestBytes = request.toByteArray(),
+            parser = MsgListRsp.parser(),
+            cancelWithCaller = true
         )
-        return withContext(Dispatchers.Default) {
-            reply.toReceivedLikesPage()
-        }
     }
 
     private suspend fun fetchSessionMsgs(
@@ -458,23 +372,27 @@ class ImRepository @Inject constructor(
         endSeqNo: Long?,
         size: Int,
         order: Int
-    ): RspSessionMsg {
+    ): ImConversationPage {
+        val mid = authProvider.mid
+        require(mid > 0L) { "请先登录" }
         val req = ReqSessionMsg.newBuilder()
             .setTalkerId(talkerId)
             .setSessionType(sessionType)
             .setSize(size)
             .setOrder(order)
-            .setDevId(getDeviceId(authProvider.mid, isFetch = true))
+            .setDevId(getDeviceId(mid, isFetch = true))
             .apply {
                 beginSeqNo?.let(::setBeginSeqno)
                 endSeqNo?.let(::setEndSeqno)
             }
             .build()
-        return grpcClient.call(
+        val reply = grpcClient.call(
             endpoint = FETCH_SESSION_MSGS_ENDPOINT,
             requestBytes = req.toByteArray(),
-            parser = RspSessionMsg.parser()
+            parser = RspSessionMsg.parser(),
+            cancelWithCaller = true
         )
+        return withContext(Dispatchers.Default) { reply.toConversationPage(mid) }
     }
 
     private suspend fun <Resp : MessageLite> fetchSessionPage(
@@ -563,9 +481,9 @@ class ImRepository @Inject constructor(
             .build()
     }
 
-    private fun mapMessage(msg: Msg): ImMessage {
+    private fun mapMessage(msg: Msg, mid: Long): ImMessage {
         val senderUid = msg.senderUid
-        val receiverId = if (msg.receiverType == CONVERSATION_TYPE_SINGLE && senderUid != authProvider.mid) {
+        val receiverId = if (msg.receiverType == CONVERSATION_TYPE_SINGLE && senderUid != mid) {
             senderUid
         } else {
             msg.receiverId
@@ -582,7 +500,7 @@ class ImRepository @Inject constructor(
             imageWidth = content.imageWidth,
             imageHeight = content.imageHeight,
             timestampSec = msg.timestamp,
-            isSelf = senderUid == authProvider.mid,
+            isSelf = senderUid == mid,
             isRecalled = msg.sysCancel || msg.msgStatus == RECALL_MSG_STATUS,
             isAutoReply = msg.hasKeyHitInfos(),
             shareCoverUrl = content.shareCoverUrl,
@@ -716,15 +634,12 @@ class ImRepository @Inject constructor(
         val noticeDetailText: String? = null
     )
 
-    private fun RspSessionMsg.toMessages(): List<ImMessage> {
-        return messagesList
-            .filterNot { it.msgType == RECALL_MSG_TYPE && it.msgStatus != RECALL_MSG_STATUS }
-            .map(::mapMessage)
-    }
-
-    private fun RspSessionMsg.toConversationPage(): ImConversationPage {
+    private fun RspSessionMsg.toConversationPage(mid: Long): ImConversationPage {
         return ImConversationPage(
-            messages = toMessages(),
+            messages = messagesList.mapNotNull {
+                if (it.msgType == RECALL_MSG_TYPE && it.msgStatus != RECALL_MSG_STATUS) null
+                else mapMessage(it, mid)
+            },
             hasMoreHistory = hasMore == 1,
             emotes = eInfosList.mapNotNull { it.toEmote() }
         )
@@ -750,7 +665,8 @@ class ImRepository @Inject constructor(
             sent.toBuilder()
                 .setMsgKey(msgKey.takeIf { it > 0L } ?: cliMsgId)
                 .setMsgSeqno(seqno.takeIf { it > 0L } ?: cliMsgId)
-                .build()
+                .build(),
+            mid = sent.senderUid
         )
     }
 

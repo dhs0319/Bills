@@ -46,7 +46,8 @@ class PopularRepository @Inject constructor(
         val reply = grpcClient.call(
             endpoint = "bilibili.app.show.v1.Popular/Index",
             requestBytes = request.toByteArray(),
-            parser = PopularReply.parser()
+            parser = PopularReply.parser(),
+            cancelWithCaller = true
         )
         return withContext(Dispatchers.Default) {
             reply.toPopularPage(cursor)

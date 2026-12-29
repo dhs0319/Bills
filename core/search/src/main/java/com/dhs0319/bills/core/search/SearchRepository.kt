@@ -25,6 +25,7 @@ import com.dhs0319.bills.core.model.SearchOp
 import com.dhs0319.bills.core.model.SearchOrder
 import com.dhs0319.bills.core.model.SearchPage
 import com.dhs0319.bills.core.model.SearchReq
+import com.dhs0319.bills.core.model.SearchVideo
 import com.dhs0319.bills.infra.grpc.BiliGrpcClient
 import dagger.Module
 import dagger.Provides
@@ -140,30 +141,8 @@ class SearchRepository @Inject constructor(
     }
 
     suspend fun search(req: SearchReq): SearchPage = withContext(Dispatchers.Default) {
-        when (req.category) {
-            SearchCategory.ALL -> searchAll(req)
-            SearchCategory.VIDEO -> {
-                if (req.next.startsWith(VIDEO_ALL_CURSOR)) {
-                    searchVideoViaAll(req.copy(next = req.next.removePrefix(VIDEO_ALL_CURSOR)))
-                } else {
-                    val page = searchByType(req)
-                    if (req.next.isBlank() && page.results.isEmpty() && page.next.isBlank()) {
-                        searchVideoViaAll(req)
-                    } else {
-                        page
-                    }
-                }
-            }
-            else -> searchByType(req)
-        }
-    }
-
-    private suspend fun searchVideoViaAll(req: SearchReq): SearchPage {
-        val page = searchAll(req)
-        return page.copy(
-            results = page.results.filter { it.category == SearchCategory.VIDEO },
-            next = if (page.next.isBlank()) "" else VIDEO_ALL_CURSOR + page.next
-        )
+        val typeId = req.category.searchByTypeId
+        if (typeId == null) searchAll(req) else searchByType(req, typeId)
     }
 
     private suspend fun searchAll(req: SearchReq): SearchPage {
@@ -187,16 +166,15 @@ class SearchRepository @Inject constructor(
             cancelWithCaller = true
         )
 
-        val includeAuthorVideos = req.category == SearchCategory.ALL
         return SearchPage(
-            results = resp.itemList.mapNotNull { it.toSearchResult(resp.trackid, includeAuthorVideos) },
+            results = resp.resultsFor(req.category),
             next = resp.pagination.next,
             filters = resp.searchFilter.filterEntriesList.mapNotNull(::mapFilter),
             searchId = resp.trackid
         )
     }
 
-    private suspend fun searchByType(req: SearchReq): SearchPage {
+    private suspend fun searchByType(req: SearchReq, typeId: Int): SearchPage {
         val filterMap = if (req.time.isActive) {
             req.filterMap.toMutableMap().apply {
                 put("pubtime_begin_s", req.time.beginS.toString())
@@ -206,7 +184,7 @@ class SearchRepository @Inject constructor(
             req.filterMap
         }
         val request = SearchByTypeRequest.newBuilder()
-            .setType(req.category.typeId)
+            .setType(typeId)
             .setKeyword(req.keyword)
             .setPagination(req.pagination())
             .setFromSeid(req.fromSearchId)
@@ -328,7 +306,6 @@ class SearchRepository @Inject constructor(
     private companion object {
         const val ALL_ENDPOINT = "bilibili.polymer.app.search.v1.Search/SearchAll"
         const val TYPE_ENDPOINT = "bilibili.polymer.app.search.v1.Search/SearchByType"
-        const val VIDEO_ALL_CURSOR = "all:"
         const val DEFAULT_WORD_ENDPOINT = "bilibili.app.interface.v1.Search/DefaultWords"
         const val SUGGEST_ENDPOINT = "bilibili.app.interface.v1.Search/Suggest3"
         const val SUGGEST_LIMIT = 10
@@ -344,14 +321,19 @@ class SearchRepository @Inject constructor(
     }
 }
 
-private val SearchCategory.typeId: Int
+// 视频来自综合搜索，首屏和翻页都沿用 SearchAll 的游标。
+internal val SearchCategory.searchByTypeId: Int?
     get() = when (this) {
-        SearchCategory.ALL -> 0
-        SearchCategory.VIDEO -> 1
+        SearchCategory.ALL, SearchCategory.VIDEO -> null
         SearchCategory.USER -> 2
         SearchCategory.LIVE -> 4
         SearchCategory.ARTICLE -> 6
     }
+
+internal fun SearchAllResponse.resultsFor(category: SearchCategory) = itemList.mapNotNull { item ->
+    item.toSearchResult(trackid, includeAuthorVideos = category == SearchCategory.ALL)
+        ?.takeIf { category == SearchCategory.ALL || it is SearchVideo }
+}
 
 @Module
 @InstallIn(SingletonComponent::class)

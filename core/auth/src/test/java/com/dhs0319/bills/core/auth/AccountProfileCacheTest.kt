@@ -65,6 +65,16 @@ class AccountProfileCacheTest {
     }
 
     @Test
+    fun verifiedLoginPublishesCompleteProfileAndReplacesOldDetails() = runTest {
+        cache.load { emptyMap() }
+        cache.add(user.mid, user)
+        assertEquals(AccountProfile(user), cache.profiles.value?.get(user.mid))
+        val refreshed = user.copy(name = "新昵称")
+        cache.add(user.mid, refreshed)
+        assertEquals(mapOf(user.mid to AccountProfile(refreshed)), cache.profiles.value)
+    }
+
+    @Test
     fun loginImportSwitchAndRemovalUpdateOnlySavedProfiles() = runTest {
         cache.add(user.mid)
         assertNull(cache.profiles.value)

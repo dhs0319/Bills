@@ -9,7 +9,7 @@ import com.dhs0319.bills.core.model.CommentEmote
 import com.dhs0319.bills.core.model.CommentEmotePackage
 import com.dhs0319.bills.infra.network.BiliRestClient
 import com.dhs0319.bills.infra.network.BiliRestParamBuilder
-import com.dhs0319.bills.infra.network.BiliRestProfile
+import com.dhs0319.bills.infra.network.appProfile
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -35,7 +35,8 @@ class CommentEmoteRepository @Inject constructor(
 
     suspend fun fetchPackages(force: Boolean = false): List<CommentEmotePackage> = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val mid = authProvider.mid
+            val session = authProvider.session
+            val mid = session.mid
             val cacheKey = "packages_$mid"
             val cached = runCatching {
                 prefs.getString(cacheKey, null)?.let { parseCommentEmotePackages(JSONObject(it)) }
@@ -44,10 +45,10 @@ class CommentEmoteRepository @Inject constructor(
             if (!force && fresh && cached.isNotEmpty()) return@withLock cached
             try {
                 val params = restParamBuilder.app(
-                    BiliRestProfile.APP, System.currentTimeMillis() / 1000L, authProvider.accessToken
+                    session.appProfile, System.currentTimeMillis() / 1000L, session.accessToken
                 ) + ("business" to "reply")
                 val panel = restClient.getSigned(
-                    "${BiliConstants.BASE_URL_API}$PANEL_ENDPOINT", params
+                    "${BiliConstants.BASE_URL_API}$PANEL_ENDPOINT", params, profile = session.appProfile
                 ).optJSONObject("data")?.optJSONArray("packages") ?: JSONArray()
                 val packages = linkedMapOf<Long, JSONObject>()
                 for (index in 0 until panel.length()) {
@@ -62,7 +63,8 @@ class CommentEmoteRepository @Inject constructor(
                 if (missing.isNotEmpty()) {
                     val details = restClient.getSigned(
                         "${BiliConstants.BASE_URL_API}$PACKAGE_ENDPOINT",
-                        params + ("ids" to missing.joinToString(","))
+                        params + ("ids" to missing.joinToString(",")),
+                        profile = session.appProfile
                     ).optJSONObject("data")?.optJSONArray("packages") ?: JSONArray()
                     for (index in 0 until details.length()) {
                         val item = details.optJSONObject(index) ?: continue
@@ -72,7 +74,7 @@ class CommentEmoteRepository @Inject constructor(
                 val data = JSONObject().put("packages", JSONArray(packages.values.toList()))
                 val result = parseCommentEmotePackages(data)
                 check(result.isNotEmpty()) { "暂无可用表情包" }
-                if (authProvider.mid == mid) {
+                if (authProvider.session === session) {
                     prefs.edit {
                         putString(cacheKey, data.toString())
                         putLong("updated_$mid", System.currentTimeMillis())

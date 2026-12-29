@@ -1,6 +1,6 @@
 # Bills 首页推荐与列表页性能优化指南
 
-更新于 2026-12-20。**本轮完成首页「推荐」页的请求、分页、数据流和卡片优化。** FM、热门、直播、专栏共用部分分页和网格改动，仍需逐页测量和调优。第 6 节列出各页跟进项，第 7 节区分已验证结果和待验收场景。
+更新于 2026-12-28。首页「推荐」和 FM 已按各自接口调整分页与网格预取。第 6 节记录 FM 的扫码登录验证和其他标签跟进项，第 7 节记录推荐页验收结果。
 
 建议先回答三个问题：首屏是否发了两次相同请求？第一张可点击的卡片何时出现？卡片出现后还要等多久才看到封面？这三个问题分别对应请求调度、数据与界面、图片加载，修复方式不同。
 
@@ -18,7 +18,7 @@
 
 **首页推荐统一使用 `GET app.bilibili.com/x/v2/feed/index`。** 手机号和扫码登录成功后都通过 [AuthRepository](../core/auth/src/main/java/com/dhs0319/bills/core/auth/AuthRepository.kt) 保存当前账号。推荐请求读取当前账号凭证，游客保持匿名。已移除 HD 推荐开关和单独绑定流程，无需再次扫码。
 
-三种状态共用 [FEED 配置](../infra/network-http/src/main/java/com/dhs0319/bills/infra/network/BiliRestProfile.kt)，保留普通 App 签名，查询参数 `mobi_app` 和请求头 `app-key` 均使用 `android_hd`。该配置仅用于首页推荐，兴趣提交在同一路径附加兴趣参数。
+[推荐请求配置](../infra/network-http/src/main/java/com/dhs0319/bills/infra/network/BiliRestProfile.kt)随当前会话选择。新扫码和短信登录都使用 HD 配置。原普通 Android 短信账号、游客和缺少平台记录的旧账号保留 FEED 配置。兴趣提交在同一路径附加兴趣参数。同一账号重新登录也会重置分页和预取结果。
 
 ```text
 应用启动 → 读取 DNS 设置、启动 DNS → prefetchInitialFeed ─┐
@@ -80,11 +80,22 @@
 
 ## 6. 首页其他标签跟进清单
 
-[首页入口](../feature/home/src/main/java/com/dhs0319/bills/feature/home/HomeScreen.kt) 中的其余四页仍沿用每轮目标新增 20 条、最多请求 3 页、提前约一屏预取的默认策略。每页先记录手机和平板的首屏请求数、去重后新增数、首卡和首图耗时。区分分页器主动补批与网格触发的预取，再决定是否调整该页阈值。推荐页的页码和 `android_hd` 参数只适用于推荐接口。
+### FM 分页与验证（2026-12-27）
+
+[ListenHomePage](../feature/home/src/main/java/com/dhs0319/bills/feature/home/listen/ListenHomePage.kt) → [ListenHomeViewModel](../feature/home/src/main/java/com/dhs0319/bills/feature/home/listen/ListenHomeViewModel.kt) → `HomePager` → [ListenRepository](../core/listen/src/main/java/com/dhs0319/bills/core/listen/ListenRepository.kt) → `Listener/RcmdPlaylist`。
+
+- 首刷请求 20 条，开启 `needTopCards`。追加关闭顶部卡片。优先使用服务端游标，进入游标分页后，游标为空或与本次请求相同就结束。
+- HD 会话在没有游标时仍可能返回新的推荐。此时只要本批非空，就允许网格按需再取一批。本地批次号只供分页器区分请求。普通会话和游客收到无游标响应就结束。
+- 复用 `identityKey` 增量去重。有新增就交给网格判断，首屏末卡可见或无法下滚时补页，滚动后提前一行预取。一次加载连续 3 批没有新增且仍可继续时暂停，手动重试后再取。切号或同账号重新登录会取消旧请求、清空列表和游标，等 FM 激活后再加载。
+- 在 1880 × 3008 三列设备上使用扫码账号验证。改动前四次刷新分别返回 10、8、9、8 条，均无可用游标。改动后一次首屏依次收到 8、7、9 条，滑动继续追加至第 8 批，下拉刷新后收到 9、7 条。以上均为去重前条数。Debug 日志按 `ListenHomeVM` 过滤，`cursor` 表示是否有可用的下一页游标。
+- [FM 单元测试](../feature/home/src/test/java/com/dhs0319/bills/feature/home/listen/ListenHomeViewModelTest.kt) 覆盖无游标补页、恢复游标、空页、重复内容、重试和会话重置。手机号登录实机对照、首卡与首图耗时、流量和慢帧仍待测量。
+
+### 热门、直播、专栏
+
+[首页入口](../feature/home/src/main/java/com/dhs0319/bills/feature/home/HomeScreen.kt) 中的其余三页仍沿用每轮目标新增 20 条、最多请求 3 页、提前约一屏预取的默认策略。每页先记录手机和平板的首屏请求数、去重后新增数、首卡和首图耗时。区分分页器主动补批与网格触发的预取，再决定是否调整该页阈值。推荐页的页码和 `android_hd` 参数只适用于推荐接口。
 
 | 待跟进页面 | 数据源 | 重点检查 |
 | --- | --- | --- |
-| [FM](../feature/home/src/main/java/com/dhs0319/bills/feature/home/listen/ListenHomePage.kt) | [ListenRepository](../core/listen/src/main/java/com/dhs0319/bills/core/listen/ListenRepository.kt) · `Listener/RcmdPlaylist` | 区分首刷的 `needTopCards` 和追加的 `nextPageToken`。检查空或重复游标能否停止翻页，列表首图与点击后的音频取流分开计时。 |
 | [热门](../feature/home/src/main/java/com/dhs0319/bills/feature/home/popular/HomePopularPage.kt) | [PopularRepository](../core/popular/src/main/java/com/dhs0319/bills/core/popular/PopularRepository.kt) · `Popular/Index` | 对照原始末卡游标 `idx/lastParam/ver` 与过滤后视频数，核对平板横向卡片的列数、骨架高度和实际补页次数。 |
 | [直播](../feature/home/src/main/java/com/dhs0319/bills/feature/home/live/HomeLivePage.kt) | [LiveRecommendRepository](../core/live/src/main/java/com/dhs0319/bills/core/live/LiveRecommendRepository.kt) · `/xlive/app-interface/v2/index/feed` | 分开测量关注区和房间卡片。检查有无关注区时的首屏填充、按房间号去重、`has_more` 结束条件及切走后的绘制开销。 |
 | [专栏](../feature/home/src/main/java/com/dhs0319/bills/feature/home/article/HomeArticlePage.kt) | [ArticleRecommendRepository](../core/article/src/main/java/com/dhs0319/bills/core/article/ArticleRecommendRepository.kt) · `/x/article/recommends/plus` | 核对页码和最近文章 ID 列表 `aids` 的更新范围，检查封面、作者头像加载及长标题对卡片高度和补页时机的影响。 |

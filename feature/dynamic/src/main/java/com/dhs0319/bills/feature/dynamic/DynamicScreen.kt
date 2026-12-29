@@ -4,7 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Scaffold
@@ -12,9 +12,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -49,35 +51,18 @@ fun DynamicScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val listState = rememberLazyListState()
+    val gridState = key(state.currentMid) { rememberLazyStaggeredGridState() }
     val topLevelNavSpace = LocalTopLevelNavSpace.current
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshVisitedUps()
     }
-    val shouldLoadMore by remember(
-        state.items.size,
-        state.canLoadMore,
-        state.isLoadingMore,
-        state.loadMoreError,
-        listState
-    ) {
-        derivedStateOf {
-            val total = listState.layoutInfo.totalItemsCount
-            val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-            state.canLoadMore &&
-                state.loadMoreError.isNullOrBlank() &&
-                total > 0 &&
-                last >= total - LOAD_MORE_TRIGGER_OFFSET
-        }
-    }
-
-    LaunchedEffect(shouldLoadMore) {
-        if (shouldLoadMore) viewModel.loadMore()
-    }
+    var handledRefresh by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(refreshRequest) {
+        if (handledRefresh == refreshRequest) return@LaunchedEffect
+        handledRefresh = refreshRequest
         if (refreshRequest > 0) {
             if (state.items.isNotEmpty()) {
-                listState.scrollToItem(0)
+                gridState.scrollToItem(0)
             }
             viewModel.refresh()
         }
@@ -114,7 +99,7 @@ fun DynamicScreen(
                 .padding(padding)
         ) {
             when {
-                state.isLoading && state.items.isEmpty() -> {
+                state.isLoading -> {
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
@@ -142,28 +127,20 @@ fun DynamicScreen(
 
                 else -> {
                     DynamicFeed(
-                        currentMid = state.currentMid,
-                        upList = state.upList,
-                        items = state.items,
-                        listState = listState,
-                        isLoadingMore = state.isLoadingMore,
-                        errorMessage = state.errorMessage,
-                        loadMoreError = state.loadMoreError,
+                        state = state,
+                        gridState = gridState,
                         onRetryRefresh = viewModel::refresh,
-                        onRetryLoadMore = viewModel::loadMore,
+                        onLoadMore = viewModel::loadMore,
                         onOpenVideo = onOpenVideo,
                         onOpenSpace = onOpenSpace,
                         onVisitUp = viewModel::visitUp,
                         onOpenLive = onOpenLive,
                         onOpenDynamic = onOpenDynamic,
                         onAddToWatchLater = viewModel::addToWatchLater,
-                        onUnfollow = viewModel::unfollow,
-                        modifier = Modifier.fillMaxSize()
+                        onUnfollow = viewModel::unfollow
                     )
                 }
             }
         }
     }
 }
-
-private const val LOAD_MORE_TRIGGER_OFFSET = 4

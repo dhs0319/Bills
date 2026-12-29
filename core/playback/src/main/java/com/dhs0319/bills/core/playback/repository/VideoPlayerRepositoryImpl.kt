@@ -26,6 +26,7 @@ import com.dhs0319.bills.core.model.QualityOption
 import com.dhs0319.bills.core.model.StreamLimitInfo
 import com.dhs0319.bills.core.model.VideoTargetTool
 import com.dhs0319.bills.infra.grpc.BiliGrpcClient
+import com.dhs0319.bills.infra.grpc.GrpcClientIdentity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -51,7 +52,8 @@ class VideoPlayerRepositoryImpl @Inject constructor(
                 endpoint = ENDPOINT,
                 requestBytes = req.toByteArray(),
                 parser = PlayViewUniteReply.parser(),
-                cancelWithCaller = true
+                cancelWithCaller = true,
+                clientIdentity = GrpcClientIdentity.AndroidPhone
             )
         }
         return withContext(Dispatchers.Default) { mapReply(request, reply) }

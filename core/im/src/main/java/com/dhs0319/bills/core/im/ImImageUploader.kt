@@ -3,7 +3,7 @@ package com.dhs0319.bills.core.im
 import com.dhs0319.bills.core.common.AuthProvider
 import com.dhs0319.bills.core.common.BiliConstants
 import com.dhs0319.bills.core.model.ImUploadedImage
-import com.dhs0319.bills.infra.network.BiliApiException
+import com.dhs0319.bills.infra.network.requireApiSuccess
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -19,7 +19,8 @@ class ImImageUploader @Inject constructor(
     private val authProvider: AuthProvider
 ) {
     suspend fun upload(bytes: ByteArray, mimeType: String): ImUploadedImage = withContext(Dispatchers.IO) {
-        val accessKey = authProvider.accessToken
+        val session = authProvider.session
+        val accessKey = session.accessToken
         check(accessKey.isNotBlank()) { "请先登录" }
         val extension = when {
             mimeType.contains("png", ignoreCase = true) -> "png"
@@ -40,8 +41,7 @@ class ImImageUploader @Inject constructor(
         okHttpClient.newCall(request).execute().use { response ->
             check(response.isSuccessful) { "图片上传失败，请重试" }
             val json = JSONObject(response.body?.string() ?: error("图片上传失败，请重试"))
-            val code = json.optInt("code", -1)
-            if (code != 0) throw BiliApiException(code, json.optString("message", "图片上传失败"))
+            json.requireApiSuccess(session, "图片上传失败")
             parseImUploadedImage(json.optJSONObject("data") ?: error("图片上传结果为空"), mimeType)
         }
     }

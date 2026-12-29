@@ -8,7 +8,8 @@ import com.dhs0319.bills.core.model.SearchSuggestion
 import com.dhs0319.bills.core.model.SearchSuggestionBadge
 import com.dhs0319.bills.infra.network.BiliRestClient
 import com.dhs0319.bills.infra.network.BiliRestParamBuilder
-import com.dhs0319.bills.infra.network.BiliRestProfile
+import com.dhs0319.bills.infra.network.appProfile
+import com.dhs0319.bills.core.common.AuthSession
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -24,18 +25,17 @@ class SearchLandingRepository @Inject constructor(
     private val cache = SearchLandingCache(clock = SystemClock::elapsedRealtime)
 
     suspend fun load(forceRefresh: Boolean = false): SearchLandingData {
-        val account = authStore.mid
-        val accessToken = authStore.accessToken
-        return cache.load(account, forceRefresh) {
-            withContext(Dispatchers.IO) { fetchLanding(accessToken) }
+        val session = authStore.session
+        return cache.load(session.mid, forceRefresh) {
+            withContext(Dispatchers.IO) { fetchLanding(session) }
         }
     }
 
-    private suspend fun fetchLanding(accessToken: String): SearchLandingData {
+    private suspend fun fetchLanding(session: AuthSession): SearchLandingData {
         val json = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_APP}/x/v2/search/square",
-            params = params(accessToken) + ("limit" to "10"),
-            profile = BiliRestProfile.APP
+            params = params(session) + ("limit" to "10"),
+            profile = session.appProfile
         )
         val sections = json.getJSONArray("data")
         var trending = emptyList<SearchSuggestion>()
@@ -51,25 +51,24 @@ class SearchLandingRepository @Inject constructor(
     }
 
     suspend fun refreshDiscovery(): List<SearchSuggestion> {
-        val account = authStore.mid
-        val accessToken = authStore.accessToken
-        return cache.refreshDiscovery(account) {
+        val session = authStore.session
+        return cache.refreshDiscovery(session.mid) {
             withContext(Dispatchers.IO) {
                 val json = restClient.getSigned(
                     url = "${BiliConstants.BASE_URL_APP}/x/v2/search/recommend",
-                    params = params(accessToken) + ("from" to "2"),
-                    profile = BiliRestProfile.APP
+                    params = params(session) + ("from" to "2"),
+                    profile = session.appProfile
                 )
                 parseSuggestions(json.getJSONObject("data"), limit = 12)
             }
         }
     }
 
-    private fun params(accessToken: String): Map<String, String> {
+    private fun params(session: AuthSession): Map<String, String> {
         return restParamBuilder.app(
-            profile = BiliRestProfile.APP,
+            profile = session.appProfile,
             ts = System.currentTimeMillis() / 1_000,
-            accessKey = accessToken
+            accessKey = session.accessToken
         )
     }
 

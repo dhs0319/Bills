@@ -19,7 +19,7 @@ import com.dhs0319.bills.infra.crypto.DeviceIdentity
 import com.dhs0319.bills.infra.crypto.HwIdGenerator
 import com.dhs0319.bills.infra.network.BiliRestClient
 import com.dhs0319.bills.infra.network.BiliRestParamBuilder
-import com.dhs0319.bills.infra.network.BiliRestProfile
+import com.dhs0319.bills.infra.network.appProfile
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.EOFException
@@ -142,9 +142,10 @@ class LiveRoomMessageRepository @Inject constructor(
         require(roomId > 0L) { "直播间 roomId 无效" }
         val msg = content.trim()
         require(msg.isNotEmpty()) { "弹幕内容不能为空" }
-        val accessToken = authProvider.accessToken.takeIf(String::isNotBlank)
+        val account = authProvider.session
+        val accessToken = account.accessToken.takeIf(String::isNotBlank)
             ?: throw IllegalStateException("请先登录后再发送弹幕")
-        val mid = authProvider.mid.takeIf { it > 0L }
+        val mid = account.mid.takeIf { it > 0L }
             ?: throw IllegalStateException("当前账号信息无效")
         val sentAtMs = System.currentTimeMillis()
         val ts = System.currentTimeMillis() / 1000L
@@ -156,7 +157,7 @@ class LiveRoomMessageRepository @Inject constructor(
         )
         restClient.postSigned(
             url = "${BiliConstants.BASE_URL_LIVE_API}$SEND_DANMAKU_ENDPOINT",
-            params = restParamBuilder.app(BiliRestProfile.APP, ts, accessToken) + buildMap {
+            params = restParamBuilder.app(account.appProfile, ts, accessToken) + buildMap {
                 put("actionKey", "appkey")
                 put("av_id", UNKNOWN_EXT_VALUE)
                 put("bubble", "0")
@@ -189,7 +190,7 @@ class LiveRoomMessageRepository @Inject constructor(
                 put("session_id", UNKNOWN_EXT_VALUE)
                 put("type", "json")
             },
-            profile = BiliRestProfile.APP
+            profile = account.appProfile
         )
         runCatching {
             publishedRecordRepo.save(
@@ -231,10 +232,11 @@ class LiveRoomMessageRepository @Inject constructor(
     }
 
     private suspend fun fetchDanmuInfo(roomId: Long): DanmuInfo {
+        val account = authProvider.session
         val ts = System.currentTimeMillis() / 1000L
         val json = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_LIVE_API}$DANMU_INFO_ENDPOINT",
-            params = restParamBuilder.app(BiliRestProfile.APP, ts, authProvider.accessToken) + buildMap {
+            params = restParamBuilder.app(account.appProfile, ts, account.accessToken) + buildMap {
                 put("actionKey", "appkey")
                 put("device", BiliConstants.PLATFORM)
                 put("free_type", "0")
@@ -242,7 +244,7 @@ class LiveRoomMessageRepository @Inject constructor(
                 put("room_id", roomId.toString())
                 put("version", BiliConstants.VERSION)
             },
-            profile = BiliRestProfile.APP
+            profile = account.appProfile
         )
         val data = json.optJSONObject("data")
             ?: throw IllegalStateException("直播弹幕配置缺少 data")

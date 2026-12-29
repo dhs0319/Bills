@@ -1,8 +1,10 @@
 package com.dhs0319.bills.feature.space
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -34,6 +36,37 @@ class SpaceSearchScreenTest {
         videoTarget = null, liveRoute = null, spaceRoute = null, trackId = null, reportFlowData = null, canOpen = false
     )
 
+    @Test fun initialLoadingIsDelayedAndPaginationKeepsResults() {
+        val state = mutableStateOf(SpaceSearchState("相机", videos = SpaceFeed(loading = true)))
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.setContent {
+                BiliTheme(ThemeConfig(themeMode = ThemeMode.LIGHT)) {
+                    SpaceSearchContent(
+                        SpaceRoute(42L, "作者"), state.value, {}, {}, {}, {}, {},
+                        onSubmit = { _, _ -> }, onEnsureLoaded = {}, onLoad = {}
+                    )
+                }
+            }
+            val spinner = compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate))
+            compose.mainClock.advanceTimeBy(160)
+            spinner.assertDoesNotExist()
+            compose.mainClock.advanceTimeBy(100)
+            spinner.assertIsDisplayed()
+            compose.runOnIdle {
+                state.value = state.value.copy(videos = SpaceFeed(listOf(video), loading = true))
+            }
+            compose.mainClock.advanceTimeBy(64)
+            compose.onNodeWithText("相机评测").assertIsDisplayed()
+            spinner.assertIsDisplayed()
+            compose.runOnIdle { state.value = state.value.copy(videos = SpaceFeed(listOf(video))) }
+            compose.mainClock.advanceTimeBy(64)
+            spinner.assertDoesNotExist()
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
     @Test fun submitSwitchOpenAndClear() {
         val state = mutableStateOf(SpaceSearchState())
         var opened: Any? = null
@@ -47,7 +80,12 @@ class SpaceSearchScreenTest {
                         state.value = if (text.isEmpty()) SpaceSearchState()
                             else SpaceSearchState(text, videos = SpaceFeed(listOf(video)))
                     },
-                    onLoad = {}
+                    onEnsureLoaded = { tab ->
+                        if (tab == SpaceSearchTab.DYNAMICS && state.value.dynamics == null) {
+                            state.value = state.value.copy(dynamics = SpaceFeed(listOf(post)))
+                        }
+                    },
+                    onLoad = { error("切换标签不应触发追加或重试") }
                 )
             }
         }

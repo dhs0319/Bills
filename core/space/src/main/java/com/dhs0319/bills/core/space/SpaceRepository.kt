@@ -25,8 +25,10 @@ import com.dhs0319.bills.core.model.VideoQueuePage
 import com.dhs0319.bills.infra.crypto.BiliSessionId
 import com.dhs0319.bills.infra.grpc.BiliGrpcClient
 import com.dhs0319.bills.infra.network.BiliRestClient
-import com.dhs0319.bills.infra.network.BiliRestParamBuilder
 import com.dhs0319.bills.infra.network.BiliRestProfile
+import com.dhs0319.bills.core.common.AuthSession
+import com.dhs0319.bills.infra.network.BiliRestParamBuilder
+import com.dhs0319.bills.infra.network.appProfile
 import java.util.TimeZone
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -86,11 +88,12 @@ class SpaceRepository @Inject constructor(
     }
 
     suspend fun fetchHome(route: SpaceRoute): SpaceHome = withContext(Dispatchers.Default) {
+        val session = authStore.session
         val json = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_APP}$SPACE_HOME_ENDPOINT",
-            params = buildHomeParams(route),
+            params = session.buildHomeParams(route),
             cancelWithCaller = true,
-            profile = BiliRestProfile.APP
+            profile = session.appProfile
         )
         parseHome(route, json)
     }
@@ -104,8 +107,7 @@ class SpaceRepository @Inject constructor(
                 endpoint = "bilibili.app.interface.v1.Space/SearchArchive",
                 requestBytes = request.toByteArray(),
                 parser = SearchArchiveReply.parser(),
-                cancelWithCaller = true,
-                checkStatus = true
+                cancelWithCaller = true
             )
             reply.toSpaceVideos(page, PAGE_SIZE)
         }
@@ -118,27 +120,31 @@ class SpaceRepository @Inject constructor(
         includeCursor: Boolean = false,
         previous: Boolean = false
     ): SpaceArchivePage = withContext(Dispatchers.Default) {
-        val params = buildArchiveParams(mid, order, fromViewAid, cursorAid, includeCursor, previous)
-        parseArchivePage(archiveData(params))
+        val session = authStore.session
+        val params = session.buildArchiveParams(mid, order, fromViewAid, cursorAid, includeCursor, previous)
+        parseArchivePage(session.archiveData(params))
     }
 
     suspend fun fetchResumeAid(mid: Long, order: String, fromViewAid: Long?): Long? =
         withContext(Dispatchers.Default) {
-            val params = buildArchiveParams(mid, order, fromViewAid, pageSize = 1)
-            parseResumeAid(archiveData(params))
+            val session = authStore.session
+            val params = session.buildArchiveParams(mid, order, fromViewAid, pageSize = 1)
+            parseResumeAid(session.archiveData(params))
         }
 
-    private suspend fun archiveData(params: Map<String, String>, endpoint: String = SPACE_ARCHIVE_CURSOR_ENDPOINT) =
+    private suspend fun AuthSession.archiveData(params: Map<String, String>, endpoint: String = SPACE_ARCHIVE_CURSOR_ENDPOINT) =
         restClient.getSigned(
             url = "${BiliConstants.BASE_URL_APP}$endpoint",
             params = params,
             cancelWithCaller = true,
-            profile = BiliRestProfile.APP
+            profile = appProfile
         ).optJSONObject("data") ?: throw IllegalStateException("个人空间投稿列表缺少 data")
 
-    private suspend fun submissionData(path: String, params: Map<String, String>) =
+    private suspend fun submissionData(
+        path: String, params: Map<String, String>, profile: BiliRestProfile = BiliRestProfile.APP
+    ) =
         restClient.getSigned(
-            url = "${BiliConstants.BASE_URL_API}/x/$path", params = params, cancelWithCaller = true
+            url = "${BiliConstants.BASE_URL_API}/x/$path", params = params, profile = profile, cancelWithCaller = true
         ).getJSONObject("data")
 
     suspend fun fetchCollections(mid: Long, page: Int): SpaceListPage<SpaceCategory.Collection> =
@@ -156,9 +162,10 @@ class SpaceRepository @Inject constructor(
             SpaceCategory.Collection.Kind.SEASON -> SPACE_SEASON_ENDPOINT
             SpaceCategory.Collection.Kind.SERIES -> SPACE_SERIES_ENDPOINT
         }
-        val params = buildCommonParams(fromViewAid = null) +
+        val session = authStore.session
+        val params = session.buildCommonParams(fromViewAid = null) +
             collectionVideoParams(mid, collection, cursor, PAGE_SIZE, ascending)
-        parseCollectionVideos(archiveData(params, endpoint), cursor)
+        parseCollectionVideos(session.archiveData(params, endpoint), cursor)
     }
 
     // Capture only the source identifiers. A playing queue can outlive the space screen.
@@ -172,8 +179,11 @@ class SpaceRepository @Inject constructor(
     private suspend fun fetchTimedPlaylist(
         mid: Long, oldestFirst: Boolean, after: Long? = null
     ): VideoQueuePage = withContext(Dispatchers.Default) {
-        val params = restParamBuilder.app(BiliRestProfile.APP, System.currentTimeMillis() / 1000L, authStore.accessToken)
-        val data = submissionData("v2/medialist/resource/list", params + playlistParams(mid, oldestFirst, after, PAGE_SIZE))
+        val session = authStore.session
+        val params = restParamBuilder.app(session.appProfile, System.currentTimeMillis() / 1000L, session.accessToken)
+        val data = submissionData(
+            "v2/medialist/resource/list", params + playlistParams(mid, oldestFirst, after, PAGE_SIZE), session.appProfile
+        )
         parseMediaPage(data, after) { cursor -> fetchTimedPlaylist(mid, oldestFirst, cursor) }
     }
 
@@ -214,7 +224,7 @@ class SpaceRepository @Inject constructor(
         parseOpuses(data, offset)
     }
 
-    private fun buildHomeParams(route: SpaceRoute): Map<String, String> {
+    private fun AuthSession.buildHomeParams(route: SpaceRoute): Map<String, String> {
         val base = buildCommonParams(route.fromViewAid)
         return base + buildMap {
             if (route.mid > 0L) {
@@ -228,7 +238,7 @@ class SpaceRepository @Inject constructor(
         }
     }
 
-    private fun buildArchiveParams(
+    private fun AuthSession.buildArchiveParams(
         mid: Long,
         order: String,
         fromViewAid: Long?,
@@ -247,9 +257,9 @@ class SpaceRepository @Inject constructor(
         }
     }
 
-    private fun buildCommonParams(fromViewAid: Long?): Map<String, String> {
+    private fun AuthSession.buildCommonParams(fromViewAid: Long?): Map<String, String> {
         val ts = System.currentTimeMillis() / 1000L
-        return restParamBuilder.app(BiliRestProfile.APP, ts, authStore.accessToken) + buildMap {
+        return restParamBuilder.app(appProfile, ts, accessToken) + buildMap {
             put("client_attr", ZERO)
             put("fnval", FNVAL)
             put("fnver", FNVER)
@@ -386,7 +396,8 @@ class SpaceRepository @Inject constructor(
     suspend fun fetchRelationUsers(vmid: Long, page: Int, isFans: Boolean): List<RelationUser> {
         val ts = System.currentTimeMillis() / 1000L
         val endpoint = if (isFans) FANS_ENDPOINT else FOLLOWINGS_ENDPOINT
-        val params = restParamBuilder.app(BiliRestProfile.APP, ts, authStore.accessToken) + buildMap {
+        val session = authStore.session
+        val params = restParamBuilder.app(session.appProfile, ts, session.accessToken) + buildMap {
             put("vmid", vmid.toString())
             put("pn", page.toString())
             put("ps", PAGE_SIZE.toString())
@@ -395,7 +406,7 @@ class SpaceRepository @Inject constructor(
         val json = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_API}$endpoint",
             params = params,
-            profile = BiliRestProfile.APP
+            profile = session.appProfile
         )
         return withContext(Dispatchers.Default) {
             parseRelationUsers(json)

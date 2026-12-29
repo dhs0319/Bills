@@ -18,7 +18,9 @@ data class MsgFeedItem(
     val sourceContent: String,
     val rootReplyContent: String,
     val targetReplyContent: String,
-)
+) {
+    val key = "$msgType:$msgId"
+}
 
 @Immutable
 data class MsgFeedCursor(
@@ -29,7 +31,8 @@ data class MsgFeedCursor(
 )
 
 @Immutable
-data class MsgFeedPage(
+data class MsgFeedPage<T>(
+    val items: List<T>,
     val cursor: MsgFeedCursor?,
-    val msgCards: List<MsgFeedItem>,
+    val notice: String? = null
 )

@@ -17,6 +17,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -61,10 +62,11 @@ class WatchLaterViewModel internal constructor(
     currentMid: StateFlow<Long>,
     private val fetchPage: suspend (WatchLaterTab, Boolean, WatchLaterCursor) -> WatchLaterPage,
     private val removeVideo: suspend (Long) -> Unit,
-    cachedFirstPage: (Long) -> WatchLaterPage? = { null }
+    cachedFirstPage: (Long) -> WatchLaterPage? = { null },
+    sessionMids: Flow<Long> = currentMid
 ) : ViewModel() {
     @Inject constructor(repo: WatchLaterRepository, authRepo: AuthRepository) : this(
-        authRepo.currentMidFlow, repo::fetchPage, repo::removeVideo, repo::cachedFirstPage
+        authRepo.currentMidFlow, repo::fetchPage, repo::removeVideo, repo::cachedFirstPage, authRepo.sessionMids
     )
 
     private val _uiState = MutableStateFlow(WatchLaterUiState(isLoggedIn = currentMid.value > 0L))
@@ -79,7 +81,7 @@ class WatchLaterViewModel internal constructor(
 
     init {
         viewModelScope.launch {
-            currentMid.collect { mid ->
+            sessionMids.collect { mid ->
                 authVersion++
                 cancelLoads()
                 buffers.clear()

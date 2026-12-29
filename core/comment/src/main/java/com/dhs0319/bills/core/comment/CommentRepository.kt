@@ -40,11 +40,13 @@ import com.dhs0319.bills.core.model.PublishedRecord
 import com.dhs0319.bills.core.model.PublishedRecordKeyTool
 import com.dhs0319.bills.infra.grpc.BiliGrpcClient
 import com.dhs0319.bills.infra.grpc.GrpcFrameCodec
+import com.dhs0319.bills.infra.grpc.readGrpcResponse
 import com.dhs0319.bills.infra.grpc.GrpcHeaderBuilder
 import com.dhs0319.bills.infra.network.BiliApiException
 import com.dhs0319.bills.infra.network.BiliRestClient
 import com.dhs0319.bills.infra.network.BiliRestParamBuilder
-import com.dhs0319.bills.infra.network.BiliRestProfile
+import com.dhs0319.bills.infra.network.appProfile
+import com.dhs0319.bills.infra.network.requireApiSuccess
 import com.dhs0319.bills.infra.network.executeCancellable
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -74,16 +76,16 @@ class CommentRepository @Inject constructor(
         rpid: Long,
         liked: Boolean
     ) {
-        val accessToken = authProvider.accessToken
-        check(accessToken.isNotBlank()) { "请先登录" }
+        val session = authProvider.session
+        check(session.accessToken.isNotBlank()) { "请先登录" }
         restClient.postSigned(
             url = "${BiliConstants.BASE_URL_API}$LIKE_ENDPOINT",
             params = restParamBuilder.app(
-                profile = BiliRestProfile.APP,
+                profile = session.appProfile,
                 ts = System.currentTimeMillis() / 1000L,
-                accessKey = accessToken
+                accessKey = session.accessToken
             ) + buildReplyLikeParams(subject, rpid, liked),
-            profile = BiliRestProfile.APP
+            profile = session.appProfile
         )
     }
 
@@ -91,17 +93,17 @@ class CommentRepository @Inject constructor(
         subject: CommentSubject,
         rpid: Long
     ) {
-        val accessToken = authProvider.accessToken
-        check(accessToken.isNotBlank()) { "请先登录" }
+        val session = authProvider.session
+        check(session.accessToken.isNotBlank()) { "请先登录" }
         val ts = System.currentTimeMillis() / 1000L
         restClient.postSigned(
             url = "${BiliConstants.BASE_URL_API}$DEL_ENDPOINT",
-            params = restParamBuilder.app(BiliRestProfile.APP, ts, accessToken) + mapOf(
+            params = restParamBuilder.app(session.appProfile, ts, session.accessToken) + mapOf(
                 "oid" to subject.oid.toString(),
                 "type" to subject.type.toString(),
                 "rpid" to rpid.toString()
             ),
-            profile = BiliRestProfile.APP
+            profile = session.appProfile
         )
     }
 
@@ -114,12 +116,12 @@ class CommentRepository @Inject constructor(
         pictures: String? = null,
         mentions: Map<String, Long> = emptyMap()
     ): CommentReply {
-        val accessToken = authProvider.accessToken
-        check(accessToken.isNotBlank()) { "请先登录" }
+        val session = authProvider.session
+        check(session.accessToken.isNotBlank()) { "请先登录" }
         val ts = System.currentTimeMillis() / 1000L
         val json = restClient.postSigned(
             url = "${BiliConstants.BASE_URL_API}$ADD_ENDPOINT",
-            params = restParamBuilder.app(BiliRestProfile.APP, ts, accessToken) + buildMap {
+            params = restParamBuilder.app(session.appProfile, ts, session.accessToken) + buildMap {
                 put("oid", subject.oid.toString())
                 put("type", subject.type.toString())
                 put("plat", "2")
@@ -154,7 +156,7 @@ class CommentRepository @Inject constructor(
                     put("pictures", pictures)
                 }
             },
-            profile = BiliRestProfile.APP
+            profile = session.appProfile
         )
         val reply = json.optJSONObject("data")
             ?.optJSONObject("reply")
@@ -307,7 +309,8 @@ class CommentRepository @Inject constructor(
         requestBytes: ByteArray,
         parser: Parser<Resp>
     ): Resp {
-        if (authProvider.accessToken.isNotBlank()) {
+        val session = authProvider.session
+        if (session.accessToken.isNotBlank()) {
             return grpcClient.call(
                 endpoint = endpoint,
                 requestBytes = requestBytes,
@@ -316,7 +319,7 @@ class CommentRepository @Inject constructor(
             )
         }
         val encodeResult = GrpcFrameCodec.encode(requestBytes)
-        val headers = grpcHeaderBuilder.build(compressed = encodeResult.compressed).toMutableMap().apply {
+        val headers = grpcHeaderBuilder.build(compressed = encodeResult.compressed, session = session).toMutableMap().apply {
             // B站未登录时带上这两个头会拿不全评论，这里对评论接口单独去掉
             remove("x-bili-device-bin")
             remove("x-bili-metadata-bin")
@@ -328,13 +331,7 @@ class CommentRepository @Inject constructor(
             requestBuilder.addHeader(key, value)
         }
         return okHttpClient.newCall(requestBuilder.build()).executeCancellable { response ->
-            if (response.code != 200) {
-                throw BiliApiException(response.code, "HTTP ${response.code}: ${response.message}")
-            }
-            val responseBytes = response.body?.bytes()
-                ?: throw BiliApiException(-1, "Empty gRPC response")
-            val payload = GrpcFrameCodec.decode(responseBytes, response.header("grpc-encoding"))
-            parser.parseFrom(payload)
+            parser.parseFrom(readGrpcResponse(response))
         }
     }
 
@@ -710,7 +707,8 @@ class CommentRepository @Inject constructor(
         pos: Int,
         mimeType: String
     ): JSONObject {
-        val accessKey = authProvider.accessToken
+        val session = authProvider.session
+        val accessKey = session.accessToken
         check(accessKey.isNotBlank()) { "请先登录" }
         val ext = when {
             mimeType.contains("png", ignoreCase = true) -> "png"
@@ -733,11 +731,7 @@ class CommentRepository @Inject constructor(
                 .build()
             okHttpClient.newCall(request).execute().use { resp ->
                 val json = JSONObject(resp.body?.string() ?: throw BiliApiException(-1, "Empty upload response"))
-                val code = json.optInt("code", -1)
-                if (code != 0) {
-                    throw BiliApiException(code, json.optString("message", "图片上传失败"))
-                }
-                json
+                json.requireApiSuccess(session, "图片上传失败")
             }
         }
     }

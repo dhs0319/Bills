@@ -2,6 +2,7 @@ package com.dhs0319.bills.core.live
 
 import android.os.Build
 import com.dhs0319.bills.core.common.BiliConstants
+import com.dhs0319.bills.core.common.AuthSession
 import com.dhs0319.bills.core.auth.AuthStore
 import com.dhs0319.bills.core.model.LivePlaybackSource
 import com.dhs0319.bills.core.model.LiveQualityOption
@@ -9,7 +10,7 @@ import com.dhs0319.bills.core.model.LiveStatus
 import com.dhs0319.bills.infra.crypto.DeviceIdentity
 import com.dhs0319.bills.infra.network.BiliRestClient
 import com.dhs0319.bills.infra.network.BiliRestParamBuilder
-import com.dhs0319.bills.infra.network.BiliRestProfile
+import com.dhs0319.bills.infra.network.appProfile
 import javax.inject.Inject
 import javax.inject.Singleton
 import org.json.JSONArray
@@ -27,10 +28,11 @@ class LiveRepository @Inject constructor(
         roomId: Long,
         qn: Int
     ): LivePlaybackSource {
+        val account = authStore.session
         val json = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_LIVE_API}$ROOM_PLAY_INFO_ENDPOINT",
-            params = buildParams(roomId, qn),
-            profile = BiliRestProfile.APP,
+            params = buildParams(roomId, qn, account),
+            profile = account.appProfile,
             cancelWithCaller = true
         )
         return parsePlaybackSource(roomId, json)
@@ -40,11 +42,13 @@ class LiveRepository @Inject constructor(
         roomId: Long,
         jumpFrom: Int
     ) {
-        val token = authStore.accessToken.takeIf(String::isNotBlank) ?: return
+        val account = authStore.session
+        val token = account.accessToken.takeIf(String::isNotBlank) ?: return
+        val profile = account.appProfile
         val ts = System.currentTimeMillis() / 1000L
         restClient.postSigned(
             url = "${BiliConstants.BASE_URL_LIVE_API}$ROOM_ENTRY_ACTION_ENDPOINT",
-            params = restParamBuilder.app(BiliRestProfile.APP, ts, token) + buildMap {
+            params = restParamBuilder.app(profile, ts, token) + buildMap {
                 put("actionKey", "appkey")
                 put("device", BiliConstants.PLATFORM)
                 put("jumpFrom", jumpFrom.toString())
@@ -52,16 +56,17 @@ class LiveRepository @Inject constructor(
                 put("room_id", roomId.toString())
                 put("version", BiliConstants.VERSION)
             },
-            profile = BiliRestProfile.APP
+            profile = profile
         )
     }
 
     private fun buildParams(
         roomId: Long,
-        qn: Int
+        qn: Int,
+        account: AuthSession
     ): Map<String, String> {
         val ts = System.currentTimeMillis() / 1000L
-        return restParamBuilder.app(BiliRestProfile.APP, ts, authStore.accessToken) + buildMap {
+        return restParamBuilder.app(account.appProfile, ts, account.accessToken) + buildMap {
             put("buvid", deviceIdentity.buvid)
             put("device", BiliConstants.PLATFORM)
             put("device_name", Build.MODEL)

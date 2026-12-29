@@ -1,6 +1,5 @@
 package com.dhs0319.bills.feature.search.result
 
-import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -10,7 +9,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,7 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -40,7 +37,6 @@ import com.dhs0319.bills.core.designsystem.component.CoverArticleReadCount
 import com.dhs0319.bills.core.designsystem.component.CoverImage
 import com.dhs0319.bills.core.designsystem.component.CoverVideoMetadata
 import com.dhs0319.bills.core.designsystem.component.HorizontalVideoCard
-import com.dhs0319.bills.core.designsystem.component.SkeletonBlock
 import com.dhs0319.bills.core.designsystem.component.UploaderBadge
 import com.dhs0319.bills.core.designsystem.component.VideoRecommendationCard
 import com.dhs0319.bills.core.designsystem.component.rememberHighlightedTitle
@@ -131,28 +127,6 @@ internal fun SearchAuthorCard(
 }
 
 @Composable
-internal fun SearchAuthorCardSkeleton() {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = SearchAuthorRowVerticalPadding),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        SkeletonBlock(modifier = Modifier.size(54.dp), shape = CircleShape)
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            val textShape = MaterialTheme.shapes.extraSmall
-            SkeletonBlock(Modifier.fillMaxWidth(0.42f).height(16.dp), shape = textShape)
-            SkeletonBlock(Modifier.fillMaxWidth(0.78f).height(12.dp), shape = textShape)
-            SkeletonBlock(Modifier.fillMaxWidth(0.6f).height(12.dp), shape = textShape)
-        }
-    }
-}
-
-@Composable
 internal fun SearchVideoRow(
     video: SearchVideo,
     cardWidth: Dp,
@@ -176,11 +150,14 @@ internal fun SearchVideoRow(
 }
 
 @Composable
-internal fun SearchLiveRow(live: SearchLive, cardWidth: Dp, onClick: () -> Unit) {
+internal fun SearchLiveRow(
+    live: SearchLive,
+    cardWidth: Dp,
+    isTablet: Boolean,
+    compact: Boolean,
+    onClick: () -> Unit
+) {
     val route = live.route
-    val configuration = LocalConfiguration.current
-    val isTablet = configuration.smallestScreenWidthDp >= 600
-    val compact = !isTablet && configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     HorizontalVideoCard(
         title = rememberHighlightedTitle(route.title.orEmpty(), MaterialTheme.colorScheme.primary),
         coverUrl = route.cover,
@@ -219,9 +196,13 @@ internal fun SearchLiveRow(live: SearchLive, cardWidth: Dp, onClick: () -> Unit)
 }
 
 @Composable
-internal fun SearchArticleRow(article: SearchArticle, cardWidth: Dp, onClick: () -> Unit) {
-    val configuration = LocalConfiguration.current
-    val isTablet = configuration.smallestScreenWidthDp >= 600
+internal fun SearchArticleRow(
+    article: SearchArticle,
+    cardWidth: Dp,
+    isTablet: Boolean,
+    compact: Boolean,
+    onClick: () -> Unit
+) {
     HorizontalVideoCard(
         title = rememberHighlightedTitle(article.title, MaterialTheme.colorScheme.primary),
         coverUrl = article.cover,
@@ -229,7 +210,7 @@ internal fun SearchArticleRow(article: SearchArticle, cardWidth: Dp, onClick: ()
         onClick = onClick,
         cardWidth = cardWidth,
         isTablet = isTablet,
-        compact = !isTablet && configuration.orientation == Configuration.ORIENTATION_LANDSCAPE,
+        compact = compact,
         alignCoverToContent = true,
         coverBottomContent = {
             CoverArticleReadCount(

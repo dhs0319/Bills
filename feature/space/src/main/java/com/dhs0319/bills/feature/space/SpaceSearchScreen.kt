@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -40,12 +41,15 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dhs0319.bills.core.designsystem.component.PageLoading
 import com.dhs0319.bills.core.designsystem.component.SearchCapsuleField
 import com.dhs0319.bills.core.designsystem.component.pageBackgroundTopBarColors
 import com.dhs0319.bills.core.designsystem.icon.MirroredSymbols
 import com.dhs0319.bills.core.model.LiveRoute
 import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.VideoTarget
+import com.dhs0319.bills.feature.dynamic.card.dynamicCards
+import com.dhs0319.bills.feature.dynamic.card.dynamicGridLayout
 
 private val searchTabs = SpaceSearchTab.entries.map { it.label }
 
@@ -61,7 +65,7 @@ internal fun SpaceSearchScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     SpaceSearchContent(
         viewModel.host, state, onBack, onOpenVideo, onOpenDynamic, onOpenLive, onOpenSpace,
-        viewModel::submit, viewModel::load
+        viewModel::submit, viewModel::ensureLoaded, viewModel::load
     )
 }
 
@@ -75,6 +79,7 @@ internal fun SpaceSearchContent(
     onOpenLive: (LiveRoute) -> Unit,
     onOpenSpace: (SpaceRoute) -> Unit,
     onSubmit: (String, SpaceSearchTab) -> Unit,
+    onEnsureLoaded: (SpaceSearchTab) -> Unit,
     onLoad: (SpaceSearchTab) -> Unit
 ) {
     val pager = rememberPagerState { searchTabs.size }
@@ -84,13 +89,13 @@ internal fun SpaceSearchContent(
         if (state.query.isBlank()) return@Column
 
         LaunchedEffect(selected, state.query) {
-            onLoad(selected)
+            onEnsureLoaded(selected)
         }
         val safe = WindowInsets.safeDrawing.asPaddingValues()
         val direction = LocalLayoutDirection.current
         val side = maxOf(safe.calculateLeftPadding(direction), safe.calculateRightPadding(direction))
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-            val layout = spaceGridLayout(maxWidth, side)
+            val layout = dynamicGridLayout(maxWidth, side)
             val videos = key(state.query) { rememberLazyStaggeredGridState() }
             val dynamics = key(state.query) { rememberLazyStaggeredGridState() }
             Column(Modifier.fillMaxSize()) {
@@ -100,10 +105,17 @@ internal fun SpaceSearchContent(
                 })
                 HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), overscrollEffect = null) { page ->
                     val tab = SpaceSearchTab.entries[page]
+                    val feed = state.feed(tab) ?: return@HorizontalPager
+                    if (feed.loading && feed.items.isEmpty()) {
+                        key(state.query) {
+                            PageLoading(Modifier.padding(bottom = safe.calculateBottomPadding()))
+                        }
+                        return@HorizontalPager
+                    }
                     val dynamic = tab == SpaceSearchTab.DYNAMICS
                     SpaceFeedGrid(
                         grid = if (dynamic) dynamics else videos, layout = layout,
-                        feed = state.feed(tab) ?: SpaceFeed<Nothing>(loading = true),
+                        feed = feed,
                         dynamic = dynamic, label = tab.label, bottom = safe.calculateBottomPadding(),
                         onLoadMore = if (selected == tab) ({ onLoad(tab) }) else null,
                         onRetry = { onLoad(tab) }, emptyMessage = "没有找到相关${tab.label}"

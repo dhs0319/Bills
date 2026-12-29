@@ -9,6 +9,7 @@ import com.dhs0319.bills.feature.comment.editor.CommentEmotePanelState
 
 @Immutable
 internal data class ImConversationUiState(
+    val invalidated: Boolean = false,
     val title: String = "",
     val avatar: String? = null,
     val selfAvatar: String? = null,

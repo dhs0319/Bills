@@ -42,7 +42,8 @@ class VideoSubtitleRepository @Inject constructor(
                 requestBytes = DmViewReq.newBuilder()
                     .setPid(ids.aid).setOid(ids.cid).setType(1)
                     .setSpmid("united.player-video-detail.0.0").build().toByteArray(),
-                parser = DmViewReply.parser()
+                parser = DmViewReply.parser(),
+                cancelWithCaller = true
             )
             succeeded = true
             mapTracks(reply.subtitle).takeIf { it.isNotEmpty() }?.let { return it }

@@ -89,7 +89,7 @@ class HomeViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            authRepo.currentMidFlow.drop(1).collect {
+            authRepo.sessionMids.drop(1).collect {
                 pendingInterest = null
                 pager.reset()
                 _uiState.update {

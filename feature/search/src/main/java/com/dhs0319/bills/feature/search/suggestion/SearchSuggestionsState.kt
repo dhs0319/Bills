@@ -30,8 +30,10 @@ internal class SearchSuggestionsState(
     fun update(input: String) {
         val nextQuery = input.trim()
         if (nextQuery == query) return
-        clear()
+        request?.cancel()
+        request = null
         query = nextQuery
+        items = emptyList()
         if (!isVisible) return
         request = scope.launch {
             delay(250)

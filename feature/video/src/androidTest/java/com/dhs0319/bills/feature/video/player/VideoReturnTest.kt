@@ -1,5 +1,6 @@
 package com.dhs0319.bills.feature.video.player
 
+import android.content.res.Configuration
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -10,12 +11,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
@@ -50,6 +53,53 @@ class VideoReturnTest {
 
     @Test fun exitKeepsLastDrawnListWithoutBlockingTouches() = checkExitLayers(landscapeAudio = false)
     @Test fun landscapeAudioAndSummaryLetTapsThroughOnExit() = checkExitLayers(landscapeAudio = true)
+
+    @Test fun portraitAudioRestoresCoverSpace() = checkAudioSwitch(landscape = false)
+    @Test fun shortPortraitAudioLeavesHalfTheWindowForTabs() = checkAudioSwitch(landscape = false, shortWindow = true)
+    @Test fun landscapeAudioKeepsBothColumnsInPlace() = checkAudioSwitch(landscape = true)
+
+    private fun checkAudioSwitch(landscape: Boolean, shortWindow: Boolean = false) {
+        var audioOnly by mutableStateOf(false)
+        ui.setContent {
+            val configuration = Configuration(LocalConfiguration.current).apply {
+                orientation = if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+                smallestScreenWidthDp = 320
+            }
+            val bounds = if (landscape) Modifier.size(360.dp, 180.dp)
+                else Modifier.size(320.dp, if (shortWindow) 480.dp else 640.dp)
+            CompositionLocalProvider(LocalConfiguration provides configuration) {
+                Box(bounds.testTag("window")) {
+                    VideoDetailLayout(
+                        isLandscape = landscape, isExpandedWidth = false, playerOnly = false,
+                        audioOnly = audioOnly, exiting = false, animated = true,
+                        player = { Box(it.testTag("player")) }
+                    ) { summary, tabs ->
+                        if (landscape) Box(summary.testTag("summary"))
+                        Box(tabs.testTag("tabs"))
+                    }
+                }
+            }
+        }
+        val tags = if (landscape) listOf("player", "tabs", "summary") else listOf("player", "tabs")
+        fun paneBounds() = tags.map { ui.onNodeWithTag(it).fetchSemanticsNode().boundsInRoot }
+        val videoBounds = paneBounds()
+        val player = videoBounds.first()
+        assertEquals(player.width * 9f / 16f, player.height, 1f)
+        ui.runOnIdle { audioOnly = true }
+        val audioBounds = paneBounds()
+        if (landscape) {
+            assertEquals(videoBounds, audioBounds)
+        } else {
+            val window = ui.onNodeWithTag("window").fetchSemanticsNode().boundsInRoot
+            val (audio, tabs) = audioBounds
+            assertEquals(window.topLeft, audio.topLeft)
+            assertEquals(window.width, audio.width, 1f)
+            assertEquals(minOf(window.width * 0.9f, window.height * 0.5f), audio.height, 1f)
+            assertEquals(audio.bottom, tabs.top, 1f)
+        }
+        ui.runOnIdle { audioOnly = false }
+        assertEquals(videoBounds, paneBounds())
+    }
 
     private fun checkExitLayers(landscapeAudio: Boolean) {
         var exiting by mutableStateOf(false)

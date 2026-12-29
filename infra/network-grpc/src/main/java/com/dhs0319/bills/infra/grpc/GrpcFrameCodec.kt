@@ -1,5 +1,6 @@
 package com.dhs0319.bills.infra.grpc
 
+import com.dhs0319.bills.infra.network.BiliApiException
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.zip.GZIPInputStream
@@ -66,9 +67,14 @@ object GrpcFrameCodec {
      * - 标志!=0 且响应头 grpc-encoding=gzip → gzip 解压
      */
     fun decode(responseBytes: ByteArray, grpcEncoding: String? = null): ByteArray {
-        if (responseBytes.size < 5) return ByteArray(0)
+        if (responseBytes.size < 5) throw BiliApiException(-1, "gRPC 响应帧不完整")
 
         val compressionFlag = responseBytes[0].toInt()
+        var length = 0
+        for (i in 1..4) length = (length shl 8) or (responseBytes[i].toInt() and 0xff)
+        if (compressionFlag !in 0..1 || length != responseBytes.size - 5) {
+            throw BiliApiException(-1, "gRPC 响应帧无效")
+        }
         val payload = responseBytes.copyOfRange(5, responseBytes.size)
         return decodePayload(compressionFlag, payload, grpcEncoding)
     }

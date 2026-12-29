@@ -37,6 +37,7 @@ import com.dhs0319.bills.core.model.DynamicItem
 import com.dhs0319.bills.core.model.SpaceRoute
 
 private val coverPlaySize = 48.dp
+private val coverGradient = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.68f)))
 
 @Composable
 internal fun PostMedia(item: DynamicItem, open: () -> Unit, onOpenSpace: (SpaceRoute) -> Unit) {
@@ -94,7 +95,8 @@ private fun PostImages(images: List<PreviewImage>) {
         images,
         modifier = if (single != null) Modifier.widthIn(max = 320.dp) else Modifier,
         singleImageWidthFraction = if ((single?.aspectRatio ?: 1f) <= 1f) 0.7f else 1f,
-        imageShape = MaterialTheme.shapes.small
+        imageShape = MaterialTheme.shapes.small,
+        singleImageVariant = BiliImageVariant.PostThumb
     )
 }
 
@@ -116,7 +118,7 @@ private fun MediaPreview(
             if (video || labels.isNotEmpty()) {
                 Box(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(64.dp)
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.68f))))
+                        .background(coverGradient)
                 )
                 if (video) {
                     Image(
@@ -131,15 +133,20 @@ private fun MediaPreview(
                         .padding(start = 10.dp, end = if (video) coverPlaySize + 12.dp else 10.dp, bottom = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val duration = labels.firstOrNull { video && ':' in it }
+                    val duration = if (video) labels.firstOrNull { ':' in it } else null
                     if (duration != null) {
                         Text(duration, color = Color.White, style = MaterialTheme.typography.labelMedium,
                             modifier = Modifier.background(Color.Black.copy(alpha = 0.52f), MaterialTheme.shapes.extraSmall)
                                 .padding(horizontal = 5.dp, vertical = 2.dp))
                     }
-                    val meta = remember(labels, duration) { labels.filterNot { it == duration }.joinToString("   ") }
-                    Text(meta, color = Color.White, style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (duration == null || labels.size > 1) {
+                        val meta = remember(labels, duration) {
+                            if (labels.size == 1) labels.first()
+                            else labels.filterNot { it == duration }.joinToString("   ")
+                        }
+                        Text(meta, color = Color.White, style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
