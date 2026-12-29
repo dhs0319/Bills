@@ -36,6 +36,7 @@ class BiliGrpcClient @Inject constructor(
      * @param extraDeviceBin 自定义 device-bin（不传则使用默认）
      * @param cancelWithCaller 在调用协程取消时中止 HTTP 请求
      * @param checkLoginOnUnknown 仅登录相关页面需要在通用错误 2 时复核登录
+     * @param clientIdentity 单次请求的客户端身份，默认跟随当前会话
      * @return 解析后的 protobuf 响应对象
      */
     suspend fun <Resp : MessageLite> call(
@@ -44,12 +45,13 @@ class BiliGrpcClient @Inject constructor(
         parser: Parser<Resp>,
         extraDeviceBin: ByteArray? = null,
         cancelWithCaller: Boolean = false,
-        checkLoginOnUnknown: Boolean = false
+        checkLoginOnUnknown: Boolean = false,
+        clientIdentity: GrpcClientIdentity = GrpcClientIdentity.Account
     ): Resp {
         val encodeResult = GrpcFrameCodec.encode(requestBytes)
 
         val session = authProvider.session
-        val headers = grpcHeaderBuilder.build(extraDeviceBin, encodeResult.compressed, session)
+        val headers = grpcHeaderBuilder.build(extraDeviceBin, encodeResult.compressed, session, clientIdentity)
 
         val requestBuilder = Request.Builder()
             .url("${BiliConstants.BASE_URL_APP}/$endpoint")

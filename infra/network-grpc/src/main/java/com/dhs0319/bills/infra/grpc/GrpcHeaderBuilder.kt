@@ -10,7 +10,7 @@ import com.dhs0319.bills.infra.crypto.DeviceIdentity
 import com.dhs0319.bills.infra.crypto.TicketGenerator
 import com.dhs0319.bills.infra.crypto.TraceIdGenerator
 import com.dhs0319.bills.infra.network.BiliMetadataBuilder
-import com.dhs0319.bills.infra.network.appProfile
+import com.dhs0319.bills.infra.network.BiliRestProfile
 import javax.inject.Inject
 import javax.inject.Singleton
 /**
@@ -36,9 +36,11 @@ class GrpcHeaderBuilder @Inject constructor(
     fun build(
         deviceBin: ByteArray? = null,
         compressed: Boolean = false,
-        session: AuthSession
+        session: AuthSession,
+        clientIdentity: GrpcClientIdentity = GrpcClientIdentity.Account
     ): Map<String, String> {
-        val profile = session.appProfile
+        val profile = clientIdentity.profile(session)
+        val isHd = profile == BiliRestProfile.HD
         val mid = session.mid
         val accessKey = session.accessToken
         return buildMap {
@@ -56,7 +58,7 @@ class GrpcHeaderBuilder @Inject constructor(
                 put("grpc-accept-encoding", "identity, gzip")
                 put("grpc-encoding", "gzip")
             }
-            put("user-agent", if (session.isHd) hdUserAgent else userAgent)
+            put("user-agent", if (isHd) hdUserAgent else userAgent)
             if (mid > 0) {
                 val auroraEid = AuroraEidGenerator.generate(mid)
                 if (auroraEid.isNotEmpty()) {
