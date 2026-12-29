@@ -26,8 +26,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
@@ -103,17 +101,6 @@ fun DynamicPostCard(
             }
             if (!text.isNullOrBlank()) PostText(text, item.emotes, item.mentions, open, openSpace)
             PostMedia(item, open, openSpace)
-            item.commentPreview?.let { comment ->
-                val line = colors.outlineVariant
-                Text(
-                    comment, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.drawBehind {
-                        val start = Offset(1.dp.toPx(), 0f)
-                        drawLine(line, start, start.copy(y = size.height), strokeWidth = 2.dp.toPx())
-                    }.padding(start = 9.dp)
-                )
-            }
             item.stats?.let {
                 DynamicStatsRow(
                     stats = it, modifier = Modifier.padding(top = 3.dp, bottom = 2.dp),

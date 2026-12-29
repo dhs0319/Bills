@@ -62,7 +62,6 @@ data class DynamicItem(
     val emotes: List<CommentEmote> = emptyList(),
     val topTag: String? = null,
     val topic: String? = null,
-    val commentPreview: String? = null,
     val mentions: List<CommentUser> = emptyList()
 )
 

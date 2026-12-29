@@ -6,14 +6,14 @@ import com.bapis.bilibili.app.dynamic.v2.DynamicItem
 import com.bapis.bilibili.app.dynamic.v2.LinkNodeType
 import com.bapis.bilibili.app.dynamic.v2.ModuleOpusSummary
 import com.bapis.bilibili.app.dynamic.v2.TextNode
-import com.dhs0319.bills.core.common.media.httpsImageUrlOrNull
+import com.dhs0319.bills.core.common.media.httpsImageUrl
 import com.dhs0319.bills.core.model.CommentEmote
 import com.dhs0319.bills.core.model.CommentUser
 
 private val spaceLink = Regex("""^(?:bilibili://space/|(?:https?:)?//space\.bilibili\.com/)(\d+)""")
 
 internal class DynamicTextExtras(
-    item: DynamicItem, forSpace: Boolean, original: List<Description> = emptyList()
+    item: DynamicItem, forSpace: Boolean, original: List<Description> = emptyList(), visibleText: String? = null
 ) {
     private var users: MutableMap<String, CommentUser>? = null
     private var icons: MutableMap<String, CommentEmote>? = null
@@ -60,7 +60,7 @@ internal class DynamicTextExtras(
             nodes(opus.summary.text.nodesList, includeEmotes)
         }
 
-        // 表情和提及共用一次正文遍历，只有正文没有表情时才使用扩展描述中的表情。
+        // 正文图片优先，同名表情只保留第一份。
         for (module in item.modulesList) {
             when {
                 module.hasModuleDesc() -> descriptions(module.moduleDesc.descList)
@@ -68,29 +68,46 @@ internal class DynamicTextExtras(
                 module.hasModuleOpusSummary() -> summary(module.moduleOpusSummary)
             }
         }
-        if (forSpace || icons == null) descriptions(item.extend.descList, includeEmotes = icons == null)
-        if (forSpace) {
-            nodes(item.extend.descTextOpus.nodesList, includeEmotes = false)
-            if (item.extend.hasOpusSummary()) summary(item.extend.opusSummary, includeEmotes = false)
-            descriptions(original, includeEmotes = false)
+        // 部分版本只在扩展段落或外层的原文描述里附带图片地址。
+        val includeEmotes = if (visibleText == null) icons == null else '[' in visibleText
+        if (forSpace || includeEmotes) {
+            val extend = item.extend
+            descriptions(extend.descList, includeEmotes)
+            nodes(extend.descTextOpus.nodesList, includeEmotes)
+            if (extend.hasOpusSummary()) summary(extend.opusSummary, includeEmotes)
+            descriptions(original, includeEmotes)
         }
     }
 }
 
+internal fun Description.displayText(): String = if (text.isBlank() && origText.isNotBlank()) origText else text
+
+internal fun TextNode.displayText(): String = when {
+    hasEmote() -> rawText.ifBlank { emote.rawText.words }
+    rawText.isNotEmpty() -> rawText
+    hasWord() -> word.words
+    else -> link.showText.words
+}
+
+private fun String.emoteImageUrl(): String? = when {
+    startsWith("//") -> "https:$this"
+    startsWith("https://") || startsWith("http://") -> httpsImageUrl()
+    else -> null
+}
+
 private fun mapDescriptionEmote(description: Description): CommentEmote? {
     if (description.type != DescType.desc_type_emoji && description.emojiTypeValue == 0) return null
-    val text = description.text.ifBlank { description.origText }.takeIf { it.isNotBlank() } ?: return null
-    val url = description.iconUrl.takeIf { it.isNotBlank() }?.httpsImageUrlOrNull() ?: return null
+    val text = description.displayText().takeIf { it.isNotBlank() } ?: return null
+    // HD 的表情节点将图片地址放在 uri，其他类型的 uri 通常是跳转链接。
+    val url = description.iconUrl.emoteImageUrl() ?: description.uri.emoteImageUrl() ?: return null
     return CommentEmote(text, url, description.emojiSize.toLong().takeIf { it > 0L } ?: 1L)
 }
 
 internal fun mapTextNodeEmote(node: TextNode): CommentEmote? {
     if (!node.hasEmote()) return null
     val emote = node.emote
-    val text = node.rawText.takeIf { it.isNotBlank() }
-        ?: emote.rawText.words.takeIf { it.isNotBlank() }
-        ?: return null
-    val url = emote.emoteUrl.takeIf { it.isNotBlank() }?.httpsImageUrlOrNull() ?: return null
+    val text = node.displayText().takeIf { it.isNotBlank() } ?: return null
+    val url = emote.emoteUrl.emoteImageUrl() ?: emote.emoteUrlDark.emoteImageUrl() ?: return null
     return CommentEmote(
         text = text,
         url = url,

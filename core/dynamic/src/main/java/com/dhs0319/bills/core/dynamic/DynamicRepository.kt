@@ -14,7 +14,6 @@ import com.bapis.bilibili.app.dynamic.v2.DynSpaceReq
 import com.bapis.bilibili.app.dynamic.v2.DynSpaceRsp
 import com.bapis.bilibili.app.dynamic.v2.DynamicItem
 import com.bapis.bilibili.app.dynamic.v2.FeedSortOptionReq
-import com.bapis.bilibili.app.dynamic.v2.LocalIconType
 import com.bapis.bilibili.app.dynamic.v2.ModuleAuthor
 import com.bapis.bilibili.app.dynamic.v2.ModuleDesc
 import com.bapis.bilibili.app.dynamic.v2.ModuleOpusSummary
@@ -362,7 +361,6 @@ class DynamicRepository @Inject constructor(
         var stat: DynamicStats? = null
         var topTag: String? = null
         var topic: String? = null
-        var comment: String? = null
         for (module in item.modulesList) {
             when {
                 module.hasModuleStat() -> stat = mapStats(module.moduleStat)
@@ -372,24 +370,13 @@ class DynamicRepository @Inject constructor(
                 module.hasModuleAuthor() && module.moduleAuthor.isTop && topTag == null -> topTag = "置顶"
                 module.hasModuleTopic() -> topic = module.moduleTopic.name.blankToNull() ?: topic
                 module.hasModuleTopicBrief() && topic == null -> topic = module.moduleTopicBrief.topic.topicName.blankToNull()
-                module.hasModuleComment() && comment == null -> {
-                    val preview = module.moduleComment.cmtshowitemList.firstOrNull { it.comment.isNotBlank() }
-                    if (preview != null) {
-                        comment = if (preview.uname.isBlank()) preview.comment else "${preview.uname}：${preview.comment}"
-                    }
-                }
-                module.hasModuleInteraction() && comment == null -> {
-                    comment = module.moduleInteraction.interactionitemList
-                        .firstOrNull { it.iconType == LocalIconType.local_icon_comment }
-                        ?.descList?.joinText { it.text }
-                }
             }
         }
         val summary = mapDynamicSummary(item, primaryText, desc, forSpace)
         val spaceRoute = author?.mid?.takeIf { it > 0L }?.let { mid ->
             SpaceRoute(mid = mid, name = author.name)
         }
-        val extras = DynamicTextExtras(item, forSpace)
+        val extras = DynamicTextExtras(item, forSpace, visibleText = desc)
         return DynamicFeedItem(
             id = id,
             type = item.cardType.name,
@@ -410,7 +397,6 @@ class DynamicRepository @Inject constructor(
             emotes = extras.emotes,
             topTag = topTag,
             topic = topic,
-            commentPreview = comment,
             mentions = extras.mentions
         )
     }
@@ -435,7 +421,7 @@ class DynamicRepository @Inject constructor(
 
     private fun mapTextNodes(nodes: List<TextNode>): RichText {
         return RichText(
-            text = nodes.joinText { it.rawText },
+            text = nodes.paragraphText(),
             emotes = nodes.mapNotNull(::mapTextNodeEmote).distinctBy(CommentEmote::text)
         )
     }
@@ -446,9 +432,9 @@ class DynamicRepository @Inject constructor(
         else -> buildString { for (part in this@joinText) append(value(part)) }.blankToNull()
     }
 
-    private fun List<Description>.descriptionText(): String? = joinText { it.text.ifEmpty { it.origText } }
+    private fun List<Description>.descriptionText(): String? = joinText { it.displayText() }
 
-    private fun List<TextNode>.paragraphText(): String? = joinText { it.rawText.ifEmpty { it.link.showText.words } }
+    private fun List<TextNode>.paragraphText(): String? = joinText { it.displayText() }
 
     private fun mapExtendDesc(item: DynamicItem): String? =
         item.extend.descList.descriptionText() ?: item.extend.descTextOpus.nodesList.paragraphText()
@@ -729,7 +715,7 @@ class DynamicRepository @Inject constructor(
         }
         val originCover = media?.cover ?: originDynamic?.dynDraw?.itemsList?.firstOrNull()?.src
             .blankToNull().httpsImageUrlOrNull()
-        val extras = DynamicTextExtras(origin, forSpace, originalDescriptions)
+        val extras = DynamicTextExtras(origin, forSpace, originalDescriptions, originDesc)
         return DynamicSummary(
             body = DynamicBody.Forward(
                 text = desc,
