@@ -8,12 +8,9 @@ import kotlinx.coroutines.sync.withLock
 
 data class AccountProfile(
     val name: String,
-    val avatar: String,
-    val sign: String,
-    val level: Int,
-    val coins: Double
+    val avatar: String
 ) {
-    internal constructor(user: User) : this(user.name, user.avatar, user.sign, user.level, user.coins)
+    internal constructor(user: User) : this(user.name, user.avatar)
 }
 
 // 只保留当前已保存账号的展示字段。列表为 null 表示尚未读取，条目为 null 表示只有 UID。
@@ -44,7 +41,7 @@ internal class AccountProfileCache {
     fun add(mid: Long, user: User? = null) = update { current ->
         when {
             mid <= 0L -> current
-            user != null -> current + (mid to AccountProfile(user))
+            user != null -> current.withProfile(mid, user)
             mid in current -> current
             else -> current + (mid to null)
         }
@@ -58,7 +55,13 @@ internal class AccountProfileCache {
     }
 
     fun save(user: User) = update { current ->
-        if (user.mid in current) current + (user.mid to AccountProfile(user)) else current
+        if (user.mid in current) current.withProfile(user.mid, user) else current
+    }
+
+    private fun Map<Long, AccountProfile?>.withProfile(mid: Long, user: User): Map<Long, AccountProfile?> {
+        val previous = this[mid]
+        if (previous?.name == user.name && previous.avatar == user.avatar) return this
+        return this + (mid to AccountProfile(user))
     }
 
     fun remove(mid: Long) = update { current ->

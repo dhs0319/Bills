@@ -23,17 +23,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
-internal class QrValidity(startMillis: Long, val durationSeconds: Long) {
-    private val expiresAt = startMillis + durationSeconds * 1_000L
-
-    fun remainingMillis(now: Long) = (expiresAt - now).coerceIn(0L, durationSeconds * 1_000L)
-
-    fun remainingSeconds(now: Long) = (remainingMillis(now) + 999L) / 1_000L
-}
-
 internal sealed interface QrUiState {
     data object Loading : QrUiState
-    data class Active(val bitmap: Bitmap, val validity: QrValidity, val scanned: Boolean = false) : QrUiState
+    data class Active(val bitmap: Bitmap, val validity: LoginCountdown, val scanned: Boolean = false) : QrUiState
     data object SigningIn : QrUiState
     data object Success : QrUiState
     class Error(val message: String) : QrUiState
@@ -56,7 +48,7 @@ class LoginViewModel @Inject constructor(
         request = viewModelScope.launch {
             try {
                 val current = session ?: authRepo.getQrCode().also {
-                    val validity = QrValidity(SystemClock.elapsedRealtime(), it.expiresInSeconds)
+                    val validity = LoginCountdown(SystemClock.elapsedRealtime(), it.expiresInSeconds)
                     val bitmap = withContext(Dispatchers.Default) { generateQrCode(it.url) }
                     session = it
                     _state.value = QrUiState.Active(bitmap, validity)

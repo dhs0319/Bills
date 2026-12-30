@@ -55,7 +55,8 @@ class QrLoginStorageTest {
             assertTrue(reopened.session.isHd)
             val first = reopened.session
             assertEquals("second", first.legalRegion)
-            reopened.saveCredential(result.credential, User(42, "校验通过", ""))
+            val user = User(42, "校验通过", "avatar", sign = "签名", level = 5, coins = 42.5)
+            reopened.saveCredential(result.credential, user)
             assertFalse(reopened.expireAccount(first))
             assertNotSame(first.cacheKey, reopened.session.cacheKey)
             assertEquals("校验通过", reopened.getUserInfo()?.name)
@@ -65,7 +66,15 @@ class QrLoginStorageTest {
             assertNull(profiles.value)
             reopened.loadAccountProfiles()
             assertEquals(setOf(7L, 42L), profiles.value?.keys)
-            assertEquals("校验通过", profiles.value?.get(42L)?.name)
+            assertEquals(AccountProfile(user.name, user.avatar), profiles.value?.get(42L))
+            assertNull(profiles.value?.get(7L))
+            // 账号列表不变时，「我的」仍需读到最新的完整资料。
+            val before = profiles.value
+            val refreshed = user.copy(sign = "新签名", level = 6, coins = 46.5, following = 17, follower = 23, dynamic = 4)
+            reopened.saveUserInfo(refreshed)
+            assertSame(before, profiles.value)
+            assertEquals(refreshed, reopened.getUserInfo())
+            assertEquals(refreshed, AuthStore(context).getUserInfo())
             reopened.saveUserInfo(User(42, "测试账号", ""))
             val snapshot = profiles.value
             assertEquals("测试账号", snapshot?.get(42L)?.name)

@@ -266,8 +266,8 @@ class AuthStore @Inject constructor(
                 if (!key.startsWith("account_")) continue
                 val mid = key.substringAfter("account_").toLongOrNull() ?: continue
                 if (mid <= 0L) continue
-                val user = userFromJson(entries[userInfoKey(mid)] as? String)
-                put(mid, user?.takeIf { it.mid == mid }?.let(::AccountProfile))
+                val info = userInfoJson(entries[userInfoKey(mid)] as? String, mid)
+                put(mid, info?.let { AccountProfile(it.optString("name"), it.optString("avatar")) })
             }
         }
     }
@@ -286,8 +286,8 @@ class AuthStore @Inject constructor(
     internal fun getUserInfo(currentMid: Long): User? {
         if (currentMid <= 0L) return null
         cachedUser?.takeIf { it.mid == currentMid }?.let { return it }
-        return userFromJson(prefs.getString(userInfoKey(currentMid), null))
-            ?.takeIf { it.mid == currentMid }
+        return userInfoJson(prefs.getString(userInfoKey(currentMid), null), currentMid)
+            ?.let { userFromJson(it, currentMid) }
             ?.also { cachedUser = it }
     }
 
@@ -313,34 +313,35 @@ class AuthStore @Inject constructor(
         put("follower", user.follower)
     }.toString()
 
-    private fun userFromJson(json: String?): User? {
+    private fun userInfoJson(json: String?, mid: Long): JSONObject? {
         if (json.isNullOrEmpty()) return null
         return try {
-            val o = JSONObject(json)
-            User(
-                mid = o.getLong("mid"),
-                name = o.optString("name"),
-                avatar = o.optString("avatar"),
-                sign = o.optString("sign"),
-                level = o.optInt("level"),
-                coins = o.optDouble("coins", 0.0),
-                sex = o.optInt("sex"),
-                birthday = o.optString("birthday"),
-                vipType = o.optInt("vip_type"),
-                vipStatus = o.optInt("vip_status"),
-                emailVerified = o.optBoolean("email_verified"),
-                phoneVerified = o.optBoolean("phone_verified"),
-                officialRole = o.optInt("official_role"),
-                silence = o.optBoolean("silence"),
-                dynamic = o.optInt("dynamic"),
-                following = o.optInt("following"),
-                follower = o.optInt("follower")
-            )
+            JSONObject(json).takeIf { it.getLong("mid") == mid }
         } catch (e: JSONException) {
-            Logger.w(TAG) { "user json parse failed: ${e.message}" }
+            Logger.w(TAG) { "用户资料解析失败" }
             null
         }
     }
+
+    private fun userFromJson(o: JSONObject, mid: Long) = User(
+        mid = mid,
+        name = o.optString("name"),
+        avatar = o.optString("avatar"),
+        sign = o.optString("sign"),
+        level = o.optInt("level"),
+        coins = o.optDouble("coins", 0.0),
+        sex = o.optInt("sex"),
+        birthday = o.optString("birthday"),
+        vipType = o.optInt("vip_type"),
+        vipStatus = o.optInt("vip_status"),
+        emailVerified = o.optBoolean("email_verified"),
+        phoneVerified = o.optBoolean("phone_verified"),
+        officialRole = o.optInt("official_role"),
+        silence = o.optBoolean("silence"),
+        dynamic = o.optInt("dynamic"),
+        following = o.optInt("following"),
+        follower = o.optInt("follower")
+    )
 }
 
 internal fun LoginCredential.toAuthSession(region: String = "") =

@@ -11,7 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.filters.SdkSuppress
@@ -29,7 +29,7 @@ class QrLoginContentTest {
 
     private fun code() = QrUiState.Active(
         generateQrCode("test-only"),
-        QrValidity(SystemClock.elapsedRealtime(), 90L)
+        LoginCountdown(SystemClock.elapsedRealtime(), 90L)
     )
 
     @Test

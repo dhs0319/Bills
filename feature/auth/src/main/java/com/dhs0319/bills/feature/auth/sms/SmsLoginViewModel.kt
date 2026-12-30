@@ -1,5 +1,6 @@
 package com.dhs0319.bills.feature.auth.sms
 
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dhs0319.bills.core.auth.AuthRepository
@@ -8,9 +9,9 @@ import com.dhs0319.bills.core.auth.SmsCodeResult
 import com.dhs0319.bills.core.model.CountryCode
 import com.dhs0319.bills.core.model.GeetestResult
 import com.dhs0319.bills.core.model.SmsLoginState
+import com.dhs0319.bills.feature.auth.login.LoginCountdown
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,9 +19,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-internal fun canSendSms(tel: String, cid: Int, state: SmsLoginState, countdown: Int): Boolean =
-    countdown == 0 && tel.isNotBlank() && (cid != 86 || tel.length == 11) &&
-        (state is SmsLoginState.Idle || state is SmsLoginState.SmsSent || state is SmsLoginState.Error)
+internal fun SmsLoginState.isBusy() = when (this) {
+    SmsLoginState.Idle, SmsLoginState.SmsSent, is SmsLoginState.Error -> false
+    SmsLoginState.SendingSms, is SmsLoginState.NeedGeetest, SmsLoginState.Logging, SmsLoginState.Success -> true
+}
+
+internal fun canSendSms(tel: String, cid: Int, state: SmsLoginState, countdown: Long): Boolean =
+    countdown == 0L && !state.isBusy() && tel.isNotBlank() && (cid != 86 || tel.length == 11)
 
 internal fun SmsLoginState.canSubmitCode() =
     this is SmsLoginState.SmsSent || (this is SmsLoginState.Error && canRetryLogin)
@@ -33,10 +38,9 @@ class SmsLoginViewModel @Inject constructor(
     private val _state = MutableStateFlow<SmsLoginState>(SmsLoginState.Idle)
     val state: StateFlow<SmsLoginState> = _state.asStateFlow()
 
-    private val _countdown = MutableStateFlow(0)
-    val countdown: StateFlow<Int> = _countdown.asStateFlow()
+    private val _resendTimer = MutableStateFlow<LoginCountdown?>(null)
+    internal val resendTimer = _resendTimer.asStateFlow()
 
-    private var countdownJob: Job? = null
     private var request: Job? = null
     private var pending: SmsCodeResult? = null
 
@@ -72,7 +76,8 @@ class SmsLoginViewModel @Inject constructor(
 
     fun sendSms(tel: String) {
         val cid = _selectedCountry.value.countryCode
-        if (!canSendSms(tel, cid, _state.value, _countdown.value)) return
+        val remaining = _resendTimer.value?.remainingSeconds(SystemClock.elapsedRealtime()) ?: 0L
+        if (!canSendSms(tel, cid, _state.value, remaining)) return
         send { authRepo.sendSmsCode(tel, cid) }
     }
 
@@ -96,8 +101,8 @@ class SmsLoginViewModel @Inject constructor(
             when (result) {
                 is SmsCodeResult.Challenge -> _state.value = result.state
                 is SmsCodeResult.Sent -> {
+                    _resendTimer.value = LoginCountdown(SystemClock.elapsedRealtime(), 60L)
                     _state.value = SmsLoginState.SmsSent
-                    startCountdown()
                 }
             }
         }
@@ -123,23 +128,11 @@ class SmsLoginViewModel @Inject constructor(
     }
 
     fun resetState() {
+        if (_state.value == SmsLoginState.Idle) return
         request?.cancel()
         request = null
-        countdownJob?.cancel()
-        countdownJob = null
-        _countdown.value = 0
+        _resendTimer.value = null
         pending = null
         _state.value = SmsLoginState.Idle
-    }
-
-    private fun startCountdown() {
-        countdownJob?.cancel()
-        countdownJob = viewModelScope.launch {
-            for (i in 60 downTo 1) {
-                _countdown.value = i
-                delay(1000)
-            }
-            _countdown.value = 0
-        }
     }
 }
