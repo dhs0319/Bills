@@ -59,6 +59,10 @@ class VideoViewModel @Inject constructor(
     val player: StateFlow<Player?> = playbackController.player
     val videoState: StateFlow<VideoPlaybackState> = playbackController.videoState
     val playbackProgress: StateFlow<PlaybackProgress> = playbackController.playbackProgress
+    internal val segmentMarkers = playbackController.segmentMarkers
+    internal val skipPrompt = playbackController.skipPrompt
+    internal val activateSegmentPrompt = playbackController::activateSegmentPrompt
+    internal val dismissSegmentPrompt = playbackController::dismissSegmentPrompt
     val downloadSpeedBytesPerSecond: StateFlow<Long> = playbackController.downloadSpeedBytesPerSecond
     val sleepTimerState = playbackController.sleepTimerState
     val settingsState = playerSettings.state

@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.dhs0319.bills.core.model.PlaybackMarker
 
 @Stable
 class PlaybackScrubState {
@@ -54,7 +55,8 @@ fun PlaybackProgressBar(
     scrubState: PlaybackScrubState,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
-    color: Color = Color.White
+    color: Color = Color.White,
+    markers: List<PlaybackMarker> = emptyList()
 ) {
     val enabled = durationMs > 0L
     val activeColor = if (enabled) color else color.copy(alpha = 0.28f)
@@ -99,6 +101,21 @@ fun PlaybackProgressBar(
                     }
                     if (played > 0f) {
                         drawLine(activeColor, Offset(startX, center.y), activeEnd, stroke, StrokeCap.Round)
+                    }
+                    if (enabled && markers.isNotEmpty()) {
+                        val pixelsPerMs = span / durationMs
+                        for (index in markers.indices) {
+                            val marker = markers[index]
+                            if (marker.startMs !in 0L..durationMs || marker.endMs < marker.startMs) continue
+                            val from = startX + pixelsPerMs * marker.startMs
+                            val to = startX + pixelsPerMs * marker.endMs.coerceAtMost(durationMs)
+                            // 用圆点显示时间点和比轨道粗细更窄的片段。
+                            if (kotlin.math.abs(to - from) < stroke) {
+                                drawCircle(Color(marker.color), stroke / 2, Offset((from + to) / 2, center.y))
+                            } else {
+                                drawLine(Color(marker.color), Offset(from, center.y), Offset(to, center.y), stroke)
+                            }
+                        }
                     }
                 }
             },

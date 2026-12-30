@@ -9,6 +9,7 @@ import com.dhs0319.bills.core.common.AuthProvider
 import com.dhs0319.bills.core.common.log.Logger
 import com.dhs0319.bills.core.common.network.isNetworkConnectionFailure
 import com.dhs0319.bills.core.settings.AppSettings
+import com.dhs0319.bills.core.settings.SponsorBlockSettings
 import com.dhs0319.bills.core.video.VideoDetailRepository
 import com.dhs0319.bills.core.danmaku.VodDanmakuRepository
 import com.dhs0319.bills.core.history.PlaybackHistoryRepository
@@ -84,6 +85,8 @@ class StreamPlaybackSessionImpl @Inject constructor(
     private val detailRepository: VideoDetailRepository,
     danmakuRepository: VodDanmakuRepository,
     private val playerSettings: AppSettings,
+    sponsorSettings: SponsorBlockSettings,
+    sponsorRepository: SponsorBlockRepository,
     private val reporter: PlaybackReporter,
     private val authProvider: AuthProvider,
     private val playbackHistoryRepo: PlaybackHistoryRepository,
@@ -108,6 +111,11 @@ class StreamPlaybackSessionImpl @Inject constructor(
     private val _videoState = MutableStateFlow(VideoPlaybackState(biz = PlayBiz.UGC))
     override val videoState: StateFlow<VideoPlaybackState> = _videoState.asStateFlow()
     override val playbackProgress: StateFlow<PlaybackProgress> = playerEngine.playbackProgress
+    private val sponsorBlock = SponsorBlockSession(
+        sponsorSettings.playbackConfig, sponsorRepository::segments, ::currentPlaybackPositionMs, ::seekTo
+    )
+    override val segmentMarkers = sponsorBlock.markers
+    override val skipPrompt = sponsorBlock.prompt
     override val downloadSpeedBytesPerSecond: StateFlow<Long> = playerEngine.downloadSpeedBytesPerSecond
     private val sleepTimer = VideoSleepTimer(runtimeScope, SystemClock::elapsedRealtime) {
         if (_currentTarget.value is StreamPlaybackTarget.Video || hasAudioOnlySource()) pause()
@@ -428,6 +436,9 @@ class StreamPlaybackSessionImpl @Inject constructor(
     private fun hasAudioOnlySource(): Boolean =
         (playerEngine.currentSource.value as? EngineSource.Progressive)?.isAudioOnly == true
 
+    override fun activateSegmentPrompt(prompt: SegmentPrompt) = sponsorBlock.activate(prompt)
+    override fun dismissSegmentPrompt(prompt: SegmentPrompt) = sponsorBlock.dismiss(prompt)
+
     override fun seekTo(positionMs: Long) {
         if (_currentTarget.value !is StreamPlaybackTarget.Video) return
         val targetPositionMs = positionMs.coerceAtLeast(0L)
@@ -635,6 +646,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
         nextPlayWhenReady = shouldAutoPlay && !sleepTimerState.value.hasExpired
 
         val loadScope = videoLoadScope ?: return
+        sponsorBlock.start(loadScope, videoState)
         if (initState.detailLoading) {
             loadScope.launch { loadVideoDetail(request, token) }
         }
@@ -818,6 +830,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
             player.value?.currentMediaItem != null
         if (invalidateOpen) openId.incrementAndGet()
         videoLoadScope?.cancel()
+        sponsorBlock.clear()
         selectionGeneration++
         selectionJob = null
         pendingVideoSource = null
@@ -877,7 +890,7 @@ class StreamPlaybackSessionImpl @Inject constructor(
     }
 
     private fun currentPlaybackPositionMs(): Long {
-        return currentPlaybackProgress().positionMs
+        return player.value?.currentPosition?.coerceAtLeast(0L) ?: playbackProgress.value.positionMs
     }
 
     private fun applyDetailResult(detailResult: VideoDetailResult) {

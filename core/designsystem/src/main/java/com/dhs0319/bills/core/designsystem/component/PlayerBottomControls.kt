@@ -33,6 +33,7 @@ import com.composables.icons.materialsymbols.outlinedfilled.Fullscreen
 import com.composables.icons.materialsymbols.outlinedfilled.Fullscreen_exit
 import com.composables.icons.materialsymbols.outlinedfilled.Pause
 import com.composables.icons.materialsymbols.outlinedfilled.Play_arrow
+import com.dhs0319.bills.core.model.PlaybackMarker
 import com.dhs0319.bills.core.model.PlaybackProgress
 import kotlinx.coroutines.flow.StateFlow
 
@@ -109,7 +110,8 @@ fun PlayerProgressRow(
     fallbackDurationMs: Long,
     gestureState: PlayerGestureState,
     onSeek: (Long) -> Unit,
-    formatSeconds: (Long) -> String = ::formatPlayerSeconds
+    formatSeconds: (Long) -> String = ::formatPlayerSeconds,
+    markers: List<PlaybackMarker> = emptyList()
 ) {
     val progress by progressFlow.collectAsStateWithLifecycle()
     val durationMs = progress.durationMs.takeIf { it > 0L } ?: fallbackDurationMs.coerceAtLeast(0L)
@@ -134,6 +136,7 @@ fun PlayerProgressRow(
             durationMs = durationMs,
             bufferedPositionMs = progress.bufferedPositionMs,
             scrubState = gestureState.scrubState,
+            markers = markers,
             onSeek = onSeek,
             modifier = Modifier.weight(1f)
         )

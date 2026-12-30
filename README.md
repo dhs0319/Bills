@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  一个轻量、原生、高性能的第三方哔哩哔哩 Android 客户端。持续打磨中...
+  一个轻量、原生、高性能的第三方哔哩哔哩 Android 客户端。持续完善中...
 </p>
 
 <p align="center">
@@ -38,8 +38,8 @@
 ## 截图
 
 <p align="center">
-  <img src="images/shot.png" alt="BBSpace screenshot home" width="240" />
-  <img src="images/shot2.png" alt="BBSpace screenshot player" width="240" />
+  <img src="images/shot.png" alt="Bills screenshot home" width="240" />
+  <img src="images/shot2.png" alt="Bills screenshot player" width="240" />
 </p>
 
 ## 下载与运行
@@ -70,6 +70,7 @@
 
 - [x] 视频播放
 - [x] 听视频
+- [x] 空降助手
 - [x] 弹幕
 - [x] 字幕
 - [x] 直播
@@ -84,7 +85,6 @@
 
 ### 正在补全
 
-- [ ] 空降助手
 - [ ] 发弹幕
 - [ ] 发动态
 - [ ] 番剧、影视

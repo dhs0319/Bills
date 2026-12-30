@@ -150,15 +150,14 @@ private fun Transition<ColorScheme>.animateSchemeColor(
 ).value
 
 fun previewThemePrimaryColor(seedColor: Color, isDark: Boolean): Color {
-    return createSeedColorScheme(seedColor, isDark).primary
+    return Color(MaterialDynamicColors().primary().getArgb(seedScheme(seedColor, isDark)))
 }
 
+private fun seedScheme(seedColor: Color, isDark: Boolean) =
+    SchemeTonalSpot(Hct.fromInt(seedColor.toArgb()), isDark, 0.0)
+
 private fun createSeedColorScheme(seedColor: Color, isDark: Boolean): ColorScheme {
-    val scheme = SchemeTonalSpot(
-        Hct.fromInt(seedColor.toArgb()),
-        isDark,
-        0.0
-    )
+    val scheme = seedScheme(seedColor, isDark)
     val materialColors = MaterialDynamicColors()
     fun colorOf(dynamicColor: DynamicColor): Color = Color(dynamicColor.getArgb(scheme))
 

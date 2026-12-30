@@ -1,10 +1,10 @@
 package com.dhs0319.bills.core.video
 
-import android.os.SystemClock
 import com.dhs0319.bills.core.common.AuthProvider
 import com.dhs0319.bills.core.common.BiliConstants
 import com.dhs0319.bills.core.common.compactCount
 import com.dhs0319.bills.core.common.media.httpsImageUrl
+import com.dhs0319.bills.core.common.network.RequestCache
 import com.dhs0319.bills.core.model.PlayBiz
 import com.dhs0319.bills.core.model.ResolvedVideoIds
 import com.dhs0319.bills.core.model.VideoDetail
@@ -26,12 +26,9 @@ import com.dhs0319.bills.infra.network.appProfile
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -41,10 +38,10 @@ class WebVideoDetails @Inject constructor(
     private val rest: BiliRestClient,
     private val auth: AuthProvider
 ) {
-    private val cards = DetailCache<Long, OwnerCounts>(16, 60_000)
-    private val recommendations = DetailCache<Pair<Any, Long>, List<VideoRelate>>(4, 60_000)
-    private val tags = DetailCache<Long, List<String>>(8, 60_000)
-    private val followsViewer = DetailCache<Pair<Any, Long>, Boolean>(16, 60_000)
+    private val cards = RequestCache<Long, OwnerCounts>(16, 60_000)
+    private val recommendations = RequestCache<Pair<Any, Long>, List<VideoRelate>>(4, 60_000)
+    private val tags = RequestCache<Long, List<String>>(8, 60_000)
+    private val followsViewer = RequestCache<Pair<Any, Long>, Boolean>(16, 60_000)
 
     // Use the same signed REST transport as the existing page-cover lookup. Only the
     // viewer-specific calls need login. The reverse relation is keyed by both accounts.
@@ -140,54 +137,6 @@ class WebVideoDetails @Inject constructor(
     }
 
     data class OwnerCounts(val fans: String?, val videos: String?)
-}
-
-internal class DetailCache<K, V : Any>(
-    capacity: Int,
-    private val ttlMs: Long,
-    private val now: () -> Long = SystemClock::elapsedRealtime
-) {
-    private class Cached<V>(val time: Long, val value: V)
-    private val entries = object : LinkedHashMap<K, Cached<V>>(capacity, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, Cached<V>>) = size > capacity
-    }
-
-    private val pending = mutableMapOf<K, CompletableDeferred<V?>>()
-
-    suspend fun getOrLoad(key: K, load: suspend () -> V?): V? {
-        while (true) {
-            var leader = false
-            val request = synchronized(entries) {
-                entries[key]?.let { if (now() - it.time < ttlMs) return it.value }
-                pending.getOrPut(key) {
-                    leader = true
-                    CompletableDeferred()
-                }
-            }
-            if (!leader) {
-                try {
-                    return request.await()
-                } catch (e: CancellationException) {
-                    // If the page that started the request left, an active page can take over.
-                    currentCoroutineContext().ensureActive()
-                    continue
-                }
-            }
-            try {
-                val value = load()
-                synchronized(entries) {
-                    if (value != null) entries[key] = Cached(now(), value)
-                    pending.remove(key)
-                }
-                request.complete(value)
-                return value
-            } catch (t: Throwable) {
-                synchronized(entries) { pending.remove(key) }
-                request.completeExceptionally(t)
-                throw t
-            }
-        }
-    }
 }
 
 internal inline fun <T> optional(block: () -> T): T? = try {
