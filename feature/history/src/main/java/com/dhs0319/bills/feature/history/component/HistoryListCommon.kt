@@ -12,6 +12,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.dhs0319.bills.core.designsystem.component.HorizontalVideoCardSkeleton
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -19,6 +20,16 @@ import kotlinx.coroutines.flow.filter
 
 const val LOAD_MORE_SKELETON_COUNT = 2
 const val LOAD_MORE_TRIGGER_OFFSET = 3
+
+internal val HistoryGridSpacing = 6.dp
+internal val HistoryGridPadding = PaddingValues(
+    start = HistoryGridSpacing,
+    end = HistoryGridSpacing,
+    bottom = 4.dp
+)
+
+internal fun historyCardWidth(gridWidth: Dp, columns: Int): Dp =
+    ((gridWidth - HistoryGridSpacing * (columns + 1)) / columns).coerceAtLeast(0.dp)
 
 @Composable
 fun HistoryListLoading(

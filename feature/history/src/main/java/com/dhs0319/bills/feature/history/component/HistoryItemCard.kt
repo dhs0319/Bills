@@ -26,8 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.composables.icons.materialsymbols.MaterialSymbols
@@ -43,11 +43,12 @@ import com.dhs0319.bills.core.model.HistoryItem
 @Composable
 fun HistoryItemCard(
     item: HistoryItem,
+    cardWidth: Dp,
+    isTablet: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onDelete: (() -> Unit)? = null
 ) {
-    val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
     val titleText = rememberHighlightedTitle(
         text = item.title,
         highlightColor = MaterialTheme.colorScheme.primary
@@ -76,6 +77,7 @@ fun HistoryItemCard(
         durationText = null,
         onClick = onClick.takeIf { item.isOpenable },
         modifier = modifier,
+        cardWidth = cardWidth,
         isTablet = isTablet,
         coverBottomContent = progressFraction?.let { fraction ->
             {

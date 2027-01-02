@@ -1,6 +1,7 @@
 package com.dhs0319.bills.feature.history
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -23,6 +24,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -43,9 +45,13 @@ import com.dhs0319.bills.core.designsystem.component.StateMessageCard
 import com.dhs0319.bills.core.designsystem.component.HorizontalVideoCardSkeleton
 import com.dhs0319.bills.core.designsystem.component.ProvideSharedLiveBadgeAnimation
 import com.dhs0319.bills.core.designsystem.component.pageBackgroundTopBarColors
+import com.dhs0319.bills.core.designsystem.component.rememberHorizontalVideoCardColumnCount
 import com.dhs0319.bills.core.model.HistoryTab
 import com.dhs0319.bills.core.model.HistoryTarget
+import com.dhs0319.bills.feature.history.component.HistoryGridPadding
+import com.dhs0319.bills.feature.history.component.HistoryGridSpacing
 import com.dhs0319.bills.feature.history.component.HistoryItemCard
+import com.dhs0319.bills.feature.history.component.historyCardWidth
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -73,14 +79,8 @@ fun HistoryScreen(
     val gridStates = HistoryTab.entries.map {
         rememberLazyStaggeredGridState()
     }
-    val configuration = LocalConfiguration.current
-    val isTablet = configuration.smallestScreenWidthDp >= 600
-    val showTwoColumns = when (configuration.orientation) {
-        android.content.res.Configuration.ORIENTATION_PORTRAIT -> isTablet
-        android.content.res.Configuration.ORIENTATION_LANDSCAPE -> true
-        else -> false
-    }
-    val columns = if (showTwoColumns) 2 else 1
+    val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
+    val columns = rememberHorizontalVideoCardColumnCount()
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }.collect { page ->
             viewModel.selectTab(HistoryTab.entries[page])
@@ -128,20 +128,21 @@ fun HistoryScreen(
                 layout = SlidingTabLayout.Equal
             )
 
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.weight(1f)
-            ) { page ->
-                HistoryPage(
-                    tab = HistoryTab.entries[page],
-                    pagerState = pagerState,
-                    gridState = gridStates[page],
-                    columns = columns,
-                    isTablet = isTablet,
-                    viewModel = viewModel,
-                    onLogin = onLogin,
-                    onOpenHistoryTarget = onOpenHistoryTarget
-                )
+            BoxWithConstraints(Modifier.weight(1f).fillMaxSize()) {
+                val cardWidth = historyCardWidth(maxWidth, columns)
+                HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+                    HistoryPage(
+                        tab = HistoryTab.entries[page],
+                        pagerState = pagerState,
+                        gridState = gridStates[page],
+                        columns = columns,
+                        cardWidth = cardWidth,
+                        isTablet = isTablet,
+                        viewModel = viewModel,
+                        onLogin = onLogin,
+                        onOpenHistoryTarget = onOpenHistoryTarget
+                    )
+                }
             }
         }
     }
@@ -154,6 +155,7 @@ private fun HistoryPage(
     pagerState: PagerState,
     gridState: LazyStaggeredGridState,
     columns: Int,
+    cardWidth: Dp,
     isTablet: Boolean,
     viewModel: HistoryViewModel,
     onLogin: () -> Unit,
@@ -215,6 +217,8 @@ private fun HistoryPage(
             modifier = Modifier.fillMaxSize(),
             state = gridState,
             columns = columns,
+            horizontalSpacing = HistoryGridSpacing,
+            contentPadding = HistoryGridPadding,
             loadMoreEnabled = pageState.canLoadMore &&
                 pageState.errorMessage == null && isActivePage,
             prefetchScreens = 1,
@@ -235,11 +239,13 @@ private fun HistoryPage(
             contentType = { _, item -> item.type },
             loadingPlaceholderCount = columns * 8,
             loadingContent = {
-                HorizontalVideoCardSkeleton(isTablet = isTablet)
+                HorizontalVideoCardSkeleton(isTablet = isTablet, cardWidth = cardWidth)
             }
         ) { item ->
             HistoryItemCard(
                 item = item,
+                cardWidth = cardWidth,
+                isTablet = isTablet,
                 onClick = { onOpenHistoryTarget(item.target) },
                 onDelete = { viewModel.deleteItem(item) }
             )
