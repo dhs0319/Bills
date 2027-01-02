@@ -23,8 +23,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.dhs0319.bills.core.designsystem.component.CommentRowSkeleton
+import com.dhs0319.bills.core.designsystem.component.ListEndIndicator
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
-import com.dhs0319.bills.feature.comment.component.CommentListFooter
 import com.dhs0319.bills.feature.comment.component.CommentLoadMoreEffect
 import com.dhs0319.bills.feature.comment.component.CommentReplyAction
 import com.dhs0319.bills.feature.comment.component.CommentReplyRow
@@ -106,7 +106,7 @@ internal fun CommentConversationPane(
                 when {
                     state.loadingMore -> {
                         item(key = "conversation_footer", contentType = "footer") {
-                            CommentListFooter(text = if (showLoadingIndicator) "加载中…" else "")
+                            ListEndIndicator(text = if (showLoadingIndicator) "加载中…" else "")
                         }
                     }
                     state.loadMoreError != null -> {
@@ -116,7 +116,7 @@ internal fun CommentConversationPane(
                     }
                     !state.loading && state.error == null && !state.hasMore && state.items.isNotEmpty() -> {
                         item(key = "conversation_footer", contentType = "footer") {
-                            CommentListFooter()
+                            ListEndIndicator()
                         }
                     }
                     state.hasMore && state.items.isEmpty() && !state.loading -> {

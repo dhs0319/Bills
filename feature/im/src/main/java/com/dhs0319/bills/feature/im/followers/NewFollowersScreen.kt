@@ -45,7 +45,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -53,6 +52,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhs0319.bills.core.designsystem.icon.MirroredSymbols
 import com.dhs0319.bills.core.designsystem.component.AvatarImage
 import com.dhs0319.bills.core.designsystem.component.BiliPullToRefreshBox
+import com.dhs0319.bills.core.designsystem.component.ListEndIndicator
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
 import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.im.NewFollowerItem
@@ -203,14 +203,8 @@ internal fun NewFollowersContent(
                                 )
                             }
                             state.items.isNotEmpty() && !state.hasMore && !state.isBusy &&
-                                state.errorMessage == null -> item(key = "end") {
-                                Text(
-                                    text = "没有更多啦~",
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
+                                state.errorMessage == null -> item(key = "end", contentType = "end") {
+                                ListEndIndicator()
                             }
                         }
                     }

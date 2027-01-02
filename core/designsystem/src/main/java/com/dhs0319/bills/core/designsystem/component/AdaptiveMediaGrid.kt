@@ -2,10 +2,8 @@ package com.dhs0319.bills.core.designsystem.component
 
 import android.content.res.Configuration
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridItemScope
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
@@ -21,7 +19,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Dp
@@ -262,10 +259,8 @@ fun <T> AdaptiveMediaGrid(
                             )
                         }
                     } else if (endReached) {
-                        item(key = "end_reached", span = StaggeredGridItemSpan.FullLine) {
-                            Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                                Text("没有更多啦~", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                        item(key = "end_reached", span = StaggeredGridItemSpan.FullLine, contentType = "end") {
+                            ListEndIndicator()
                         }
                     }
                 }

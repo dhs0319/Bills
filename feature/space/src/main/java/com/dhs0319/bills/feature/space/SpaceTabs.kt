@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Play_circle
+import com.dhs0319.bills.core.designsystem.component.ListEndIndicator
 import com.dhs0319.bills.core.designsystem.component.LoadMoreIndicator
 import com.dhs0319.bills.core.designsystem.component.PagerSlidingTabRow
 import com.dhs0319.bills.core.designsystem.component.SlidingTabLayout
@@ -226,12 +227,16 @@ internal fun FeedStatus(
         LoadMoreIndicator()
         return
     }
-    val topPadding = if (feed.items.isEmpty() && feed.error == null) 64.dp else 20.dp
+    if (feed.items.isNotEmpty() && feed.error == null) {
+        ListEndIndicator(modifier = Modifier.padding(horizontal = edge), text = "没有更多${label}了")
+        return
+    }
+    val topPadding = if (feed.error == null) 64.dp else 20.dp
     Box(Modifier.fillMaxWidth().padding(start = edge, end = edge, top = topPadding, bottom = 20.dp), Alignment.Center) {
         when {
             feed.error != null -> StateMessageCard(feed.error, isError = true, actionText = "重试", onAction = onRetry)
             else -> Text(
-                if (feed.items.isEmpty()) emptyMessage else "没有更多${label}了",
+                emptyMessage,
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }

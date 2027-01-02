@@ -1,4 +1,4 @@
-package com.dhs0319.bills.feature.comment.component
+package com.dhs0319.bills.core.designsystem.component
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -10,13 +10,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun CommentListFooter(
+fun ListEndIndicator(
     modifier: Modifier = Modifier,
-    text: String = "没有更多啦~"
+    text: String? = null
 ) {
     Text(
-        text = text,
-        modifier = modifier.fillMaxWidth().padding(vertical = 24.dp),
+        text = text ?: "没有更多啦~",
+        modifier = modifier.fillMaxWidth().padding(vertical = 16.dp),
         textAlign = TextAlign.Center,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)

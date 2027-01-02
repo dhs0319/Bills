@@ -39,6 +39,7 @@ import com.composables.icons.materialsymbols.outlined.Subtitles
 import com.composables.icons.materialsymbols.outlinedfilled.More_vert
 import com.dhs0319.bills.core.common.compactCount
 import com.dhs0319.bills.core.designsystem.component.HorizontalVideoCard
+import com.dhs0319.bills.core.designsystem.component.ListEndIndicator
 import com.dhs0319.bills.core.designsystem.component.LoadMoreIndicator
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
 import com.dhs0319.bills.core.designsystem.component.UploaderBadge
@@ -142,17 +143,7 @@ fun FavoriteContentList(
                 contentType = "end",
                 span = StaggeredGridItemSpan.FullLine
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "没有更多啦~",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                ListEndIndicator()
             }
         }
     }
