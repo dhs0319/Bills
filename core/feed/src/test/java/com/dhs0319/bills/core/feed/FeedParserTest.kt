@@ -36,7 +36,74 @@ class FeedParserTest {
         assertEquals("a&b", item.dislikeContext?.reportData)
         assertEquals(9L, item.dislikeContext?.mid)
         assertEquals(listOf(ThreePointReasonKind.DISLIKE, ThreePointReasonKind.FEEDBACK),
-            item.menu.single().options.map { it.kind })
+            item.feedbackGroups.single().options.map { it.kind })
+    }
+
+    @Test fun feedbackReusesEqualOptionsWithinOnePageAndKeepsPerCardContext() {
+        fun cards() = (1..20).joinToString(",") { id ->
+            """{"goto":"av","param":"$id","report_data":"report$id","three_point_v2":[
+                {"title":"选项","reasons":[{"id":1,"name":"推荐过"},{"id":2,"name":"此类内容过多"}]}]}"""
+        }
+        val items = parse(cards()).items
+        val menu = items.first().feedbackGroups
+        assertEquals(2, menu.single().options.size)
+        items.forEachIndexed { index, item ->
+            assertSame(menu, item.feedbackGroups)
+            assertEquals("report${index + 1}", item.dislikeContext?.reportData)
+            assertEquals("${index + 1}", item.dislikeContext?.id)
+        }
+        assertNotSame(menu, parse(cards()).items.first().feedbackGroups)
+    }
+
+    @Test fun feedbackNeverMergesDifferentNamesKindsToastsOrExtras() {
+        val items = parse((1..5).joinToString(",") { id ->
+            val field = if (id == 5) "feedbacks" else "reasons"
+            val name = if (id == 2) "另一位作者" else "作者"
+            val toast = if (id == 3) "完成" else "收到"
+            val extra = if (id == 4) "other" else "default"
+            """{"goto":"av","param":"$id","three_point_v2":[{"title":"反馈",
+                "$field":[{"id":1,"name":"$name","toast":"$toast","extend":"$extra"}]},{"reasons":[{"id":2,"name":"推荐过"}]}]}"""
+        }).items
+        val options = items.map { it.feedbackGroups.first().options.single() }
+        assertEquals(5, options.distinct().size)
+        assertEquals(ThreePointReasonKind.FEEDBACK, options.last().kind)
+        val shared = items.first().feedbackGroups.last().options.single()
+        items.forEach { assertSame(shared, it.feedbackGroups.last().options.single()) }
+    }
+
+    @Test fun watchLaterUsesResolvedVideoIdAndNeverDependsOnMenuTitles() {
+        val (video, fallback, invalid) = parse("""
+            {"goto":"av","param":"42","three_point_v2":[{"title":"添加至稍后再看"},{"title":"其他"}]},
+            {"goto":"av","uri":"bilibili://video/77","three_point_v2":[
+                {"reasons":[{"id":1,"name":"不感兴趣"}]}]},
+            {"goto":"av","param":"0","three_point_v2":[{"title":"添加至稍后再看"}]}
+        """).items
+        assertEquals(42L, video.watchLaterAid)
+        assertTrue(video.hasActions)
+        assertTrue(video.feedbackGroups.isEmpty())
+        assertNull(video.dislikeContext)
+        assertEquals(77L, fallback.watchLaterAid)
+        assertTrue(fallback.feedbackGroups.isEmpty())
+        assertFalse(invalid.hasActions)
+    }
+
+    @Test fun feedbackOnlyCardsKeepActionableOptionsAndTheirPayloads() {
+        val live = parse("""
+            {"goto":"live","param":"21","three_point_v2":[
+                {"title":"无效","reasons":[{"name":"缺少编号"},{"id":3,"name":" "},
+                    {"id":"bad","name":"无效编号"},{"id":4,"name":null}]},
+                {"type":"feedback","title":"我不想看","reasons":[
+                    {"id":9,"name":"推荐过","toast":"收到","extend":"detail"}]}]}
+        """).items.single()
+        assertTrue(live.hasActions)
+        assertNull(live.watchLaterAid)
+        val group = live.feedbackGroups.single()
+        assertEquals("我不想看", group.title)
+        val reason = group.options.single()
+        assertEquals(ThreePointReasonKind.FEEDBACK, reason.kind)
+        assertEquals(9, reason.id)
+        assertEquals("收到", reason.toast)
+        assertEquals("detail", reason.extra)
     }
 
     @Test
@@ -52,6 +119,7 @@ class FeedParserTest {
         assertNull(result.interestChoose)
         assertEquals(4, result.items.size)
         val (series, lesson, live, dynamic) = result.items
+        assertTrue(result.items.none { it.hasActions })
         assertEquals("剧集", series.title)
         assertEquals("播放量", series.coverLeftText1)
         assertEquals(81L, (series.target as VideoTarget.Pgc).epId)

@@ -33,6 +33,7 @@ import com.dhs0319.bills.core.designsystem.component.showAppToast
 import com.dhs0319.bills.core.model.PopularVideoItem
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.feature.home.paging.HomeMediaGrid
+import com.dhs0319.bills.feature.home.paging.homeCoverCrossfade
 
 @Composable
 fun HomePopularPage(
@@ -97,6 +98,7 @@ private fun PopularVideoCard(
     HorizontalVideoCard(
         title = item.title,
         coverUrl = item.cover,
+        coverCrossfade = homeCoverCrossfade(),
         durationText = item.durationText,
         onClick = onOpenVideo,
         isTablet = isTablet

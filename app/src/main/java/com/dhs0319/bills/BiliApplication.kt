@@ -14,14 +14,9 @@ import coil3.request.crossfade
 import coil3.util.DebugLogger
 import okio.Path.Companion.toOkioPath
 import com.dhs0319.bills.core.common.log.Logger
-import com.dhs0319.bills.core.common.UserAgentBuilder
 import com.dhs0319.bills.core.designsystem.component.addCardCoverMapper
 import com.dhs0319.bills.core.designsystem.component.addPlayerCoverMapper
-import com.dhs0319.bills.infra.crypto.DeviceIdentity
 import dagger.hilt.android.HiltAndroidApp
-import okhttp3.ConnectionPool
-import okhttp3.OkHttpClient
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 @HiltAndroidApp
@@ -31,10 +26,7 @@ class BiliApplication : Application(), SingletonImageLoader.Factory {
     lateinit var appInitializer: AppInitializer
 
     @Inject
-    lateinit var deviceIdentity: DeviceIdentity
-
-    @Inject
-    lateinit var okHttpClient: OkHttpClient
+    lateinit var imageHttp: ImageHttpClient
 
     override fun onCreate() {
         super.onCreate()
@@ -52,23 +44,6 @@ class BiliApplication : Application(), SingletonImageLoader.Factory {
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
-        val grpcUa = UserAgentBuilder.buildGrpcUserAgent(deviceIdentity.model, deviceIdentity.osVer)
-        val imageClient = okHttpClient.newBuilder()
-            .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
-            .addInterceptor { chain ->
-                val req = chain.request()
-                if (req.url.host.endsWith("hdslb.com")) {
-                    chain.proceed(
-                        req.newBuilder()
-                            .header("User-Agent", grpcUa)
-                            .build()
-                    )
-                } else {
-                    chain.proceed(req)
-                }
-            }
-            .build()
-
         return ImageLoader.Builder(context)
             .components {
                 addCardCoverMapper()
@@ -78,7 +53,7 @@ class BiliApplication : Application(), SingletonImageLoader.Factory {
                 } else {
                     add(GifDecoder.Factory())
                 }
-                add(OkHttpNetworkFetcherFactory(callFactory = imageClient))
+                add(OkHttpNetworkFetcherFactory(callFactory = imageHttp.client))
             }
             .memoryCache {
                 MemoryCache.Builder()

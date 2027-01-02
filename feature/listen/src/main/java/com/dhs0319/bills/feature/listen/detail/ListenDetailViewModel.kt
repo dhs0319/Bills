@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dhs0319.bills.core.common.log.Logger
 import com.dhs0319.bills.core.listen.ListenRepository
+import com.dhs0319.bills.core.playback.StreamPlaybackSession
 import com.dhs0319.bills.core.playback.VideoPlaybackController
 import com.dhs0319.bills.core.model.PlaybackState
 import com.dhs0319.bills.core.settings.AppSettings
@@ -28,6 +29,7 @@ import kotlinx.coroutines.launch
 class ListenDetailViewModel @Inject constructor(
     private val listenRepo: ListenRepository,
     private val playerEngine: PlayerEngine,
+    private val playbackSession: StreamPlaybackSession,
     private val videoPlaybackController: VideoPlaybackController,
     private val appSettings: AppSettings
 ) : ViewModel() {
@@ -137,6 +139,8 @@ class ListenDetailViewModel @Inject constructor(
                     segments = listOf(EngineSource.ProgressiveSegment(audioUrl, info.durationMs, info.audioBackupUrls)),
                     isAudioOnly = true
                 )
+                // FM 直接设置音频源，首次播放时也要先应用用户的播放器配置。
+                if (playerEngine.player.value == null) playbackSession.prepare()
                 playerEngine.setSource(
                     source = source,
                     startPositionMs = 0L,

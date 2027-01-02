@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhs0319.bills.feature.home.paging.HomeMediaGrid
+import com.dhs0319.bills.feature.home.paging.homeCoverCrossfade
 import com.dhs0319.bills.core.designsystem.component.AvatarImage
 import com.dhs0319.bills.core.designsystem.component.CoverImage
 import com.dhs0319.bills.core.designsystem.component.VideoGridCardSkeletonStyle
@@ -72,6 +73,7 @@ private fun ArticleRecommendCard(
         Column {
             CoverImage(
                 url = item.cover,
+                crossfade = homeCoverCrossfade(),
                 contentDescription = item.title,
                 shape = null,
                 modifier = Modifier

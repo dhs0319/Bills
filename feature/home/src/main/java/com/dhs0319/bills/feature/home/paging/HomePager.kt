@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 data class HomePagingState<T>(
     val items: List<T> = emptyList(),
     val refreshBoundaryIndex: Int? = null,
+    val removedOnAppend: Int = 0,
     val isRefreshing: Boolean = false,
     val isLoadingMore: Boolean = false,
     val isInitialLoading: Boolean = false,
@@ -38,27 +39,35 @@ internal class HomePager<T, K : Any>(
     private val loadPage: suspend (K) -> HomePage<T, K>,
     private val onStateChanged: (HomePagingState<T>) -> Unit = {},
     private val onError: (Exception) -> Unit = {},
-    private val batchSize: Int = 20,
+    // 默认只跨过空页或整页重复的数据，有新增后由网格按实际可见范围续取。
+    private val batchSize: Int = 1,
     private val maxPagesPerLoad: Int = 3,
-    private val prependOnRefresh: Boolean = false
+    private val prependOnRefresh: Boolean = false,
+    private val window: HomePageWindow<T>? = null
 ) {
+    init {
+        // 窗口以一批新增作为一个完整页，前插刷新有新增后即交由网格决定是否续取。
+        require(window == null || (prependOnRefresh && batchSize == 1))
+    }
+
     private val _state = MutableStateFlow(HomePagingState<T>())
     val state = _state.asStateFlow()
     private var nextKey: K? = null
-    // 与个人空间页一致，追加时复用历史数据，只向外发布不可变快照。
-    private val items = mutableStateListOf<T>()
+    // 未配置历史上限的标签仍与个人空间页一样按快照追加。
+    private val items = if (window == null) mutableStateListOf<T>() else null
     private val acceptedItemKeys = HashSet<Any>()
     private var request: Job? = null
     private var generation = 0
     private var handledRefreshRequest = 0
 
-    // 切换账号时同时清空旧列表、去重记录和翻页位置，等页面激活再请求。
+    // 账号或推荐条件变化时清空旧列表、去重记录和翻页位置，等页面激活再请求。
     fun reset() {
         generation++
         request?.cancel()
         request = null
         nextKey = null
-        items.clear()
+        window?.clear()
+        items?.clear()
         acceptedItemKeys.clear()
         publish(HomePagingState())
     }
@@ -84,8 +93,11 @@ internal class HomePager<T, K : Any>(
 
     private fun append(retry: Boolean) {
         val current = state.value
+        // 前插刷新断网时，原列表游标仍有效。只允许用户手动恢复，避免短列表自动重试。
+        val resumeAppend = retry && prependOnRefresh && current.connectionFailed && current.items.isNotEmpty()
         if (!current.hasLoaded || !current.hasMore || current.isRefreshing ||
-            current.isLoadingMore || current.errorMessage != null || (!retry && current.loadMoreError != null)
+            current.isLoadingMore || (current.errorMessage != null && !resumeAppend) ||
+            (!retry && current.loadMoreError != null)
         ) return
         start(refresh = false, key = nextKey ?: return)
     }
@@ -95,9 +107,21 @@ internal class HomePager<T, K : Any>(
         onStateChanged(value)
     }
 
+    private fun merge(page: List<T>, prepend: Boolean, offset: Int): Int {
+        val additions = page.filterTo(ArrayList(page.size)) { acceptedItemKeys.add(itemKey(it)) }
+        if (additions.isEmpty()) return 0
+        if (window != null) {
+            window.add(additions, prepend) { acceptedItemKeys.remove(itemKey(it)) }
+        } else {
+            val target = checkNotNull(items)
+            if (prepend) target.addAll(offset, additions) else target.addAll(additions)
+        }
+        return additions.size
+    }
+
     private fun start(refresh: Boolean, key: K) {
         val version = ++generation
-        val keepOldCursor = refresh && prependOnRefresh && items.isNotEmpty()
+        val keepOldCursor = refresh && prependOnRefresh && state.value.items.isNotEmpty()
         request?.cancel()
         // Set the guard before launching, including with a queued dispatcher.
         publish(state.value.copy(
@@ -121,33 +145,31 @@ internal class HomePager<T, K : Any>(
                     if (version != generation) return@launch
                     page.onAccepted()
                     if (refresh && !acceptedPage && !prependOnRefresh) {
-                        items.clear()
+                        items?.clear()
                         acceptedItemKeys.clear()
                     }
-                    val additions = page.items.filterTo(ArrayList(page.items.size)) {
-                        acceptedItemKeys.add(itemKey(it))
-                    }
-                    if (additions.isNotEmpty()) {
-                        // 连续补页时，新卡片按返回顺序插到旧列表前。
-                        if (keepOldCursor) items.addAll(addedCount, additions) else items.addAll(additions)
-                        addedCount += additions.size
-                    }
+                    val before = state.value
+                    addedCount += merge(page.items, keepOldCursor, addedCount)
                     acceptedPage = true
                     val next = page.nextKey?.takeUnless { it in visitedCursors }
                     if (!keepOldCursor) nextKey = next
                     val moreInBatch = next != null && addedCount < batchSize && pageIndex + 1 < maxPagesPerLoad
                     val noContent = !moreInBatch && addedCount == 0 && next != null && !keepOldCursor
                     // 末页与加载结束合并发布，避免界面短暂出现追加占位。
-                    publish(state.value.copy(
-                        items = items.toList(),
+                    publish(before.copy(
+                        items = window?.snapshot ?: checkNotNull(items).toList(),
+                        removedOnAppend = window?.removedOnAppend ?: 0,
                         hasLoaded = true,
                         hasMore = nextKey != null,
                         isRefreshing = refresh && moreInBatch,
-                        isInitialLoading = state.value.isInitialLoading && moreInBatch,
+                        isInitialLoading = before.isInitialLoading && moreInBatch,
                         isLoadingMore = !refresh && moreInBatch,
                         loadMoreError = if (noContent) "暂未获取到新内容，请点击重试" else null,
-                        refreshBoundaryIndex = if (keepOldCursor && addedCount > 0) addedCount
-                            else state.value.refreshBoundaryIndex
+                        refreshBoundaryIndex = when {
+                            window != null -> window.boundary
+                            keepOldCursor && addedCount > 0 -> addedCount
+                            else -> before.refreshBoundaryIndex
+                        }
                     ))
                     if (!moreInBatch) break
                     cursor = next ?: break

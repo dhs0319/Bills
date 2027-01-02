@@ -2,6 +2,7 @@ package com.dhs0319.bills.core.feed
 
 import android.os.SystemClock
 import com.dhs0319.bills.core.auth.AuthStore
+import com.dhs0319.bills.core.common.AuthSession
 import com.dhs0319.bills.core.common.BiliConstants
 import com.dhs0319.bills.core.common.log.Logger
 import com.dhs0319.bills.core.common.media.httpsImageUrl
@@ -26,10 +27,7 @@ import com.dhs0319.bills.infra.network.BiliRestParamBuilder
 import com.dhs0319.bills.infra.network.feedProfile
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -55,69 +53,41 @@ class FeedRepository @Inject constructor(
 
     companion object {
         private const val FEED_ENDPOINT = "/x/v2/feed/index"
-        private const val INITIAL_PREFETCH_TTL_MS = 30_000L
     }
 
-    private data class InitialPrefetch(
-        val sessionKey: Any,
-        val settings: FeedRequestSettings,
-        val startedAtMillis: Long,
-        val result: Deferred<FeedResult>
-    )
-
-    private var initialPrefetch: InitialPrefetch? = null
-    private var initialRequestStarted = false
+    private val initial = InitialFeedPrefetch(SystemClock::elapsedRealtime)
 
     suspend fun prefetchInitialFeed(scope: CoroutineScope) {
+        if (initial.started) return
         val settings = appSettings.feedRequestSettings.first()
-        synchronized(this) {
-            if (initialRequestStarted) return
-            initialRequestStarted = true
-            initialPrefetch = InitialPrefetch(
-                sessionKey = authStore.session.cacheKey,
-                settings = settings,
-                startedAtMillis = SystemClock.elapsedRealtime(),
-                result = scope.async { fetchFeedDirect(0, settings, null) }
-            )
+        val account = authStore.session
+        initial.start(scope, account.cacheKey, settings) {
+            fetchFeedDirect(0, settings, null, account)
         }
     }
+
+    fun discardInitialPrefetch() = initial.discard()
 
     suspend fun fetchFeed(page: Int, interest: FeedInterest? = null): FeedResult {
         val settings = appSettings.feedRequestSettings.first()
+        val account = authStore.session
         if (page == 0) {
-            // 页面先到时由页面发起首刷，后到的启动任务跳过预取。
-            val prefetch = synchronized(this) {
-                initialRequestStarted = true
-                initialPrefetch.also { initialPrefetch = null }
-            }
-            if (prefetch != null) {
-                if (interest == null && prefetch.settings == settings &&
-                    prefetch.sessionKey === authStore.session.cacheKey &&
-                    SystemClock.elapsedRealtime() - prefetch.startedAtMillis < INITIAL_PREFETCH_TTL_MS
-                ) {
-                    try {
-                        return prefetch.result.await()
-                    } catch (e: CancellationException) {
-                        prefetch.result.cancel()
-                        throw e
-                    } catch (_: Exception) {
-                        // 启动时网络可能尚未就绪，允许页面再试一次。
-                    }
-                } else {
-                    prefetch.result.cancel()
-                }
+            if (interest == null) {
+                initial.claim(account.cacheKey, settings)?.let { return it }
+            } else {
+                initial.discard()
             }
         }
-        return fetchFeedDirect(page, settings, interest)
+        return fetchFeedDirect(page, settings, interest, account)
     }
 
     private suspend fun fetchFeedDirect(
         page: Int,
         settings: FeedRequestSettings,
-        interest: FeedInterest?
+        interest: FeedInterest?,
+        account: AuthSession
     ): FeedResult = withContext(Dispatchers.Default) {
         val start = SystemClock.elapsedRealtime()
-        val account = authStore.session
         val profile = account.feedProfile
         val params = restParamBuilder.app(profile, System.currentTimeMillis() / 1000, account.accessToken) +
             feedParams(page, settings, interest)
@@ -162,15 +132,16 @@ internal object FeedParser {
     private fun parseItems(arr: JSONArray?): List<FeedItem> {
         if (arr == null) return emptyList()
         val result = ArrayList<FeedItem>(arr.length())
+        val feedback = PageFeedback()
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
             if (obj.optString("card_goto") in adCardGotos) continue
-            parseFeedItem(obj)?.let(result::add)
+            parseFeedItem(obj, feedback)?.let(result::add)
         }
         return result
     }
 
-    private fun parseFeedItem(obj: JSONObject): FeedItem? {
+    private fun parseFeedItem(obj: JSONObject, feedback: PageFeedback): FeedItem? {
         val item = obj.optJSONObject("item")
         val card = item?.optJSONObject("inline_pgc") ?: obj
         fun field(name: String) = card.optJSONObject(name) ?: item?.optJSONObject(name)
@@ -263,8 +234,9 @@ internal object FeedParser {
         } else {
             null
         }
-        val menu = parseMenu(obj.optJSONArray("three_point_v2"))
-        val dislike = if (menu.isEmpty() || param.isBlank() || goto.isBlank()) null else {
+        val feedbackGroups = if (param.isBlank() || goto.isBlank()) emptyList()
+            else feedback.parse(obj.optJSONArray("three_point_v2"))
+        val dislike = if (feedbackGroups.isEmpty()) null else {
             FeedDislikeContext(
                 id = param,
                 goto = goto,
@@ -289,38 +261,59 @@ internal object FeedParser {
             liveRoute = liveRoute,
             ownerName = ownerName,
             recommendationReason = field("rcmd_reason_style")?.optString("text")?.takeIf(String::isNotEmpty),
-            menu = menu,
+            feedbackGroups = feedbackGroups,
             dislikeContext = dislike
         )
     }
 
-    private fun parseMenu(arr: JSONArray?): List<ThreePointItem> {
-        if (arr == null || arr.length() == 0) return emptyList()
-        return buildList(arr.length()) {
-            for (index in 0 until arr.length()) {
-                val item = arr.optJSONObject(index) ?: continue
-                val kind = if (item.optString("type") == "feedback") ThreePointReasonKind.FEEDBACK
-                    else ThreePointReasonKind.DISLIKE
-                val options = buildList {
-                    addReasons(item.optJSONArray("reasons"), kind)
-                    addReasons(item.optJSONArray("feedbacks"), ThreePointReasonKind.FEEDBACK)
-                }
-                add(ThreePointItem(item.optString("title"), options))
-            }
-        }
+    // 只在单次响应内按完整字段复用。包含 UP 主名称、反馈类型或附加参数的差异都不能合并。
+    private class PageFeedback {
+        val options = HashMap<ThreePointReason, ThreePointReason>()
+        val menus = HashMap<List<ThreePointItem>, List<ThreePointItem>>()
     }
 
-    private fun MutableList<ThreePointReason>.addReasons(arr: JSONArray?, kind: ThreePointReasonKind) {
+    private fun PageFeedback.parse(arr: JSONArray?): List<ThreePointItem> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        val groups = buildList(arr.length()) {
+            for (index in 0 until arr.length()) {
+                val item = arr.optJSONObject(index) ?: continue
+                val reasons = item.optJSONArray("reasons")
+                val feedbacks = item.optJSONArray("feedbacks")
+                if (reasons == null && feedbacks == null) continue
+                val kind = if (item.optString("type") == "feedback") ThreePointReasonKind.FEEDBACK
+                    else ThreePointReasonKind.DISLIKE
+                val capacity = (reasons?.length() ?: 0) + (feedbacks?.length() ?: 0)
+                val choices = buildList(capacity) {
+                    addReasons(reasons, kind, options)
+                    addReasons(feedbacks, ThreePointReasonKind.FEEDBACK, options)
+                }
+                if (choices.isNotEmpty()) add(ThreePointItem(item.optString("title"), choices))
+            }
+        }
+        if (groups.isEmpty()) return emptyList()
+        return menus.getOrPut(groups) { groups }
+    }
+
+    private fun MutableList<ThreePointReason>.addReasons(
+        arr: JSONArray?,
+        kind: ThreePointReasonKind,
+        options: MutableMap<ThreePointReason, ThreePointReason>
+    ) {
         if (arr == null) return
         for (index in 0 until arr.length()) {
             val reason = arr.optJSONObject(index) ?: continue
-            add(ThreePointReason(
-                id = reason.optInt("id"),
-                name = reason.optString("name"),
+            val id = reason.optInt("id", Int.MIN_VALUE)
+            if (id == Int.MIN_VALUE || reason.isNull("name")) continue
+            val name = reason.optString("name").trim()
+            if (name.isEmpty()) continue
+            val option = ThreePointReason(
+                id = id,
+                name = name,
                 toast = reason.optString("toast"),
                 extra = reason.optString("extend").takeIf(String::isNotEmpty),
                 kind = kind
-            ))
+            )
+            add(options.getOrPut(option) { option })
         }
     }
 

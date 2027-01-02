@@ -22,9 +22,20 @@ import com.dhs0319.bills.core.designsystem.component.VideoGridCardSkeleton
 import com.dhs0319.bills.core.designsystem.component.VideoGridCardSkeletonStyle
 import com.dhs0319.bills.core.designsystem.component.rememberAdaptiveGridColumnCount
 import com.dhs0319.bills.core.designsystem.component.videoGridCardSkeletonHeight
+import com.dhs0319.bills.core.designsystem.theme.LocalAnimations
 import com.dhs0319.bills.core.designsystem.theme.LocalTopLevelNavSpace
 import kotlinx.coroutines.launch
 import kotlin.math.ceil
+
+internal val HomeGridSpacing = 6.dp
+private val HomeGridPadding = PaddingValues(start = HomeGridSpacing, end = HomeGridSpacing, bottom = 4.dp)
+
+// null 沿用图片加载器的淡入时长，只有关闭动画时才覆盖。
+@Composable
+internal fun homeCoverCrossfade(): Boolean? = if (LocalAnimations.current.enabled) null else false
+
+internal fun homeGridCardWidth(width: Dp, columns: Int): Dp =
+    ((width - HomeGridSpacing * (columns + 1)) / columns).coerceAtLeast(1.dp)
 
 @Composable
 internal fun <T> HomeMediaGrid(
@@ -37,19 +48,20 @@ internal fun <T> HomeMediaGrid(
     key: (Int, T) -> Any,
     contentType: (Int, T) -> Any? = { _, _ -> null },
     columns: Int = rememberAdaptiveGridColumnCount(),
-    prefetchRows: Int? = null,
+    scrollToTopOnRefresh: Boolean = true,
+    resumeAfterOfflineRefresh: Boolean = false,
     estimatedRowHeight: Dp? = null,
     skeletonStyle: VideoGridCardSkeletonStyle = VideoGridCardSkeletonStyle.VIDEO,
     loadingContent: @Composable LazyStaggeredGridItemScope.() -> Unit = { VideoGridCardSkeleton(style = skeletonStyle) },
     headerContent: (@Composable LazyStaggeredGridItemScope.() -> Unit)? = null,
     separatorIndex: Int? = null,
-    separatorContent: (@Composable LazyStaggeredGridItemScope.() -> Unit)? = null,
+    separatorContent: (@Composable (refresh: () -> Unit) -> Unit)? = null,
     itemContent: @Composable LazyStaggeredGridItemScope.(T) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val refresh = {
         onRefresh()
-        if (paging.items.isNotEmpty()) {
+        if (scrollToTopOnRefresh && paging.items.isNotEmpty()) {
             scope.launch { gridState.scrollToItem(0) }
         }
         Unit
@@ -73,24 +85,26 @@ internal fun <T> HomeMediaGrid(
     }
 
     if (paging.items.isEmpty() && awaitingContent) {
-        // 仅骨架屏需要额外测量，独立网格避免占位卡影响真实列表的列分配和滚动位置。
+        // 独立的骨架网格避免占位卡影响真实列表的列分配和滚动位置。
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val cardWidth = ((maxWidth.value - 12f - (columns - 1) * 6f) / columns).coerceAtLeast(1f)
-            val rowHeight = estimatedRowHeight?.value ?: (videoGridCardSkeletonHeight(cardWidth.dp, skeletonStyle) + 6.dp).value
-            val placeholderCount = (ceil(maxHeight.value / rowHeight).toInt() + 1) * columns
+            val rowHeight = estimatedRowHeight
+                ?: (videoGridCardSkeletonHeight(homeGridCardWidth(maxWidth, columns), skeletonStyle) + HomeGridSpacing)
+            val placeholderCount = (ceil(maxHeight / rowHeight).toInt() + 1) * columns
             LazyVerticalStaggeredGrid(
                 columns = StaggeredGridCells.Fixed(columns),
                 modifier = Modifier.fillMaxSize(),
                 userScrollEnabled = false,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalItemSpacing = 6.dp,
-                contentPadding = PaddingValues(start = 6.dp, end = 6.dp, bottom = 4.dp)
+                horizontalArrangement = Arrangement.spacedBy(HomeGridSpacing),
+                verticalItemSpacing = HomeGridSpacing,
+                contentPadding = HomeGridPadding
             ) {
                 items(placeholderCount, contentType = { "loading" }) { loadingContent() }
             }
         }
         return
     }
+    // 网络提示由全局浮层展示。恢复入口放在列表底部，避免在首行插入错误卡导致跳动。
+    val offlineRefresh = resumeAfterOfflineRefresh && paging.connectionFailed && paging.errorMessage != null
     AdaptiveMediaGrid(
         items = paging.items,
         isRefreshing = paging.isRefreshing && !paging.isInitialLoading,
@@ -100,21 +114,27 @@ internal fun <T> HomeMediaGrid(
         modifier = Modifier.fillMaxSize(),
         state = gridState,
         columns = columns,
+        horizontalSpacing = HomeGridSpacing,
+        verticalSpacing = HomeGridSpacing,
+        contentPadding = HomeGridPadding,
         errorMessage = paging.errorMessage.takeUnless { paging.connectionFailed },
         loadMoreEnabled = isActive && paging.hasLoaded && paging.hasMore &&
             paging.errorMessage == null,
-        prefetchScreens = if (prefetchRows == null) 1 else 0,
-        prefetchRows = prefetchRows,
-        loadMoreError = paging.loadMoreError,
-        showLoadMoreErrorMessage = !paging.connectionFailed,
-        onRetryLoadMore = onRetryLoadMore,
+        prefetchRows = 1,
+        loadMoreError = when {
+            !offlineRefresh -> paging.loadMoreError
+            paging.hasMore -> "刷新失败，可继续加载原列表"
+            else -> "刷新失败，请重试"
+        },
+        showLoadMoreErrorMessage = offlineRefresh || !paging.connectionFailed,
+        onRetryLoadMore = if (offlineRefresh && !paging.hasMore) refresh else onRetryLoadMore,
         endReached = paging.hasLoaded && !paging.hasMore,
         key = key,
         contentType = contentType,
         loadingContent = loadingContent,
         headerContent = headerContent,
         separatorIndex = separatorIndex,
-        separatorContent = separatorContent,
+        separatorContent = separatorContent?.let { content -> { content(refresh) } },
         emptyContent = {
             StateMessageCard(
                 text = "暂无内容，下拉试试重新获取",

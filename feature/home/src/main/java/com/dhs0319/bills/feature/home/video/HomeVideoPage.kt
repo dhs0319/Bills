@@ -3,64 +3,102 @@ package com.dhs0319.bills.feature.home.video
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import com.composables.icons.materialsymbols.MaterialSymbols
+import com.composables.icons.materialsymbols.outlined.History
+import com.composables.icons.materialsymbols.outlined.Refresh
+import com.composables.icons.materialsymbols.outlined.Undo
+import com.composables.icons.materialsymbols.outlined.Visibility_off
 import com.composables.icons.materialsymbols.outlinedfilled.More_vert
-import com.dhs0319.bills.core.designsystem.component.showAppToast
-import com.dhs0319.bills.feature.home.paging.HomeMediaGrid
-import com.dhs0319.bills.feature.home.paging.HomePagingState
 import com.dhs0319.bills.core.designsystem.component.CoverImage
 import com.dhs0319.bills.core.designsystem.component.CoverVideoMetadata
 import com.dhs0319.bills.core.designsystem.component.ProvideSharedLiveBadgeAnimation
 import com.dhs0319.bills.core.designsystem.component.UploaderBadge
+import com.dhs0319.bills.core.designsystem.component.VideoGridCardSkeleton
+import com.dhs0319.bills.core.designsystem.component.rememberAdaptiveGridColumnCount
+import com.dhs0319.bills.core.designsystem.component.showAppToast
 import com.dhs0319.bills.core.model.FeedItem
 import com.dhs0319.bills.core.model.LiveRoute
 import com.dhs0319.bills.core.model.ThreePointReason
 import com.dhs0319.bills.core.model.VideoTarget
-import kotlinx.coroutines.launch
+import com.dhs0319.bills.feature.home.paging.HomeGridSpacing
+import com.dhs0319.bills.feature.home.paging.HomeMediaGrid
+import com.dhs0319.bills.feature.home.paging.homeCoverCrossfade
+import com.dhs0319.bills.feature.home.paging.HomePagingState
+import com.dhs0319.bills.feature.home.paging.homeGridCardWidth
 
 private const val FEED_CARD_CONTENT_TYPE = "feed_card"
+private const val HIDDEN_CARD_CONTENT_TYPE = "hidden_feed_card"
+private val FeedVerticalPadding = 6.dp
+private val FeedAuthorSpacing = 2.dp
 
-@OptIn(ExperimentalMaterial3Api::class)
+private data class FeedCardSize(val cover: Dp, val title: Dp, val author: Dp) {
+    val height = cover + FeedVerticalPadding * 2 + title + FeedAuthorSpacing + author
+    val modifier = Modifier.fillMaxWidth().height(height)
+}
+
+@Composable
+private fun feedCardSize(width: Dp): FeedCardSize = with(LocalDensity.current) {
+    val title = MaterialTheme.typography.bodyMedium
+    val author = MaterialTheme.typography.bodySmall
+    // 应用字号可独立于主题行高放大，按实际字号为标题和作者栏留出空间。
+    remember(width, this, title, author) {
+        FeedCardSize(
+            cover = width * (10f / 16f),
+            title = maxOf(title.lineHeight.toDp(), title.fontSize.toDp() * 1.4f) * 2,
+            author = maxOf(24.dp, author.lineHeight.toDp(), author.fontSize.toDp() * 1.4f)
+        )
+    }
+}
+
 @Composable
 fun HomeVideoPage(
     paging: HomePagingState<FeedItem>,
     feedGeneration: Int,
     isActive: Boolean,
-    onActivate: (Int) -> Boolean,
+    onActivate: (Int) -> Unit,
     onRetryLoadMore: () -> Unit,
     toastMessage: String,
     dislikedReasons: Map<String, String>,
@@ -70,13 +108,13 @@ fun HomeVideoPage(
     onOpenVideo: (VideoTarget) -> Unit,
     onOpenLive: (LiveRoute) -> Unit,
     onOpenDynamic: (String) -> Unit,
-    onDislike: (FeedItem, ThreePointReason) -> Unit,
-    onCancelDislike: (FeedItem) -> Unit,
+    onAddToWatchLater: (Long) -> Unit,
+    onDislike: (FeedItem, ThreePointReason?) -> Unit,
     onToastShown: () -> Unit,
     gridState: LazyStaggeredGridState = rememberLazyStaggeredGridState()
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val selectedItem = remember(feedGeneration, isActive) { mutableStateOf<FeedItem?>(null) }
     LaunchedEffect(toastMessage, context) {
         if (toastMessage.isNotEmpty()) {
             context.showAppToast(toastMessage)
@@ -84,77 +122,147 @@ fun HomeVideoPage(
         }
     }
     LaunchedEffect(isActive, refreshRequest, feedGeneration) {
-        if (isActive && onActivate(refreshRequest)) gridState.scrollToItem(0)
+        if (isActive) onActivate(refreshRequest)
     }
-    val firstItemKey = paging.items.firstOrNull()?.actionKey
+    val firstItemKey = paging.items.firstOrNull()?.identityKey
     var shownFirstItemKey by rememberSaveable { mutableStateOf(firstItemKey) }
-    LaunchedEffect(isActive, firstItemKey) {
+    var shownRemoved by rememberSaveable { mutableIntStateOf(paging.removedOnAppend) }
+    var shownBoundary by rememberSaveable { mutableStateOf(paging.refreshBoundaryIndex) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         if (isActive) {
-            if (shownFirstItemKey != null && firstItemKey != shownFirstItemKey) {
-                gridState.scrollToItem(0)
+            // 与网格在同一次组合提交回顶请求，防止旧首项被保留到新数据的第一次测量。
+            SideEffect {
+                val removed = paging.removedOnAppend - shownRemoved
+                val boundary = paging.refreshBoundaryIndex
+                if (shownFirstItemKey != null && firstItemKey != shownFirstItemKey &&
+                    (removed <= 0 || boundary != null)
+                ) {
+                    gridState.requestNewFeedStart()
+                } else if (removed > 0) {
+                    // 整页回收可能超出网格按 key 搜索的范围。只移动回收区之后的可见锚点。
+                    val old = gridState.firstVisibleItemIndex
+                    val index = old - removed - if (shownBoundary != null && boundary == null) 1 else 0
+                    val itemIndex = if (boundary != null && index > boundary) index - 1 else index
+                    val anchor = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == old }
+                    if (index >= 0 && (anchor == null || paging.items.getOrNull(itemIndex)?.identityKey == anchor.key)) {
+                        gridState.requestScrollToItem(index, gridState.firstVisibleItemScrollOffset)
+                    }
+                }
+                shownFirstItemKey = firstItemKey
+                shownRemoved = paging.removedOnAppend
+                shownBoundary = boundary
             }
-            shownFirstItemKey = firstItemKey
         }
-    }
-    ProvideSharedLiveBadgeAnimation(enabled = isActive) {
-        HomeMediaGrid(
-            paging = paging,
-            isActive = isActive,
-            gridState = gridState,
-            prefetchRows = 1,
-            onRefresh = onRefresh,
-            onLoadMore = onLoadMore,
-            onRetryLoadMore = onRetryLoadMore,
-            key = { _, item -> item.identityKey },
-            contentType = { _, _ -> FEED_CARD_CONTENT_TYPE },
-            separatorIndex = paging.refreshBoundaryIndex,
-            separatorContent = {
-                LastSeenBoundaryCard(
-                    enabled = !paging.isRefreshing,
+        val columns = rememberAdaptiveGridColumnCount()
+        // 同一网格共用一个高度，避免各列分配到的余数像素在滚动中累积成错位。
+        val size = feedCardSize(homeGridCardWidth(maxWidth, columns))
+        ProvideSharedLiveBadgeAnimation(enabled = isActive) {
+            HomeMediaGrid(
+                paging = paging,
+                isActive = isActive,
+                gridState = gridState,
+                columns = columns,
+                estimatedRowHeight = size.height + HomeGridSpacing,
+                loadingContent = { VideoGridCardSkeleton(modifier = size.modifier) },
+                scrollToTopOnRefresh = false,
+                resumeAfterOfflineRefresh = true,
+                onRefresh = onRefresh,
+                onLoadMore = onLoadMore,
+                onRetryLoadMore = onRetryLoadMore,
+                key = { _, item -> item.identityKey },
+                contentType = { _, item ->
+                    if (item.actionKey in dislikedReasons) HIDDEN_CARD_CONTENT_TYPE else FEED_CARD_CONTENT_TYPE
+                },
+                separatorIndex = paging.refreshBoundaryIndex,
+                separatorContent = { refresh ->
+                    LastSeenBoundaryCard(
+                        modifier = size.modifier,
+                        enabled = !paging.isRefreshing,
+                        onClick = refresh
+                    )
+                }
+            ) { item ->
+                FeedCard(
+                    item = item,
+                    size = size,
+                    dislikedReason = dislikedReasons[item.actionKey],
+                    onMore = { selectedItem.value = item },
+                    onUndo = { onDislike(item, null) },
                     onClick = {
-                        onRefresh()
-                        scope.launch { gridState.scrollToItem(0) }
+                        if (item.cardGoto == "dynamic") {
+                            onOpenDynamic(item.param)
+                        } else {
+                            item.liveRoute?.let(onOpenLive)
+                                ?: item.target?.let(onOpenVideo)
+                        }
                     }
                 )
             }
-        ) { item ->
-            FeedCard(
-                item = item,
-                dislikedReason = dislikedReasons[item.actionKey],
-                onDislike = onDislike,
-                onCancelDislike = onCancelDislike,
-                onClick = {
-                    if (item.cardGoto == "dynamic") {
-                        onOpenDynamic(item.param)
-                    } else {
-                        item.liveRoute?.let(onOpenLive)
-                            ?: item.target?.let(onOpenVideo)
-                    }
-                }
-            )
         }
     }
+    FeedActionDialog(
+        selection = selectedItem,
+        onDismiss = { selectedItem.value = null },
+        onAddToWatchLater = onAddToWatchLater,
+        onDislike = onDislike
+    )
+}
+
+private fun LazyStaggeredGridState.requestNewFeedStart() {
+    // Foundation 1.11.3 对仍可见的第 0 项优先只修正偏移，旧 key 还会跟随前插移动。
+    // 此时先归零偏移，再解除旧 key 锚定。两步都在下次测量前完成，不触发中间布局。
+    if (firstVisibleItemIndex == 0 && firstVisibleItemScrollOffset != 0) {
+        requestScrollToItem(0)
+    }
+    requestScrollToItem(0)
 }
 
 @Composable
-private fun LastSeenBoundaryCard(enabled: Boolean, onClick: () -> Unit) {
+private fun LastSeenBoundaryCard(modifier: Modifier, enabled: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
     Card(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(160.dp),
+        modifier = modifier,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            containerColor = colors.surfaceContainerLow,
+            disabledContainerColor = colors.surfaceContainerLow
         )
     ) {
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Text("上次看到这里", style = MaterialTheme.typography.bodyLarge)
-            Text("点击刷新", style = MaterialTheme.typography.bodyMedium)
+            FeedStatusHeader(MaterialSymbols.Outlined.History, "上次看到这里")
+            Spacer(Modifier.height(12.dp))
+            val actionColor = if (enabled) colors.onSecondaryContainer else colors.onSurfaceVariant
+            Row(
+                modifier = Modifier
+                    .background(
+                        if (enabled) colors.secondaryContainer else colors.surfaceContainerHighest,
+                        CircleShape
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = MaterialSymbols.Outlined.Refresh,
+                    contentDescription = null,
+                    tint = actionColor,
+                    modifier = Modifier.weight(1f, fill = false).padding(end = 6.dp).size(18.dp)
+                )
+                Text(
+                    text = if (enabled) "刷新推荐" else "刷新中…",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = actionColor,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -162,92 +270,81 @@ private fun LastSeenBoundaryCard(enabled: Boolean, onClick: () -> Unit) {
 @Composable
 private fun FeedCard(
     item: FeedItem,
+    size: FeedCardSize,
     dislikedReason: String?,
-    onDislike: (FeedItem, ThreePointReason) -> Unit,
-    onCancelDislike: (FeedItem) -> Unit,
+    onMore: () -> Unit,
+    onUndo: () -> Unit,
     onClick: () -> Unit
 ) {
-    val isDisliked = dislikedReason != null
-    val isDynamic = item.cardGoto == "dynamic"
-    val canOpen = !isDisliked && (item.target != null || item.liveRoute != null || isDynamic)
+    if (dislikedReason != null) {
+        DislikedCard(size.modifier, dislikedReason, onUndo)
+        return
+    }
     Card(
         onClick = onClick,
-        enabled = canOpen,
-        modifier = Modifier.fillMaxWidth()
+        enabled = item.target != null || item.liveRoute != null || item.cardGoto == "dynamic",
+        modifier = size.modifier,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
         CoverImage(
-            url = if (isDisliked) null else item.cover,
+            url = item.cover,
+            crossfade = homeCoverCrossfade(),
             contentDescription = item.title,
             shape = null,
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 10f)
+            modifier = Modifier.fillMaxWidth().height(size.cover)
         ) {
-            if (dislikedReason != null) {
-                DislikedOverlay(
-                    reason = dislikedReason,
-                    onUndo = { onCancelDislike(item) },
-                    modifier = Modifier.fillMaxSize()
+            FeedCoverMetadata(item, Modifier.align(Alignment.BottomCenter))
+            val reason = item.recommendationReason
+            if (!reason.isNullOrBlank()) {
+                Text(
+                    text = reason,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .background(Color.Black.copy(alpha = 0.68f), MaterialTheme.shapes.extraSmall)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-            } else {
-                FeedCoverMetadata(item, Modifier.align(Alignment.BottomCenter))
             }
         }
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-            val hasMoreMenu = !isDisliked && item.menu.isNotEmpty()
-            val recommendationReason = item.recommendationReason
-            Text(
-                text = item.title,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium
-            )
-
-            Spacer(modifier = Modifier.height(2.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val upName = item.ownerName
-                if (!upName.isNullOrBlank()) {
-                    UploaderBadge()
-                    Text(
-                        text = upName,
-                        modifier = Modifier.weight(1f).padding(start = 3.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (hasMoreMenu && recommendationReason == null) MoreMenu(item, onDislike)
+        Text(
+            text = item.title,
+            // 外层统一占位，文本只按行数截断，避免字体度量取整导致少显示一行。
+            modifier = Modifier
+                .padding(start = 10.dp, end = 10.dp, top = FeedVerticalPadding)
+                .height(size.title)
+                .wrapContentHeight(Alignment.Top, unbounded = true),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodyMedium,
+            lineHeight = 1.4.em
+        )
+        val upName = item.ownerName?.takeIf(String::isNotBlank)
+        val hasActions = item.hasActions
+        if (upName == null && !hasActions) return@Card
+        Row(
+            modifier = Modifier.fillMaxWidth()
+                .padding(start = 10.dp, end = 6.dp, top = FeedAuthorSpacing)
+                .height(size.author),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (upName != null) {
+                UploaderBadge()
+                Text(
+                    text = upName,
+                    modifier = Modifier.weight(1f).padding(start = 4.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
             }
-
-            recommendationReason?.let { reason ->
-                Spacer(modifier = Modifier.height(2.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = reason,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier
-                                .background(
-                                    MaterialTheme.colorScheme.secondaryContainer,
-                                    MaterialTheme.shapes.extraSmall
-                                )
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (hasMoreMenu) MoreMenu(item, onDislike)
-                }
-            }
+            if (hasActions) MoreButton(onMore)
         }
     }
 }
@@ -266,86 +363,76 @@ private fun FeedCoverMetadata(item: FeedItem, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun MoreMenu(
-    item: FeedItem,
-    onDislike: (FeedItem, ThreePointReason) -> Unit
-) {
-    var show by remember { mutableStateOf(false) }
-    IconButton(
-        onClick = { show = true },
-        modifier = Modifier.size(24.dp)
-    ) {
-        Icon(MaterialSymbols.OutlinedFilled.More_vert, contentDescription = null)
-    }
-    if (show) {
-        AlertDialog(
-            onDismissRequest = { show = false },
-            confirmButton = {
-                TextButton(onClick = { show = false }) { Text("取消") }
-            },
-            text = {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    item.menu.forEachIndexed { index, menuItem ->
-                        if (index > 0) HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                        TextButton(
-                            onClick = { show = false },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(menuItem.title, style = MaterialTheme.typography.bodyLarge)
-                        }
-                        val options = menuItem.options
-                        if (options.isNotEmpty()) {
-                            remember(options) { options.chunked(2) }.forEach { pair ->
-                                Row(modifier = Modifier.fillMaxWidth()) {
-                                    pair.forEach { reason ->
-                                        TextButton(
-                                            onClick = {
-                                                show = false
-                                                onDislike(item, reason)
-                                            },
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Text(
-                                                reason.name,
-                                                style = MaterialTheme.typography.bodyMedium
-                                            )
-                                        }
-                                    }
-                                    if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+private fun MoreButton(onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(24.dp)) {
+        Icon(
+            imageVector = MaterialSymbols.OutlinedFilled.More_vert,
+            contentDescription = "更多操作",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
         )
     }
 }
 
 @Composable
-private fun DislikedOverlay(
-    reason: String,
-    onUndo: () -> Unit,
-    modifier: Modifier = Modifier
-) {
+private fun ColumnScope.FeedStatusHeader(icon: ImageVector, title: String) {
+    val colors = MaterialTheme.colorScheme
+    // 窄屏大字号优先保留文字和操作，图标与圆形底色随剩余高度等比缩小。
     Box(
-        modifier = modifier
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 12.dp, vertical = 16.dp),
+        modifier = Modifier.weight(1f, fill = false).padding(bottom = 8.dp)
+            .size(44.dp).drawBehind { drawCircle(colors.surfaceContainerHighest) },
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = reason,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = colors.onSurfaceVariant,
+            modifier = Modifier.fillMaxSize(24f / 44f)
+        )
+    }
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        color = colors.onSurface,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        lineHeight = 1.4.em
+    )
+}
+
+@Composable
+private fun DislikedCard(modifier: Modifier, reason: String, onUndo: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier
+            .background(colors.surfaceContainerLow, CardDefaults.shape)
+            .padding(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        FeedStatusHeader(MaterialSymbols.Outlined.Visibility_off, "已隐藏此推荐")
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "反馈原因：$reason",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            lineHeight = 1.4.em,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(8.dp))
+        FilledTonalButton(
+            onClick = onUndo,
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)
+        ) {
+            Icon(
+                imageVector = MaterialSymbols.Outlined.Undo,
+                contentDescription = null,
+                modifier = Modifier.padding(end = 6.dp).size(18.dp)
             )
-            Spacer(modifier = Modifier.height(10.dp))
-            TextButton(onClick = onUndo) {
-                Text("撤回")
-            }
+            Text("撤回")
         }
     }
 }

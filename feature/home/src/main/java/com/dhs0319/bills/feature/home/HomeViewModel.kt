@@ -8,25 +8,30 @@ import com.dhs0319.bills.core.feed.FeedDislikeRepository
 import com.dhs0319.bills.core.feed.PageActionTracker
 import com.dhs0319.bills.core.feed.FeedInterest
 import com.dhs0319.bills.core.feed.FeedRepository
+import com.dhs0319.bills.core.history.WatchLaterRepository
 import com.dhs0319.bills.core.settings.AppSettings
+import com.dhs0319.bills.core.settings.FeedRequestSettings
 import com.dhs0319.bills.core.model.FeedItem
-import com.dhs0319.bills.core.model.ThreePointReason
 import com.dhs0319.bills.core.search.SearchRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import com.dhs0319.bills.feature.home.paging.HomePage
+import com.dhs0319.bills.feature.home.paging.HomePageWindow
 import com.dhs0319.bills.feature.home.paging.HomePager
 import javax.inject.Inject
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val feedRepo: FeedRepository,
-    private val feedDislikeRepo: FeedDislikeRepository,
+    feedDislikeRepo: FeedDislikeRepository,
+    watchLaterRepo: WatchLaterRepository,
     private val appSettings: AppSettings,
     private val pageActionTracker: PageActionTracker,
     authRepo: AuthRepository,
@@ -39,6 +44,9 @@ class HomeViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState = _uiState.asStateFlow()
+    internal val cardActions = FeedCardActions(
+        viewModelScope, _uiState, watchLaterRepo::addVideo, feedDislikeRepo::updateDislike
+    )
 
     private data class FeedKey(val page: Int, val interest: FeedInterest? = null)
     private var pendingInterest: FeedInterest? = null
@@ -54,21 +62,20 @@ class HomeViewModel @Inject constructor(
                     pendingInterest = null
                     viewModelScope.launch { appSettings.markInterestDone() }
                 }
-                if (key.page != 0 && feed.toast == null) return@HomePage
+                // 刷新仅前插新卡片，已有卡片的反馈与撤回入口随列表保留。
+                if (feed.interestChoose == null && feed.toast == null) return@HomePage
                 _uiState.update {
                     it.copy(
                         interestChoose = feed.interestChoose ?: it.interestChoose,
-                        toastMessage = feed.toast ?: it.toastMessage,
-                        dislikedReasons = if (key.page == 0) emptyMap() else it.dislikedReasons
+                        toastMessage = feed.toast ?: it.toastMessage
                     )
                 }
             }
         },
         onStateChanged = { paging -> _uiState.update { it.copy(paging = paging) } },
         onError = { Logger.e(TAG, it) { "加载推荐失败" } },
-        // 有新增卡片就交给网格判断是否补页，仅整页被过滤或去重时继续尝试。
-        batchSize = 1,
-        prependOnRefresh = true
+        prependOnRefresh = true,
+        window = HomePageWindow(limit = 1_200, retain = 1_000, onRemoved = cardActions::forget)
     )
 
     fun refreshPageAction() {
@@ -89,13 +96,19 @@ class HomeViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            authRepo.sessionMids.drop(1).collect {
-                pendingInterest = null
-                pager.reset()
-                _uiState.update {
-                    HomeUiState(feedGeneration = it.feedGeneration + 1, searchDefaultWord = it.searchDefaultWord)
-                }
-            }
+            authRepo.sessionMids.drop(1).collect { resetFeed() }
+        }
+        viewModelScope.launch {
+            appSettings.feedRequestSettings.recommendationChanges().collect { resetFeed() }
+        }
+    }
+
+    private fun resetFeed() {
+        pendingInterest = null
+        feedRepo.discardInitialPrefetch()
+        pager.reset()
+        _uiState.update {
+            HomeUiState(feedGeneration = it.feedGeneration + 1, searchDefaultWord = it.searchDefaultWord)
         }
     }
 
@@ -114,39 +127,17 @@ class HomeViewModel @Inject constructor(
         pager.refresh(restart = true)
     }
 
-    fun submitDislike(item: FeedItem, reason: ThreePointReason) = updateDislike(item, reason)
-
-    fun cancelDislike(item: FeedItem) = updateDislike(item, null)
-
-    private fun updateDislike(item: FeedItem, reason: ThreePointReason?) {
-        val context = item.dislikeContext ?: run {
-            _uiState.update { it.copy(toastMessage = "当前卡片暂不支持此操作") }
-            return
-        }
-        val itemKey = item.actionKey
-        val generation = _uiState.value.feedGeneration
-        viewModelScope.launch {
-            try {
-                val message = feedDislikeRepo.updateDislike(context, reason)
-                if (generation != _uiState.value.feedGeneration) return@launch
-                _uiState.update { state ->
-                    val reasons = if (reason == null) state.dislikedReasons - itemKey
-                        else state.dislikedReasons + (itemKey to reason.name)
-                    state.copy(dislikedReasons = reasons, toastMessage = message)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (generation != _uiState.value.feedGeneration) return@launch
-                val failure = if (reason == null) "撤回失败" else "提交失败"
-                Logger.e(TAG, e) { "不感兴趣$failure" }
-                _uiState.update { it.copy(toastMessage = e.message ?: failure) }
-            }
-        }
-    }
-
     fun consumeToast() {
         if (_uiState.value.toastMessage.isEmpty()) return
         _uiState.update { it.copy(toastMessage = "") }
     }
 }
+
+// 兴趣弹窗完成状态只影响解析。青少年模式关闭时，年龄不会作为请求参数发送。
+internal fun Flow<FeedRequestSettings>.recommendationChanges() =
+    distinctUntilChanged { old, new ->
+        old.personalizedRcmd == new.personalizedRcmd &&
+            old.lessonsMode == new.lessonsMode &&
+            old.teenagersMode == new.teenagersMode &&
+            (!new.teenagersMode || old.teenagersAge == new.teenagersAge)
+    }.drop(1)

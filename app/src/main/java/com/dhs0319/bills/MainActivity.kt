@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
+import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -79,9 +80,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) {
-            autoCheckUpdate()
-        }
         pendingAppLink = toAppLink(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
@@ -119,6 +117,12 @@ class MainActivity : ComponentActivity() {
                         }
                     )
                 }
+            }
+        }
+        if (savedInstanceState == null) {
+            // 首帧提交后再检查更新，避免启动时与主题和推荐设置争用 DataStore。
+            window.decorView.doOnPreDraw { view ->
+                view.post { if (!isFinishing && !isDestroyed) autoCheckUpdate() }
             }
         }
     }

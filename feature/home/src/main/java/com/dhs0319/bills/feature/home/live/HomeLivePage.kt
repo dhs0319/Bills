@@ -32,6 +32,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Visibility
 import com.dhs0319.bills.feature.home.paging.HomeMediaGrid
+import com.dhs0319.bills.feature.home.paging.homeCoverCrossfade
 import com.dhs0319.bills.core.designsystem.component.CoverImage
 import com.dhs0319.bills.core.designsystem.component.VideoGridCardSkeletonStyle
 import com.dhs0319.bills.core.designsystem.component.UpListRow
@@ -103,6 +104,7 @@ private fun LiveRecommendCard(
         Column {
             CoverImage(
                 url = item.cover,
+                crossfade = homeCoverCrossfade(),
                 contentDescription = item.title,
                 shape = null,
                 modifier = Modifier

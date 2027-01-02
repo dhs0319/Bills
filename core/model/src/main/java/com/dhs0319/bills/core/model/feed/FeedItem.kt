@@ -17,12 +17,14 @@ data class FeedItem(
     val liveRoute: LiveRoute?,
     val ownerName: String?,
     val recommendationReason: String?,
-    val menu: List<ThreePointItem>,
+    val feedbackGroups: List<ThreePointItem>,
     val dislikeContext: FeedDislikeContext?
 ) {
     /** Stable across feed cursors and shared with the pager's duplicate check. */
     val identityKey: String = "$goto|$param"
     val actionKey: String = "$identityKey|$idx"
+    val watchLaterAid: Long? get() = (target as? VideoTarget.Ugc)?.aid?.takeIf { it > 0L }
+    val hasActions: Boolean get() = feedbackGroups.isNotEmpty() || watchLaterAid != null
 }
 
 @Immutable

@@ -26,14 +26,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -46,7 +43,7 @@ class AppInitializer @Inject constructor(
     private val buvidFetcher: BuvidFetcher,
     private val guestIdGenerator: GuestIdGenerator,
     private val biliDns: BiliDns,
-    private val okHttpClient: OkHttpClient,
+    private val imageHttp: ImageHttpClient,
     private val gaiaReporter: GaiaReporter,
     private val appSettings: AppSettings,
     private val cacheManager: CacheManager,
@@ -76,22 +73,12 @@ class AppInitializer @Inject constructor(
                 }
             }
             feedRepository.prefetchInitialFeed(initScope)
-            warmupImageConnections()
-            launch {
-                runCatching {
-                    playbackSession.prepare()
-                }.onSuccess {
-                    Logger.d(TAG) { "Player warmup done" }
-                }.onFailure { error ->
-                    Logger.w(TAG) { "Player warmup failed: ${error.message}" }
-                }
-            }
+            launch { imageHttp.warmUp() }
             launch {
                 try {
                     Logger.d(TAG) { "开始初始化应用..." }
 
-                    appSettings.themeConfig.first()
-                    appSettings.updateNeedTrial(false)
+                    if (appSettings.needTrial.first()) appSettings.updateNeedTrial(false)
 
                     // 游客标识已存在时不再为初始化额外获取游客票据。
                     val cachedGuest = guestIdGenerator.getCachedGuestId()
@@ -118,23 +105,6 @@ class AppInitializer @Inject constructor(
                     Logger.e(TAG) { "应用初始化失败（${e.javaClass.simpleName}）" }
                 }
             }
-        }
-    }
-
-    // 预建 TCP+TLS 连接到图片 CDN，避免首批图片等待握手
-    private fun warmupImageConnections() {
-        val hosts = listOf("i0.hdslb.com", "i1.hdslb.com", "i2.hdslb.com")
-        initScope.launch {
-            hosts.map { host ->
-                async {
-                    val req = Request.Builder()
-                        .url("https://$host")
-                        .head()
-                        .build()
-                    runCatching { okHttpClient.newCall(req).execute().close() }
-                    Logger.d(TAG) { "连接预热完成: $host" }
-                }
-            }.forEach { it.await() }
         }
     }
 

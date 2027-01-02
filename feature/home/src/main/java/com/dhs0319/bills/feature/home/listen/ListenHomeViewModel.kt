@@ -53,8 +53,7 @@ class ListenHomeViewModel internal constructor(
             }
             HomePage(result.items, next)
         },
-        onError = { Logger.e("ListenHomeVM", it) { "加载 FM 推荐失败" } },
-        batchSize = 1
+        onError = { Logger.e("ListenHomeVM", it) { "加载 FM 推荐失败" } }
     )
     val uiState = pager.state
     var sessionGeneration by mutableIntStateOf(0)

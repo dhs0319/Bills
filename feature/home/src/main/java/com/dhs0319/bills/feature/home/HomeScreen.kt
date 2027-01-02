@@ -138,7 +138,7 @@ fun HomeScreen(
             handledRefreshRequest = 0
         } else if (refreshRequest != handledRefreshRequest) {
             handledRefreshRequest = refreshRequest
-            when (pagerState.currentPage) {
+            when (pagerState.settledPage) {
                 0 -> listenRefreshRequest++
                 1 -> popularRefreshRequest++
                 2 -> videoRefreshRequest++
@@ -189,9 +189,11 @@ fun HomeScreen(
                 .padding(innerPadding)
         ) { page ->
             val gridState = grids[page]
+            // 跨多个标签时，动画经过的中间页不应启动请求。
+            val isActive = pagerState.settledPage == page
             when (page) {
                 0 -> ListenHomePage(
-                    isActive = pagerState.currentPage == page,
+                    isActive = isActive,
                     refreshRequest = listenRefreshRequest,
                     gridState = gridState,
                     onItemClick = { item ->
@@ -207,7 +209,7 @@ fun HomeScreen(
                 )
 
                 1 -> HomePopularPage(
-                    isActive = pagerState.currentPage == page,
+                    isActive = isActive,
                     refreshRequest = popularRefreshRequest,
                     gridState = gridState,
                     onOpenVideo = onOpenVideo
@@ -216,7 +218,7 @@ fun HomeScreen(
                 2 -> HomeVideoPage(
                     paging = state.paging,
                     feedGeneration = state.feedGeneration,
-                    isActive = pagerState.currentPage == page,
+                    isActive = isActive,
                     onActivate = viewModel::activate,
                     onRetryLoadMore = viewModel::retryLoadMore,
                     toastMessage = state.toastMessage,
@@ -228,20 +230,20 @@ fun HomeScreen(
                     onOpenVideo = onOpenVideo,
                     onOpenLive = onOpenLive,
                     onOpenDynamic = onOpenDynamic,
-                    onDislike = viewModel::submitDislike,
-                    onCancelDislike = viewModel::cancelDislike,
+                    onAddToWatchLater = viewModel.cardActions::addToWatchLater,
+                    onDislike = viewModel.cardActions::updateDislike,
                     onToastShown = viewModel::consumeToast
                 )
 
                 3 -> HomeLivePage(
-                    isActive = pagerState.currentPage == page,
+                    isActive = isActive,
                     refreshRequest = liveRefreshRequest,
                     gridState = gridState,
                     onOpenLive = onOpenLive
                 )
 
                 else -> HomeArticlePage(
-                    isActive = pagerState.currentPage == page,
+                    isActive = isActive,
                     refreshRequest = articleRefreshRequest,
                     gridState = gridState,
                     onOpenArticle = onOpenArticle

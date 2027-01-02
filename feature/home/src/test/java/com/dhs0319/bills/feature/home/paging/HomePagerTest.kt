@@ -127,14 +127,33 @@ class HomePagerTest {
     }
 
     @Test
-    fun smallResponsesFillOneBatchAndPublishTheFirstPageImmediately() = runTest {
+    fun shortPageWaitsForGridBeforeFetchingNextCursor() = runTest {
+        val calls = mutableListOf<Int>()
+        val pager = HomePager<Int, Int>(this, { 0 }, { it }, { key ->
+            calls += key
+            HomePage(listOf(key, key), key + 1)
+        })
+        pager.activate(0)
+        advanceUntilIdle()
+        assertEquals(listOf(0), calls)
+        assertEquals(listOf(0), pager.state.value.items)
+        assertFalse(pager.state.value.isRefreshing)
+        assertTrue(pager.state.value.hasMore)
+        pager.loadMore()
+        advanceUntilIdle()
+        assertEquals(listOf(0, 1), calls)
+        assertEquals(listOf(0, 1), pager.state.value.items)
+    }
+
+    @Test
+    fun explicitBatchPublishesTheFirstPageImmediately() = runTest {
         val secondPage = CompletableDeferred<Unit>()
         val calls = mutableListOf<Int>()
         val pager = HomePager<Int, Int>(this, { 0 }, { it }, { key ->
             calls += key
             if (key == 1) secondPage.await()
             HomePage((key * 10 until key * 10 + 10).toList(), key + 1)
-        })
+        }, batchSize = 20)
         pager.activate(0)
         runCurrent()
         assertEquals(10, pager.state.value.items.size)
@@ -228,7 +247,7 @@ class HomePagerTest {
             calls += key
             if (key == 1 && fail) error("offline")
             HomePage(listOf(key), if (key == 1) null else 1)
-        })
+        }, batchSize = 2)
         pager.refresh()
         advanceUntilIdle()
         assertEquals(listOf(0), pager.state.value.items)
@@ -267,6 +286,60 @@ class HomePagerTest {
         assertFalse(obsoleteAccepted)
         assertFalse(pager.state.value.isLoadingMore)
         assertNull(pager.state.value.loadMoreError)
+    }
+
+    @Test
+    fun offlinePrependAllowsExplicitContinuationFromTheOldCursorOnly() = runTest {
+        val calls = mutableListOf<Int>()
+        var offline = false
+        val pager = HomePager<Int, Int>(this, { 0 }, { it }, { key ->
+            calls += key
+            if (offline) throw java.net.UnknownHostException()
+            if (key == 0) HomePage(listOf(1), 7) else HomePage(listOf(2), null)
+        }, batchSize = 1, prependOnRefresh = true)
+        pager.refresh()
+        advanceUntilIdle()
+        offline = true
+        pager.refresh()
+        advanceUntilIdle()
+        assertTrue(pager.state.value.connectionFailed)
+        assertNotNull(pager.state.value.errorMessage)
+        assertEquals(listOf(1), pager.state.value.items)
+        pager.loadMore()
+        advanceUntilIdle()
+        assertEquals(listOf(0, 0), calls)
+        pager.retryLoadMore()
+        advanceUntilIdle()
+        assertNotNull(pager.state.value.loadMoreError)
+        pager.loadMore()
+        advanceUntilIdle()
+        assertEquals(listOf(0, 0, 7), calls)
+        offline = false
+        pager.retryLoadMore()
+        advanceUntilIdle()
+        assertEquals(listOf(0, 0, 7, 7), calls)
+        assertEquals(listOf(1, 2), pager.state.value.items)
+        assertFalse(pager.state.value.hasMore)
+        assertFalse(pager.state.value.connectionFailed)
+        assertNull(pager.state.value.errorMessage)
+        assertNull(pager.state.value.loadMoreError)
+    }
+
+    @Test
+    fun otherTabsStillRequireRefreshAfterConnectionFailure() = runTest {
+        var calls = 0
+        val pager = HomePager<Int, Int>(this, { 0 }, { it }, {
+            if (++calls > 1) throw java.net.SocketTimeoutException()
+            HomePage(listOf(1), 7)
+        }, batchSize = 1)
+        pager.refresh()
+        advanceUntilIdle()
+        pager.refresh()
+        advanceUntilIdle()
+        pager.retryLoadMore()
+        advanceUntilIdle()
+        assertEquals(2, calls)
+        assertTrue(pager.state.value.connectionFailed)
     }
 
     @Test
@@ -340,6 +413,8 @@ class HomePagerTest {
         })
         pager.refresh()
         advanceUntilIdle()
+        pager.loadMore()
+        advanceUntilIdle()
         assertEquals(listOf(1, 2, 3), pager.state.value.items)
         assertFalse(pager.state.value.hasMore)
         pager.loadMore()
@@ -357,7 +432,7 @@ class HomePagerTest {
                 obsolete.await()
                 HomePage(listOf(99), null)
             }
-        })
+        }, batchSize = 2)
         pager.refresh()
         runCurrent()
         initial = 2
@@ -442,6 +517,9 @@ class HomePagerTest {
         assertEquals(listOf(1, 10, 11), pager.state.value.items)
         assertEquals("offline", pager.state.value.errorMessage)
         assertNull(pager.state.value.loadMoreError)
+        pager.retryLoadMore()
+        advanceUntilIdle()
+        assertEquals(listOf(0, 0, 1), calls)
 
         refreshRound = 2
         pager.refresh()
@@ -451,6 +529,81 @@ class HomePagerTest {
         advanceUntilIdle()
         assertEquals(listOf(2, 1, 10, 11, 12, 13), pager.state.value.items)
         assertEquals(listOf(0, 0, 1, 0, 100), calls)
+    }
+
+    @Test
+    fun rollingHistoryKeepsCursorBoundaryAndOnlyResidentKeys() = runTest {
+        val calls = mutableListOf<Int>()
+        val expired = mutableListOf<Int>()
+        var first = listOf(0, 1)
+        val pager = HomePager<Int, Int>(this, { 0 }, { it }, { page ->
+            calls += page
+            when (page) {
+                0 -> HomePage(first, 1)
+                1 -> HomePage(listOf(2, 3), 2)
+                2 -> HomePage(listOf(4, 5), 3)
+                3 -> HomePage(listOf(6, 7), 4)
+                4 -> HomePage(listOf(0, 1, 7), 5)
+                5 -> HomePage(listOf(8, 9), 6)
+                6 -> HomePage(listOf(10, 11), null)
+                else -> error("意外页码")
+            }
+        }, batchSize = 1, prependOnRefresh = true, window = HomePageWindow(8, 6) { expired.addAll(it) })
+        pager.activate(0)
+        runCurrent()
+        repeat(2) {
+            pager.loadMore()
+            runCurrent()
+        }
+        first = listOf(2, 20, 21)
+        pager.refresh()
+        runCurrent()
+        val previous = pager.state.value
+        assertEquals(2, previous.refreshBoundaryIndex)
+        pager.loadMore()
+        runCurrent()
+        assertEquals(listOf(20, 21, 4, 5, 6, 7), pager.state.value.items)
+        assertEquals(4, pager.state.value.removedOnAppend)
+        assertEquals(2, pager.state.value.refreshBoundaryIndex)
+        pager.loadMore()
+        runCurrent()
+        assertEquals(listOf(20, 21, 4, 5, 6, 7, 0, 1), pager.state.value.items)
+        pager.loadMore()
+        runCurrent()
+        assertEquals(listOf(6, 7, 0, 1, 8, 9), pager.state.value.items)
+        assertNull(pager.state.value.refreshBoundaryIndex)
+        pager.loadMore()
+        runCurrent()
+        assertFalse(pager.state.value.hasMore)
+        assertEquals(listOf(0, 1, 2, 0, 3, 4, 5, 6), calls)
+        assertEquals(listOf(0, 1, 2, 3, 4, 5, 20, 21), expired)
+        assertEquals(listOf(20, 21, 0, 1, 2, 3, 4, 5), previous.items)
+        pager.reset()
+        pager.activate(0)
+        runCurrent()
+        assertEquals(first, pager.state.value.items)
+        assertEquals(0, pager.state.value.removedOnAppend)
+        assertNull(pager.state.value.refreshBoundaryIndex)
+    }
+
+    @Test
+    fun repeatedPrependRecyclesByArrivalAndKeepsOriginalAppendCursor() = runTest {
+        var round = 0
+        val pager = HomePager<Int, Int>(this, { 0 }, { it }, { page ->
+            if (page == 0) HomePage(listOf(round), if (round == 0) 7 else 1)
+            else HomePage(listOf(100 + page), null)
+        }, batchSize = 1, prependOnRefresh = true, window = HomePageWindow(5, 3))
+        repeat(6) {
+            round = it
+            pager.refresh()
+            runCurrent()
+        }
+        assertEquals(listOf(5, 4, 3), pager.state.value.items)
+        assertEquals(1, pager.state.value.refreshBoundaryIndex)
+        assertEquals(0, pager.state.value.removedOnAppend)
+        pager.loadMore()
+        runCurrent()
+        assertEquals(listOf(5, 4, 3, 107), pager.state.value.items)
     }
 
     @Test
