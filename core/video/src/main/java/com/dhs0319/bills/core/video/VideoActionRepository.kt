@@ -15,6 +15,9 @@ import com.dhs0319.bills.infra.network.BiliRestParamBuilder
 import com.dhs0319.bills.infra.network.appProfile
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
 
 data class VideoFavoriteFolder(
     val id: Long,
@@ -22,6 +25,27 @@ data class VideoFavoriteFolder(
     val mediaCount: Int,
     val selected: Boolean
 )
+
+internal fun mapVideoFavoriteFolders(list: JSONArray?): List<VideoFavoriteFolder> {
+    if (list == null || list.length() == 0) return emptyList()
+    val ids = HashSet<Long>(list.length())
+    return buildList(list.length()) {
+        for (index in 0 until list.length()) {
+            val item = list.optJSONObject(index) ?: continue
+            val id = item.optLong("id")
+            val title = item.optString("title")
+            if (id <= 0L || title.isBlank() || item.isNull("title") || !ids.add(id)) continue
+            add(
+                VideoFavoriteFolder(
+                    id = id,
+                    title = title,
+                    mediaCount = item.optInt("media_count"),
+                    selected = item.optInt("fav_state") > 0
+                )
+            )
+        }
+    }
+}
 
 @Singleton
 class VideoActionRepository @Inject constructor(
@@ -115,24 +139,11 @@ class VideoActionRepository @Inject constructor(
                 "type" to VIDEO_RESOURCE_TYPE,
                 "rid" to aid.toString()
             ),
-            profile = account.appProfile
+            profile = account.appProfile,
+            cancelWithCaller = true
         )
-        val list = json.optJSONObject("data")?.optJSONArray("list") ?: return emptyList()
-        return buildList {
-            for (index in 0 until list.length()) {
-                val item = list.optJSONObject(index) ?: continue
-                val id = item.optLong("id")
-                val title = item.optString("title")
-                if (id <= 0L || title.isBlank()) continue
-                add(
-                    VideoFavoriteFolder(
-                        id = id,
-                        title = title,
-                        mediaCount = item.optInt("media_count"),
-                        selected = item.optInt("fav_state") > 0
-                    )
-                )
-            }
+        return withContext(Dispatchers.Default) {
+            mapVideoFavoriteFolders(json.optJSONObject("data")?.optJSONArray("list"))
         }
     }
 

@@ -21,36 +21,37 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlined.Bookmarks
-import com.composables.icons.materialsymbols.outlined.Cloud_off
 import com.composables.icons.materialsymbols.outlined.Folder_open
+import com.composables.icons.materialsymbols.outlinedfilled.Add
+import com.composables.icons.materialsymbols.outlinedfilled.Search
 import com.dhs0319.bills.core.designsystem.component.showAppToast
 import com.dhs0319.bills.core.designsystem.icon.MirroredSymbols
 import com.dhs0319.bills.core.designsystem.component.AdaptivePagerSlidingTabRow
 import com.dhs0319.bills.core.designsystem.component.BiliPullToRefreshBox
 import com.dhs0319.bills.core.designsystem.component.CollapsingTopBarScaffold
-import com.dhs0319.bills.core.designsystem.component.HorizontalVideoCardSkeleton
+import com.dhs0319.bills.core.designsystem.component.LoadFailedState
 import com.dhs0319.bills.core.designsystem.component.LoginRequiredState
+import com.dhs0319.bills.core.designsystem.component.PageLoading
 import com.dhs0319.bills.core.designsystem.component.PageState
 import com.dhs0319.bills.core.designsystem.component.pageBackgroundTopBarColors
-import com.dhs0319.bills.core.designsystem.component.rememberHorizontalVideoCardColumnCount
+import com.dhs0319.bills.core.favorite.FavoriteFolderPreview
 import com.dhs0319.bills.core.model.FavoriteContentItem
 import com.dhs0319.bills.core.model.FavoriteContentTarget
 import com.dhs0319.bills.core.model.FavoriteFolder
 import com.dhs0319.bills.feature.favorite.folder.FavoriteFolderList
-import com.dhs0319.bills.feature.favorite.folder.FavoriteFolderListSkeleton
-import com.dhs0319.bills.feature.favorite.item.FavoriteContentGrid
 import com.dhs0319.bills.feature.favorite.item.FavoriteContentList
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun FavoriteScreen(
     onBack: () -> Unit,
+    onSearch: (FavoriteTab) -> Unit,
+    onCreateFolder: () -> Unit,
     onOpenContent: (FavoriteContentTarget) -> Unit,
     onOpenFolder: (FavoriteFolder) -> Unit,
     onLogin: () -> Unit,
@@ -100,6 +101,18 @@ fun FavoriteScreen(
                         )
                     }
                 },
+                actions = {
+                    if (pagerState.settledPage == FavoriteTab.FOLDER.ordinal) {
+                        IconButton(onClick = if (isLoggedIn) onCreateFolder else onLogin) {
+                            Icon(MaterialSymbols.OutlinedFilled.Add, contentDescription = "创建收藏夹")
+                        }
+                    }
+                    IconButton(onClick = {
+                        if (isLoggedIn) onSearch(FavoriteTab.entries[pagerState.settledPage]) else onLogin()
+                    }) {
+                        Icon(MaterialSymbols.OutlinedFilled.Search, contentDescription = "搜索收藏")
+                    }
+                },
                 colors = pageBackgroundTopBarColors(),
                 scrollBehavior = scrollBehavior
             )
@@ -119,150 +132,72 @@ fun FavoriteScreen(
                 state = pagerState,
                 modifier = Modifier.weight(1f)
             ) { page ->
-                when (FavoriteTab.entries[page]) {
-                    FavoriteTab.CONTENT -> FavoriteContentPage(
-                        isLoggedIn = isLoggedIn,
-                        onLogin = onLogin,
-                        selectedTab = selectedTab,
-                        pagerState = pagerState,
-                        gridState = contentGridState,
-                        onOpenContent = onOpenContent,
-                        onRemoveContent = onRemoveContent,
-                        onLoadMore = onLoadMore,
-                        viewModel = viewModel
+                if (!isLoggedIn) {
+                    LoginRequiredState(
+                        description = "登录后，查看你的收藏内容和收藏夹",
+                        onLogin = onLogin
                     )
+                    return@HorizontalPager
+                }
 
-                    FavoriteTab.FOLDER -> FavoriteFolderPage(
-                        isLoggedIn = isLoggedIn,
-                        onLogin = onLogin,
-                        selectedTab = selectedTab,
-                        pagerState = pagerState,
-                        gridState = folderGridState,
-                        onOpenFolder = onOpenFolder,
-                        onLoadPreview = onLoadFolderPreview,
-                        viewModel = viewModel
-                    )
+                val tab = FavoriteTab.entries[page]
+                val isActive by remember(pagerState, selectedTab, tab) {
+                    derivedStateOf { pagerState.isActiveTab(tab, selectedTab) }
+                }
+                val onRefresh = remember(viewModel, pagerState, tab) {
+                    {
+                        if (pagerState.isActiveTab(tab, viewModel.uiState.value.tab)) {
+                            viewModel.refresh()
+                        }
+                    }
+                }
+                when (tab) {
+                    FavoriteTab.CONTENT -> {
+                        val states = remember(viewModel) { viewModel.observeContentState() }
+                        val state by states.collectAsStateWithLifecycle(viewModel.uiState.value.content)
+                        BiliPullToRefreshBox(
+                            isRefreshing = state.isRefreshing,
+                            onRefresh = onRefresh,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            FavoriteContentBody(
+                                state = state,
+                                isActive = isActive,
+                                gridState = contentGridState,
+                                onOpenContent = onOpenContent,
+                                onRemoveContent = onRemoveContent,
+                                onRetry = onRefresh,
+                                onLoadMore = onLoadMore
+                            )
+                        }
+                    }
+                    FavoriteTab.FOLDER -> {
+                        val states = remember(viewModel) { viewModel.observeFolderState() }
+                        val state by states.collectAsStateWithLifecycle(viewModel.uiState.value.folder)
+                        BiliPullToRefreshBox(
+                            isRefreshing = state.isRefreshing,
+                            onRefresh = onRefresh,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            FavoriteFolderBody(
+                                state = state,
+                                isActive = isActive,
+                                gridState = folderGridState,
+                                onOpenFolder = onOpenFolder,
+                                previews = viewModel.folderPreviews,
+                                onLoadPreview = onLoadFolderPreview,
+                                onRetry = onRefresh
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-@Composable
-private fun FavoriteContentPage(
-    isLoggedIn: Boolean,
-    onLogin: () -> Unit,
-    selectedTab: FavoriteTab,
-    pagerState: PagerState,
-    gridState: LazyStaggeredGridState,
-    onOpenContent: (FavoriteContentTarget) -> Unit,
-    onRemoveContent: (FavoriteContentItem) -> Unit,
-    onLoadMore: () -> Unit,
-    viewModel: FavoriteViewModel
-) {
-    val pageStates = remember(viewModel) { viewModel.observeContentState() }
-    val state by pageStates.collectAsStateWithLifecycle(
-        initialValue = viewModel.uiState.value.content
-    )
-    val isActive by remember(pagerState, selectedTab) {
-        derivedStateOf {
-            !pagerState.isScrollInProgress &&
-                pagerState.settledPage == FavoriteTab.CONTENT.ordinal &&
-                selectedTab == FavoriteTab.CONTENT
-        }
-    }
-    val onRefresh = remember(viewModel, pagerState) {
-        {
-            if (!pagerState.isScrollInProgress &&
-                pagerState.settledPage == FavoriteTab.CONTENT.ordinal &&
-                viewModel.uiState.value.tab == FavoriteTab.CONTENT
-            ) {
-                viewModel.refresh()
-            }
-        }
-    }
-
-    if (!isLoggedIn) {
-        LoginRequiredState(
-            description = "登录后，查看你的收藏内容和收藏夹",
-            onLogin = onLogin
-        )
-        return
-    }
-
-    BiliPullToRefreshBox(
-        isRefreshing = state.isRefreshing || state.isLoading,
-        onRefresh = onRefresh,
-        modifier = Modifier.fillMaxSize()
-    ) {
-        FavoriteContentBody(
-            state = state,
-            isActive = isActive,
-            gridState = gridState,
-            onOpenContent = onOpenContent,
-            onRemoveContent = onRemoveContent,
-            onRetry = onRefresh,
-            onLoadMore = onLoadMore
-        )
-    }
-}
-
-@Composable
-private fun FavoriteFolderPage(
-    isLoggedIn: Boolean,
-    onLogin: () -> Unit,
-    selectedTab: FavoriteTab,
-    pagerState: PagerState,
-    gridState: LazyStaggeredGridState,
-    onOpenFolder: (FavoriteFolder) -> Unit,
-    onLoadPreview: (Long) -> Unit,
-    viewModel: FavoriteViewModel
-) {
-    val pageStates = remember(viewModel) { viewModel.observeFolderState() }
-    val state by pageStates.collectAsStateWithLifecycle(
-        initialValue = viewModel.uiState.value.folder
-    )
-    val isActive by remember(pagerState, selectedTab) {
-        derivedStateOf {
-            !pagerState.isScrollInProgress &&
-                pagerState.settledPage == FavoriteTab.FOLDER.ordinal &&
-                selectedTab == FavoriteTab.FOLDER
-        }
-    }
-    val onRefresh = remember(viewModel, pagerState) {
-        {
-            if (!pagerState.isScrollInProgress &&
-                pagerState.settledPage == FavoriteTab.FOLDER.ordinal &&
-                viewModel.uiState.value.tab == FavoriteTab.FOLDER
-            ) {
-                viewModel.refresh()
-            }
-        }
-    }
-
-    if (!isLoggedIn) {
-        LoginRequiredState(
-            description = "登录后，查看你的收藏内容和收藏夹",
-            onLogin = onLogin
-        )
-        return
-    }
-
-    BiliPullToRefreshBox(
-        isRefreshing = state.isRefreshing || state.isLoading,
-        onRefresh = onRefresh,
-        modifier = Modifier.fillMaxSize()
-    ) {
-        FavoriteFolderBody(
-            state = state,
-            isActive = isActive,
-            gridState = gridState,
-            onOpenFolder = onOpenFolder,
-            onLoadPreview = onLoadPreview,
-            onRetry = onRefresh
-        )
-    }
-}
+private fun PagerState.isActiveTab(tab: FavoriteTab, selectedTab: FavoriteTab): Boolean =
+    tab == selectedTab && !isScrollInProgress && settledPage == tab.ordinal
 
 @Composable
 private fun FavoriteContentBody(
@@ -275,18 +210,12 @@ private fun FavoriteContentBody(
     onLoadMore: () -> Unit
 ) {
     when {
-        state.items.isEmpty() && (state.isLoading || (!state.hasLoaded && state.errorMessage == null)) -> {
-            FavoriteLoading(modifier = Modifier.fillMaxSize())
-        }
+        state.items.isEmpty() && state.isRefreshing -> Unit
+
+        state.items.isEmpty() && (state.isLoading || (!state.hasLoaded && state.errorMessage == null)) -> PageLoading()
 
         state.items.isEmpty() && state.errorMessage != null -> {
-            PageState(
-                icon = MaterialSymbols.Outlined.Cloud_off,
-                title = "加载失败",
-                description = state.errorMessage.ifBlank { "加载收藏失败" },
-                actionText = "重新加载",
-                onAction = onRetry
-            )
+            LoadFailedState(onRetry, description = state.errorMessage.ifBlank { "加载收藏失败" })
         }
 
         state.items.isEmpty() -> {
@@ -321,22 +250,17 @@ private fun FavoriteFolderBody(
     isActive: Boolean,
     gridState: LazyStaggeredGridState,
     onOpenFolder: (FavoriteFolder) -> Unit,
-    onLoadPreview: (Long) -> Unit,
+    previews: Map<Long, List<FavoriteFolderPreview>>,
+    onLoadPreview: suspend (Long, Int) -> Unit,
     onRetry: () -> Unit
 ) {
     when {
-        state.folders.isEmpty() && (state.isLoading || (!state.hasLoaded && state.errorMessage == null)) -> {
-            FavoriteLoading(modifier = Modifier.fillMaxSize(), isContent = false)
-        }
+        state.folders.isEmpty() && state.isRefreshing -> Unit
+
+        state.folders.isEmpty() && (state.isLoading || (!state.hasLoaded && state.errorMessage == null)) -> PageLoading()
 
         state.folders.isEmpty() && state.errorMessage != null -> {
-            PageState(
-                icon = MaterialSymbols.Outlined.Cloud_off,
-                title = "加载失败",
-                description = state.errorMessage.ifBlank { "加载收藏失败" },
-                actionText = "重新加载",
-                onAction = onRetry
-            )
+            LoadFailedState(onRetry, description = state.errorMessage.ifBlank { "加载收藏失败" })
         }
 
         state.folders.isEmpty() -> {
@@ -350,7 +274,7 @@ private fun FavoriteFolderBody(
         else -> {
             FavoriteFolderList(
                 folders = state.folders,
-                previews = state.previews,
+                previews = previews,
                 previewGeneration = state.previewGeneration,
                 isActive = isActive && !state.isRefreshing,
                 gridState = gridState,
@@ -360,31 +284,3 @@ private fun FavoriteFolderBody(
         }
     }
 }
-
-@Composable
-fun FavoriteLoading(
-    modifier: Modifier = Modifier,
-    isContent: Boolean = true
-) {
-    val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
-    val columns = rememberHorizontalVideoCardColumnCount()
-    if (isContent) {
-        FavoriteContentGrid(
-            columns = columns,
-            modifier = modifier,
-            userScrollEnabled = false
-        ) {
-            items(
-                count = LOADING_COUNT * columns,
-                key = { index -> "favorite_loading_$index" },
-                contentType = { "loading" }
-            ) {
-                HorizontalVideoCardSkeleton(isTablet = isTablet)
-            }
-        }
-    } else {
-        FavoriteFolderListSkeleton(modifier = modifier)
-    }
-}
-
-private const val LOADING_COUNT = 8

@@ -2,7 +2,6 @@ package com.dhs0319.bills.core.favorite
 
 import com.dhs0319.bills.core.common.AuthSession
 import com.dhs0319.bills.core.common.BiliConstants
-import com.dhs0319.bills.core.common.media.httpsImageUrlOrNull
 import com.dhs0319.bills.core.auth.AuthStore
 import com.dhs0319.bills.core.model.FavoriteContentCursor
 import com.dhs0319.bills.core.model.FavoriteContentItem
@@ -26,7 +25,8 @@ import org.json.JSONObject
 class FavoriteRepository @Inject constructor(
     private val restClient: BiliRestClient,
     private val restParamBuilder: BiliRestParamBuilder,
-    private val authStore: AuthStore
+    private val authStore: AuthStore,
+    private val coverUploader: FavoriteCoverUploader
 ) {
 
     suspend fun fetchMyFavorites(): FavoritePage {
@@ -36,19 +36,95 @@ class FavoriteRepository @Inject constructor(
         val json = restClient.getSigned(
             url = "${BiliConstants.BASE_URL_API}$MY_FAV_ENDPOINT",
             params = restParamBuilder.app(account.appProfile, ts, account.accessToken),
-            profile = account.appProfile
+            profile = account.appProfile,
+            cancelWithCaller = true
         )
         return withContext(Dispatchers.Default) {
             val data = json.getJSONObject("data")
             FavoritePage(
                 folders = buildList {
                     val list = data.optJSONArray("list") ?: return@buildList
+                    val ids = HashSet<Long>()
                     for (i in 0 until list.length()) {
-                        mapFolder(list.optJSONObject(i))?.let(::add)
+                        val folder = mapFolder(list.optJSONObject(i)) ?: continue
+                        if (ids.add(folder.fid)) add(folder)
                     }
                 }
             )
         }
+    }
+
+    suspend fun searchFavorites(
+        target: FavoriteSearchTarget,
+        keyword: String,
+        page: Int
+    ): FavoriteSearchPage {
+        require(target.mediaId > 0 && keyword.isNotBlank() && page > 0) { "搜索参数无效" }
+        val account = authStore.session
+        check(account.accessToken.isNotBlank()) { "请先登录" }
+        val json = restClient.getSigned(
+            url = "${BiliConstants.BASE_URL_API}/x/v3/fav/resource/list",
+            params = restParamBuilder.app(
+                account.appProfile, System.currentTimeMillis() / 1000, account.accessToken
+            ) + target.params(keyword, page),
+            profile = account.appProfile,
+            cancelWithCaller = true
+        )
+        return withContext(Dispatchers.Default) {
+            mapFavoriteSearchPage(json.getJSONObject("data"))
+        }
+    }
+
+    suspend fun fetchFolderInfo(mediaId: Long): FavoriteFolderInfo {
+        require(mediaId > 0L) { "收藏夹不存在" }
+        val account = authStore.session
+        check(account.accessToken.isNotBlank()) { "请先登录" }
+        val json = restClient.getSigned(
+            url = "${BiliConstants.BASE_URL_API}/x/v3/fav/folder/info",
+            params = restParamBuilder.app(
+                account.appProfile, System.currentTimeMillis() / 1000, account.accessToken
+            ) + ("media_id" to mediaId.toString()),
+            profile = account.appProfile,
+            cancelWithCaller = true
+        )
+        return withContext(Dispatchers.Default) {
+            mapFolderInfo(json.getJSONObject("data"), mediaId, account.mid)
+        }
+    }
+
+    suspend fun saveFolder(mediaId: Long?, info: FavoriteFolderInfo): FavoriteFolderInfo {
+        require(mediaId == null || mediaId > 0L) { "收藏夹不存在" }
+        require(info.title.isNotBlank()) { "请填写收藏夹名称" }
+        val account = authStore.session
+        check(account.accessToken.isNotBlank()) { "请先登录" }
+        val cover = info.cover?.let {
+            if (it.startsWith("content://")) coverUploader.upload(it, account) else it
+        }
+        val folder = info.copy(cover = cover, mediaId = mediaId)
+        check(authStore.session === account) { "账号已切换，请重试" }
+        val action = if (mediaId == null) "add" else "edit"
+        val json = restClient.postSigned(
+            url = "${BiliConstants.BASE_URL_API}/x/v3/fav/folder/$action",
+            params = restParamBuilder.app(
+                account.appProfile, System.currentTimeMillis() / 1000, account.accessToken
+            ) + folderParams(mediaId, folder),
+            profile = account.appProfile
+        )
+        val data = json.optJSONObject("data") ?: return folder
+        return folder.withSavedData(data)
+    }
+
+    suspend fun deleteFolder(mediaId: Long, ownerMid: Long) {
+        val account = authStore.session
+        check(account.accessToken.isNotBlank()) { "请先登录" }
+        check(ownerMid > 0L && account.mid == ownerMid) { "账号已切换，请重试" }
+        restClient.postSigned(
+            url = "${BiliConstants.BASE_URL_API}/x/v3/fav/folder/del",
+            params = restParamBuilder.app(
+                account.appProfile, System.currentTimeMillis() / 1000, account.accessToken
+            ) + deleteFolderParams(mediaId),
+            profile = account.appProfile
+        )
     }
 
     suspend fun fetchFavoriteContents(cursor: FavoriteContentCursor): FavoriteContentPage {
@@ -64,14 +140,15 @@ class FavoriteRepository @Inject constructor(
                 "start_score" to cursor.startScore.toString(),
                 "page_type" to PAGE_TYPE.toString()
             ),
-            profile = account.appProfile
+            profile = account.appProfile,
+            cancelWithCaller = true
         )
         return withContext(Dispatchers.Default) {
             val data = json.getJSONObject("data")
             FavoriteContentPage(
                 items = mapContentItems(
                     data = data,
-                    pageKey = cursor.startScore.toString()
+                    pageKey = "${cursor.startScore}:${cursor.startOtype}:${cursor.startOid}"
                 ),
                 cursor = FavoriteContentCursor(
                     startOid = data.optLong("next_oid"),
@@ -143,6 +220,23 @@ class FavoriteRepository @Inject constructor(
         fid: Long,
         page: Int
     ): FavoriteFolderContentPage {
+        val data = fetchFolderData(fid, page)
+        return withContext(Dispatchers.Default) {
+            FavoriteFolderContentPage(
+                items = mapContentItems(data, "$fid:$page"),
+                hasMore = data.optBoolean("has_more"),
+                totalCount = data.optInt("total"),
+                hasInvalid = data.optBoolean("has_invalid")
+            )
+        }
+    }
+
+    suspend fun fetchFolderPreviews(fid: Long): List<FavoriteFolderPreview> {
+        val data = fetchFolderData(fid, page = 1)
+        return withContext(Dispatchers.Default) { mapFolderPreviews(data) }
+    }
+
+    private suspend fun fetchFolderData(fid: Long, page: Int): JSONObject {
         check(fid > 0L) { "收藏夹不存在" }
         check(page > 0) { "分页参数无效" }
         val account = authStore.session
@@ -154,31 +248,21 @@ class FavoriteRepository @Inject constructor(
                 "media_id" to fid.toString(),
                 "pn" to page.toString()
             ),
-            profile = account.appProfile
+            profile = account.appProfile,
+            cancelWithCaller = true
         )
-        return withContext(Dispatchers.Default) {
-            val data = json.getJSONObject("data")
-            FavoriteFolderContentPage(
-                items = mapContentItems(
-                    data = data,
-                    pageKey = "$fid:$page"
-                ),
-                hasMore = data.optBoolean("has_more"),
-                totalCount = data.optInt("total"),
-                hasInvalid = data.optBoolean("has_invalid")
-            )
-        }
+        return json.getJSONObject("data")
     }
 
     private fun mapFolder(item: JSONObject?): FavoriteFolder? {
         item ?: return null
-        val fid = item.optLong("fid")
+        val fid = item.optLong("fid").takeIf { it > 0L } ?: return null
         val title = item.optString("title").blankToNull() ?: return null
         return FavoriteFolder(
             fid = fid,
             title = title,
-            cover = item.optString("cover").blankToNull().httpsImageUrlOrNull(),
-            attrDesc = item.optString("attr_desc").cleanAttrDesc(),
+            cover = item.favoriteCover(),
+            isPublic = item.folderVisibility(),
             mediaCount = item.optInt("media_count"),
             createdAtSec = item.optLong("ctime"),
             isTop = item.optBoolean("is_top")
@@ -205,29 +289,31 @@ class FavoriteRepository @Inject constructor(
         item ?: return null
         val oid = item.optLong("oid")
         val otype = item.optInt("otype")
-        val title = item.optString("title").blankToNull()
-            ?: item.optString("intro").blankToNull()
-            ?: return null
+        val title = item.favoriteTitle() ?: return null
+        val cover = item.favoriteCover()
         val upper = item.optJSONObject("upper")
+        val ownerName = upper?.optString("name").blankToNull()
+        val invalid = item.optBoolean("is_invalid")
         val cntInfo = item.optJSONObject("cnt_info")
         return FavoriteContentItem(
-            key = "$otype:$oid:$pageKey:$index",
+            key = if (oid > 0) "$otype:$oid" else "$otype:$oid:$pageKey:$index",
             oid = oid,
             otype = otype,
             title = title,
-            cover = item.optString("cover").blankToNull().httpsImageUrlOrNull(),
-            ownerName = upper?.optString("name").blankToNull(),
+            cover = cover,
+            ownerName = ownerName,
             viewText = cntInfo?.optString("view_text_1").blankToNull(),
             danmakuText = item.optString("right_text").blankToNull(),
             playbackDesc = item.optString("playback_desc").blankToNull(),
             typeDesc = item.optString("otype_desc").blankToNull(),
-            isInvalid = item.optBoolean("is_invalid"),
-            target = buildTarget(
+            isInvalid = invalid,
+            target = if (invalid) null else buildTarget(
                 item = item,
                 oid = oid,
                 otype = otype,
                 title = title,
-                ownerName = upper?.optString("name").blankToNull(),
+                cover = cover,
+                ownerName = ownerName,
                 ownerMid = upper?.optLong("mid")?.takeIf { it > 0L }
             )
         )
@@ -238,10 +324,16 @@ class FavoriteRepository @Inject constructor(
         oid: Long,
         otype: Int,
         title: String,
+        cover: String?,
         ownerName: String?,
         ownerMid: Long?
     ): FavoriteContentTarget? {
-        if (item.optBoolean("is_invalid")) return null
+        fun source() = VideoTargetTool.favorite().copy(
+            titleHint = title,
+            ownerNameHint = ownerName,
+            ownerMidHint = ownerMid,
+            coverHint = cover
+        )
         return when (otype) {
             TYPE_UGC -> {
                 val aid = oid.takeIf { it > 0L } ?: return null
@@ -251,12 +343,7 @@ class FavoriteRepository @Inject constructor(
                     VideoTarget.Ugc(
                         aid = aid,
                         cid = cid,
-                        src = VideoTargetTool.favorite().copy(
-                            titleHint = title,
-                            ownerNameHint = ownerName,
-                            ownerMidHint = ownerMid,
-                            coverHint = item.optString("cover").blankToNull().httpsImageUrlOrNull()
-                        )
+                        src = source()
                     )
                 )
             }
@@ -271,12 +358,7 @@ class FavoriteRepository @Inject constructor(
                         aid = aid,
                         seasonId = seasonId,
                         subType = ogv?.optInt("type_id")?.takeIf { it > 0 },
-                        src = VideoTargetTool.favorite().copy(
-                            titleHint = title,
-                            ownerNameHint = ownerName,
-                            ownerMidHint = ownerMid,
-                            coverHint = item.optString("cover").blankToNull().httpsImageUrlOrNull()
-                        )
+                        src = source()
                     )
                 )
             }
@@ -291,13 +373,6 @@ class FavoriteRepository @Inject constructor(
     }
 
     private fun String?.blankToNull(): String? = this?.takeIf { it.isNotBlank() }
-
-    private fun String?.cleanAttrDesc(): String? {
-        return this?.trim()
-            ?.trim('·')
-            ?.trim()
-            .blankToNull()
-    }
 
     private companion object {
         const val MY_FAV_ENDPOINT = "/x/v3/fav/tab/my_fav"

@@ -398,6 +398,7 @@ fun AppNavHost(
                 onLogin = openLogin
             )
             favoriteScreen(
+                navController = rootNavController,
                 onBack = { rootNavController.popBackStack() },
                 onOpenContent = { target ->
                     when (target) {

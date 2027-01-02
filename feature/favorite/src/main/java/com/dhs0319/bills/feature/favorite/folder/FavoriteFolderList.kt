@@ -9,10 +9,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
@@ -33,33 +31,24 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dhs0319.bills.core.designsystem.icon.MirroredSymbols
 import com.dhs0319.bills.core.designsystem.component.BiliAsyncImage
-import com.dhs0319.bills.core.designsystem.component.SkeletonBlock
 import com.dhs0319.bills.core.designsystem.component.rememberHorizontalVideoCardColumnCount
-import com.dhs0319.bills.core.model.FavoriteContentItem
+import com.dhs0319.bills.core.favorite.FAVORITE_FOLDER_PREVIEW_COUNT
+import com.dhs0319.bills.core.favorite.FavoriteFolderPreview
 import com.dhs0319.bills.core.model.FavoriteFolder
-import com.dhs0319.bills.feature.favorite.FAVORITE_FOLDER_PREVIEW_COUNT
+import kotlinx.coroutines.flow.collectLatest
 
 @Composable
 fun FavoriteFolderList(
     folders: List<FavoriteFolder>,
-    previews: Map<Long, List<FavoriteContentItem>>,
+    previews: Map<Long, List<FavoriteFolderPreview>>,
     previewGeneration: Int,
     isActive: Boolean,
     gridState: LazyStaggeredGridState,
     onOpenFolder: (FavoriteFolder) -> Unit,
-    onLoadPreview: (Long) -> Unit,
+    onLoadPreview: suspend (Long, Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val columns = rememberHorizontalVideoCardColumnCount()
-    LaunchedEffect(gridState, previewGeneration, isActive) {
-        if (!isActive) return@LaunchedEffect
-        snapshotFlow {
-            gridState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? Long }
-        }.collect { folderIds ->
-            folderIds.forEach(onLoadPreview)
-        }
-    }
-
     LazyVerticalStaggeredGrid(
         columns = StaggeredGridCells.Fixed(columns),
         state = gridState,
@@ -73,9 +62,20 @@ fun FavoriteFolderList(
             key = { it.fid },
             contentType = { "folder" }
         ) { folder ->
+            val preview = previews[folder.fid]
+            if (isActive && folder.mediaCount > 0 && preview == null) {
+                LaunchedEffect(gridState, previewGeneration, folder.fid) {
+                    snapshotFlow {
+                        gridState.layoutInfo.visibleItemsInfo.any { it.key == folder.fid }
+                    }.collectLatest { visible ->
+                        if (visible) onLoadPreview(folder.fid, previewGeneration)
+                    }
+                }
+            }
             FavoriteFolderCard(
                 folder = folder,
-                previewItems = previews[folder.fid],
+                previewItems = preview.orEmpty(),
+                reserveTitleSpace = columns > 1,
                 onClick = { onOpenFolder(folder) }
             )
         }
@@ -85,7 +85,8 @@ fun FavoriteFolderList(
 @Composable
 private fun FavoriteFolderCard(
     folder: FavoriteFolder,
-    previewItems: List<FavoriteContentItem>?,
+    previewItems: List<FavoriteFolderPreview>,
+    reserveTitleSpace: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -138,8 +139,8 @@ private fun FavoriteFolderCard(
 
             FavoriteFolderPreviews(
                 items = if (folder.mediaCount > 0) previewItems else emptyList(),
-                fallbackCover = folder.cover.takeIf { folder.mediaCount > 0 },
-                showTitles = folder.mediaCount > 0
+                fallbackCover = folder.cover,
+                showTitles = folder.mediaCount > 0 || reserveTitleSpace
             )
         }
     }
@@ -147,16 +148,16 @@ private fun FavoriteFolderCard(
 
 @Composable
 private fun FavoriteFolderPreviews(
-    items: List<FavoriteContentItem>?,
-    fallbackCover: String? = null,
-    showTitles: Boolean = true
+    items: List<FavoriteFolderPreview>,
+    fallbackCover: String?,
+    showTitles: Boolean
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         repeat(FAVORITE_FOLDER_PREVIEW_COUNT) { index ->
-            val item = items?.getOrNull(index)
+            val item = items.getOrNull(index)
             val cover = item?.cover ?: fallbackCover.takeIf { index == 0 }
             Column(
                 modifier = Modifier.weight(1f),
@@ -178,82 +179,15 @@ private fun FavoriteFolderPreviews(
                     }
                 }
                 if (showTitles) {
-                    if (items == null) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            SkeletonBlock(
-                                modifier = Modifier
-                                    .fillMaxWidth(0.9f)
-                                    .height(12.dp),
-                                shape = MaterialTheme.shapes.extraSmall
-                            )
-                            SkeletonBlock(
-                                modifier = Modifier
-                                    .fillMaxWidth(0.65f)
-                                    .height(12.dp),
-                                shape = MaterialTheme.shapes.extraSmall
-                            )
-                        }
-                    } else {
-                        Text(
-                            text = item?.title.orEmpty(),
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            minLines = 2,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun FavoriteFolderListSkeleton(modifier: Modifier = Modifier) {
-    val columns = rememberHorizontalVideoCardColumnCount()
-    LazyVerticalStaggeredGrid(
-        columns = StaggeredGridCells.Fixed(columns),
-        modifier = modifier.fillMaxSize(),
-        contentPadding = FolderListPadding,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalItemSpacing = 8.dp,
-        userScrollEnabled = false
-    ) {
-        items(count = 4 * columns, contentType = { "folder_loading" }) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                )
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(FolderCardPadding),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        SkeletonBlock(
-                            modifier = Modifier
-                                .fillMaxWidth(0.4f)
-                                .height(24.dp),
-                            shape = MaterialTheme.shapes.extraSmall
-                        )
-                        SkeletonBlock(
-                            modifier = Modifier
-                                .width(56.dp)
-                                .height(14.dp),
-                            shape = MaterialTheme.shapes.extraSmall
-                        )
-                    }
-                    FavoriteFolderPreviews(items = null)
+                    Text(
+                        text = item?.title.orEmpty(),
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        minLines = 2,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

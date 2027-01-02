@@ -11,7 +11,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -157,7 +156,6 @@ import com.dhs0319.bills.core.model.VideoStat
 import com.dhs0319.bills.core.playback.WatchLaterQueueState
 import com.dhs0319.bills.feature.comment.CommentPanel
 import com.dhs0319.bills.core.video.formatVideoSeconds
-import com.dhs0319.bills.core.video.VideoFavoriteFolder
 import com.dhs0319.bills.core.video.WebVideoDetails
 import com.dhs0319.bills.feature.video.action.VideoActionUiState
 import kotlinx.coroutines.Job
@@ -204,8 +202,7 @@ internal fun VideoDetailPage(
     viewer: Long,
     isLoggedIn: () -> Boolean,
     onSubmitCoins: (Int, () -> Unit) -> Unit,
-    onLoadFavoriteFolders: ((List<VideoFavoriteFolder>) -> Unit) -> Unit,
-    onSaveFavoriteFolders: (Set<Long>, Set<Long>, () -> Unit) -> Unit,
+    onOpenFavoritePicker: () -> Unit,
     onOpenEpisode: (VideoTarget) -> Unit,
     onSwitchPage: (Long) -> Unit,
     onSeekTo: (Long) -> Unit,
@@ -268,10 +265,6 @@ internal fun VideoDetailPage(
     var tabScrollJob by remember(aidKey) { mutableStateOf<Job?>(null) }
     var coinSheetVisible by remember(aidKey) { mutableStateOf(false) }
     var selectedCoinAmount by remember(aidKey) { mutableStateOf(1) }
-    var favoriteSheetVisible by remember(aidKey) { mutableStateOf(false) }
-    var favoriteFolders by remember(aidKey) { mutableStateOf(emptyList<VideoFavoriteFolder>()) }
-    var originalFavoriteFolderIds by remember(aidKey) { mutableStateOf(emptySet<Long>()) }
-    var selectedFavoriteFolderIds by remember(aidKey) { mutableStateOf(emptySet<Long>()) }
     var shareUrl by remember(aidKey) { mutableStateOf<String?>(null) }
     var unfollowMid by remember(aidKey) { mutableStateOf<Long?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -333,23 +326,7 @@ internal fun VideoDetailPage(
                     coinSheetVisible = true
                 }
             },
-            onOpenFavoritePicker = {
-                if (
-                    actionState.initialized &&
-                    actionState.aid > 0L &&
-                    !actionState.favoriteLoading &&
-                    !actionState.favoriteSaving
-                ) {
-                    onLoadFavoriteFolders { folders ->
-                        val selectedIds = folders.filter(VideoFavoriteFolder::selected)
-                            .mapTo(linkedSetOf(), VideoFavoriteFolder::id)
-                        favoriteFolders = folders
-                        originalFavoriteFolderIds = selectedIds
-                        selectedFavoriteFolderIds = selectedIds
-                        favoriteSheetVisible = true
-                    }
-                }
-            },
+            onOpenFavoritePicker = onOpenFavoritePicker,
             onOpenShare = {
                 shareUrl = detail?.let { buildVideoShareUrl(ids) }
                 if (shareUrl == null) context.showAppToast("视频链接无效")
@@ -505,30 +482,6 @@ internal fun VideoDetailPage(
             }
         }
         paneOverlay?.invoke()
-    }
-
-    if (favoriteSheetVisible) {
-        FavoriteFolderSheet(
-            folders = favoriteFolders,
-            selectedFolderIds = selectedFavoriteFolderIds,
-            saving = actionState.favoriteSaving,
-            onSelectFolder = { folderId, selected ->
-                selectedFavoriteFolderIds = if (selected) {
-                    selectedFavoriteFolderIds + folderId
-                } else {
-                    selectedFavoriteFolderIds - folderId
-                }
-            },
-            onDismiss = { favoriteSheetVisible = false },
-            onConfirm = {
-                onSaveFavoriteFolders(
-                    originalFavoriteFolderIds,
-                    selectedFavoriteFolderIds
-                ) {
-                    favoriteSheetVisible = false
-                }
-            }
-        )
     }
 
     if (coinSheetVisible) {
@@ -1590,133 +1543,6 @@ private fun CoinAmountOption(
                 text = "枚硬币",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable
-private fun FavoriteFolderSheet(
-    folders: List<VideoFavoriteFolder>,
-    selectedFolderIds: Set<Long>,
-    saving: Boolean,
-    onSelectFolder: (Long, Boolean) -> Unit,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    ModalBottomSheet(
-        onDismissRequest = {
-            if (!saving) onDismiss()
-        },
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-        ) {
-            Text(
-                text = "选择收藏夹",
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
-                style = MaterialTheme.typography.titleLarge
-            )
-
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 88.dp, max = 420.dp),
-                contentPadding = PaddingValues(vertical = 4.dp)
-            ) {
-                items(
-                    items = folders,
-                    key = { it.id }
-                ) { folder ->
-                    val selected = folder.id in selectedFolderIds
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(
-                                enabled = !saving,
-                                interactionSource = null,
-                                indication = null
-                            ) { onSelectFolder(folder.id, !selected) }
-                            .padding(horizontal = 24.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = folder.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${folder.mediaCount} 个内容",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        FavoriteSelectionIndicator(selected = selected)
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onDismiss,
-                    enabled = !saving,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("取消")
-                }
-                Button(
-                    onClick = onConfirm,
-                    enabled = !saving,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("完成")
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FavoriteSelectionIndicator(selected: Boolean) {
-    Box(
-        modifier = Modifier
-            .size(26.dp)
-            .then(
-                if (selected) {
-                    Modifier.background(
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = CircleShape
-                    )
-                } else {
-                    Modifier.border(
-                        width = 2.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        shape = CircleShape
-                    )
-                }
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        if (selected) {
-            Icon(
-                imageVector = MaterialSymbols.OutlinedFilled.Check,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.onPrimary
             )
         }
     }

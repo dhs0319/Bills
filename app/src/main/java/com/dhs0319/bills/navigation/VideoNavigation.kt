@@ -32,6 +32,8 @@ import com.dhs0319.bills.core.model.VideoSrc
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.model.VideoTargetTool
 import com.dhs0319.bills.core.navigation.LocalPageStack
+import com.dhs0319.bills.feature.favorite.navigation.consumeCreatedFavoriteFolder
+import com.dhs0319.bills.feature.favorite.navigation.navigateToCreateFavoriteFolder
 import com.dhs0319.bills.feature.video.VideoScreen
 import com.dhs0319.bills.feature.video.VideoPageViewModel
 import com.dhs0319.bills.feature.video.VideoViewModel
@@ -101,6 +103,9 @@ fun NavGraphBuilder.videoScreen(
         val page: VideoPageViewModel = viewModel(viewModelStoreOwner = entry)
         val routeTarget = remember(entry) { entry.toVideoTarget() }
         ObserveActiveVideoEntry(entry, navController, playbackHostViewModel.currentTarget) { hasVideo ->
+            entry.consumeCreatedFavoriteFolder { id, title ->
+                page.onFavoriteFolderCreated(id, title, videoViewModel::loadFavoriteFolders)
+            }
             val ownsSession = playbackHostViewModel.videoSessionEntryId == entry.id
             val resumePlayback = entry.savedStateHandle.get<Boolean>(VIDEO_RESUME_PLAYBACK_KEY)
             if (ownsSession && hasVideo) {
@@ -140,6 +145,12 @@ fun NavGraphBuilder.videoScreen(
                 if (entry.lifecycle.currentState == Lifecycle.State.RESUMED) {
                     entry.savedStateHandle[VIDEO_RESUME_PLAYBACK_KEY] = videoViewModel.pause(page)
                     onSearchTag(tag)
+                }
+            },
+            onCreateFavoriteFolder = {
+                if (entry.lifecycle.currentState == Lifecycle.State.RESUMED) {
+                    entry.savedStateHandle[VIDEO_RESUME_PLAYBACK_KEY] = videoViewModel.pause(page)
+                    navController.navigateToCreateFavoriteFolder()
                 }
             },
             onOpenDownloadCache = onOpenDownloadCache,

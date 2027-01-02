@@ -6,16 +6,23 @@ import androidx.lifecycle.viewModelScope
 import com.dhs0319.bills.core.auth.AuthRepository
 import com.dhs0319.bills.core.auth.accountScope
 import com.dhs0319.bills.core.common.log.Logger
+import com.dhs0319.bills.core.favorite.FavoriteFolderInfo
 import com.dhs0319.bills.core.favorite.FavoriteRepository
 import com.dhs0319.bills.core.model.FavoriteContentItem
+import com.dhs0319.bills.core.model.FavoriteFolderContentPage
+import com.dhs0319.bills.feature.favorite.FavoritePages
 import com.dhs0319.bills.feature.favorite.navigation.FAVORITE_FOLDER_COUNT_ARG
 import com.dhs0319.bills.feature.favorite.navigation.FAVORITE_FOLDER_CREATED_AT_ARG
+import com.dhs0319.bills.feature.favorite.navigation.FAVORITE_FOLDER_FID_ARG
+import com.dhs0319.bills.feature.favorite.navigation.FAVORITE_FOLDER_PUBLIC_ARG
 import com.dhs0319.bills.feature.favorite.navigation.FAVORITE_FOLDER_TITLE_ARG
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,18 +31,32 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 @HiltViewModel
-class FavoriteFolderDetailViewModel @Inject constructor(
-    private val repo: FavoriteRepository,
-    authRepo: AuthRepository,
-    savedStateHandle: SavedStateHandle
+class FavoriteFolderDetailViewModel internal constructor(
+    private val savedStateHandle: SavedStateHandle,
+    sessions: Flow<Long>,
+    mid: Long,
+    private val fetchPage: suspend (Long, Int) -> FavoriteFolderContentPage,
+    private val fetchInfo: suspend (Long) -> FavoriteFolderInfo,
+    private val remove: suspend (FavoriteContentItem, Long) -> Unit,
+    private val delete: suspend (Long, Long) -> Unit
 ) : ViewModel() {
-    private val fid = savedStateHandle.get<Long>(FID_ARG) ?: 0L
+    @Inject constructor(
+        repo: FavoriteRepository,
+        authRepo: AuthRepository,
+        savedStateHandle: SavedStateHandle
+    ) : this(
+        savedStateHandle, authRepo.sessionMids, authRepo.currentMidFlow.value,
+        repo::fetchFavoriteFolderContents, repo::fetchFolderInfo, repo::removeFromFavoriteFolder, repo::deleteFolder
+    )
+
+    private val fid = savedStateHandle.get<Long>(FAVORITE_FOLDER_FID_ARG) ?: 0L
 
     private val _uiState = MutableStateFlow(
         FavoriteFolderDetailUiState(
             title = savedStateHandle.get<String>(FAVORITE_FOLDER_TITLE_ARG)
                 ?.takeIf { it.isNotBlank() } ?: "收藏夹",
             totalCount = savedStateHandle.get<Int>(FAVORITE_FOLDER_COUNT_ARG) ?: 0,
+            isPublic = savedStateHandle.get<String>(FAVORITE_FOLDER_PUBLIC_ARG)?.toBooleanStrictOrNull(),
             createdAtSec = savedStateHandle.get<Long>(FAVORITE_FOLDER_CREATED_AT_ARG) ?: 0L,
             isLoading = true
         )
@@ -43,17 +64,20 @@ class FavoriteFolderDetailViewModel @Inject constructor(
     val uiState: StateFlow<FavoriteFolderDetailUiState> = _uiState.asStateFlow()
 
     private var loadJob: Job? = null
-    private val deletingItems = mutableSetOf<Pair<Int, Long>>()
-    private val removedItems = mutableSetOf<Pair<Int, Long>>()
+    private var infoJob: Job? = null
+    private var prefetchedInfo: FavoriteFolderInfo? = null
+    private val deletingItems = mutableSetOf<String>()
+    private val pages = FavoritePages()
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
     private val ownerMid = savedStateHandle.get<Long>("ownerMid")
-        ?: authRepo.currentMidFlow.value.also { savedStateHandle["ownerMid"] = it }
-    private val work = viewModelScope.accountScope(authRepo.sessionMids, ownerMid) {
+        ?: mid.also { savedStateHandle["ownerMid"] = it }
+    private val work = viewModelScope.accountScope(sessions, ownerMid) {
         _uiState.value = FavoriteFolderDetailUiState(invalidated = true)
         _actionMessage.value = null
-        removedItems.clear()
+        prefetchedInfo = null
+        pages.clear()
         deletingItems.clear()
     }
 
@@ -64,6 +88,7 @@ class FavoriteFolderDetailViewModel @Inject constructor(
     private fun loadInitial() {
         if (fid > 0L) {
             loadPage(reset = true, refreshing = false)
+            if (_uiState.value.isPublic == null) ensureFolderInfo()
         } else {
             _uiState.update {
                 it.copy(
@@ -74,8 +99,78 @@ class FavoriteFolderDetailViewModel @Inject constructor(
         }
     }
 
+    fun ensureFolderInfo() {
+        if (!work.isActive || fid <= 0L || _uiState.value.isDefault != null || infoJob?.isActive == true) return
+        infoJob = work.launch {
+            try {
+                val info = fetchInfo(fid)
+                ensureActive()
+                prefetchedInfo = info
+                updateInfo(info)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ensureActive()
+                Logger.e(TAG, e) { "读取收藏夹信息失败" }
+            }
+        }
+    }
+
+    // 菜单与首次编辑共用一次请求，资料只交接一次，重新进入编辑页时重新读取。
+    internal suspend fun infoForEdit(id: Long): FavoriteFolderInfo {
+        check(id == fid && fid > 0L) { "收藏夹信息不匹配" }
+        infoJob?.join()
+        check(work.isActive && !_uiState.value.deleted) { "收藏夹已失效" }
+        prefetchedInfo?.let {
+            prefetchedInfo = null
+            return it
+        }
+        val info = fetchInfo(fid)
+        currentCoroutineContext().ensureActive()
+        check(work.isActive) { "账号已切换" }
+        updateInfo(info)
+        return info
+    }
+
+    private fun updateInfo(info: FavoriteFolderInfo) {
+        savedStateHandle[FAVORITE_FOLDER_TITLE_ARG] = info.title
+        savedStateHandle[FAVORITE_FOLDER_PUBLIC_ARG] = info.isPublic.toString()
+        _uiState.update { it.copy(title = info.title, isPublic = info.isPublic, isDefault = info.isDefault) }
+    }
+
+    fun deleteFolder() {
+        val state = _uiState.value
+        if (!work.isActive || state.isDefault != false || state.deleting || state.deleted) return
+        _uiState.update { it.copy(deleting = true) }
+        work.launch {
+            try {
+                delete(fid, ownerMid)
+                ensureActive()
+                loadJob?.cancel()
+                _uiState.update { it.copy(deleting = false, deleted = true) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ensureActive()
+                _uiState.update { it.copy(deleting = false) }
+                _actionMessage.value = e.message?.takeIf(String::isNotBlank) ?: "删除收藏夹失败"
+            }
+        }
+    }
+
+    fun onFolderEdited(info: FavoriteFolderInfo) {
+        if (!work.isActive) return
+        infoJob?.cancel()
+        prefetchedInfo = null
+        updateInfo(info)
+        _actionMessage.value = "收藏夹已更新"
+    }
+
     fun refresh() {
-        removedItems.clear()
+        infoJob?.cancel()
+        prefetchedInfo = null
+        if (_uiState.value.isPublic == null) ensureFolderInfo()
+        pages.beginRefresh()
         loadJob?.cancel()
         loadPage(reset = true, refreshing = true)
     }
@@ -86,20 +181,16 @@ class FavoriteFolderDetailViewModel @Inject constructor(
     }
 
     fun removeItem(item: FavoriteContentItem) {
-        val identity = item.otype to item.oid
-        if (!work.isActive || item.oid <= 0L || !deletingItems.add(identity)) return
+        if (!work.isActive || item.oid <= 0L || !deletingItems.add(item.key)) return
         work.launch {
             try {
-                repo.removeFromFavoriteFolder(item, fid)
+                remove(item, fid)
                 ensureActive()
-                removedItems.add(identity)
-                val removedCount = _uiState.value.items.count {
-                    it.otype == item.otype && it.oid == item.oid
-                }
+                val removed = pages.remove(item.key)
                 _uiState.update { state ->
                     state.copy(
-                        items = withoutRemovedItems(state.items),
-                        totalCount = (state.totalCount - removedCount).coerceAtLeast(0)
+                        items = pages.snapshot,
+                        totalCount = if (removed) (state.totalCount - 1).coerceAtLeast(0) else state.totalCount
                     )
                 }
             } catch (e: CancellationException) {
@@ -109,18 +200,13 @@ class FavoriteFolderDetailViewModel @Inject constructor(
                 Logger.e(TAG, e) { "取消收藏失败 fid=$fid" }
                 _actionMessage.value = e.message?.takeIf(String::isNotBlank) ?: "取消收藏失败"
             } finally {
-                deletingItems.remove(identity)
+                deletingItems.remove(item.key)
             }
         }
     }
 
     fun consumeActionMessage() {
         _actionMessage.value = null
-    }
-
-    private fun withoutRemovedItems(items: List<FavoriteContentItem>): List<FavoriteContentItem> {
-        if (removedItems.isEmpty()) return items
-        return items.filterNot { (it.otype to it.oid) in removedItems }
     }
 
     private fun loadPage(
@@ -140,21 +226,21 @@ class FavoriteFolderDetailViewModel @Inject constructor(
                 )
             }
             runCatching {
-                repo.fetchFavoriteFolderContents(fid = fid, page = reqPage)
+                fetchPage(fid, reqPage)
             }.onSuccess { page ->
                 ensureActive()
-                val added = withoutRemovedItems(page.items)
+                val added = pages.accept(page.items, reset)
                 _uiState.update {
                     it.copy(
-                        items = if (reset) added else it.items + added,
+                        items = pages.snapshot,
                         page = reqPage,
-                        totalCount = if (removedItems.isEmpty()) {
-                            page.totalCount
-                        } else {
+                        totalCount = if (pages.hasRemovals) {
                             minOf(page.totalCount, it.totalCount)
+                        } else {
+                            page.totalCount
                         },
                         hasInvalid = page.hasInvalid,
-                        hasMore = page.hasMore,
+                        hasMore = page.hasMore && added,
                         isLoading = false,
                         isRefreshing = false,
                         isLoadingMore = false,
@@ -181,6 +267,5 @@ class FavoriteFolderDetailViewModel @Inject constructor(
 
     private companion object {
         const val TAG = "FavoriteFolderDetailVm"
-        const val FID_ARG = "fid"
     }
 }

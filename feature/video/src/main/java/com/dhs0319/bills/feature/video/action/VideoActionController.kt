@@ -5,6 +5,7 @@ import com.dhs0319.bills.core.model.VideoDetail
 import com.dhs0319.bills.core.video.VideoActionRepository
 import com.dhs0319.bills.core.video.VideoFavoriteFolder
 import com.dhs0319.bills.core.video.WebVideoDetails
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +48,7 @@ internal class VideoActionController(
 ) {
     private val mutableState = MutableStateFlow(VideoActionUiState())
     private var teamJob: Job? = null
+    private var favoriteLoadJob: Job? = null
     val state: StateFlow<VideoActionUiState> = mutableState
 
     fun sync(aid: Long, detail: VideoDetail?, detailLoading: Boolean) {
@@ -55,6 +57,7 @@ internal class VideoActionController(
         if (current.aid == aid && (current.initialized || !detailLoaded)) return
 
         teamJob?.cancel()
+        if (current.aid != aid) favoriteLoadJob?.cancel()
         val viewer = repository.currentMid()
         val pending = if (detailLoaded) detail.webTeamMids(viewer) else emptyList()
         val followingByMid = buildMap {
@@ -223,21 +226,18 @@ internal class VideoActionController(
         val current = mutableState.value
         val aid = current.aid
         if (aid <= 0L || current.favoriteLoading || current.favoriteSaving) return
+        val viewer = repository.currentMid()
         mutableState.update { it.copy(favoriteLoading = true, message = null) }
-        scope.launch {
+        favoriteLoadJob = scope.launch {
             runCatching { repository.fetchFavoriteFolders(aid) }
                 .onSuccess { folders ->
-                    updateForAid(aid) {
-                        it.copy(
-                            favoriteLoading = false,
-                            message = if (folders.isEmpty()) "暂无可用收藏夹" else null
-                        )
-                    }
-                    if (folders.isNotEmpty() && mutableState.value.aid == aid) {
+                    updateForAid(aid) { it.copy(favoriteLoading = false) }
+                    if (mutableState.value.aid == aid && repository.currentMid() == viewer) {
                         onLoaded(folders)
                     }
                 }
                 .onFailure { error ->
+                    if (error is CancellationException) throw error
                     updateForAid(aid) {
                         it.copy(
                             favoriteLoading = false,
@@ -249,24 +249,33 @@ internal class VideoActionController(
     }
 
     fun saveFavoriteFolders(
+        aid: Long,
+        viewer: Long,
         originalFolderIds: Set<Long>,
         selectedFolderIds: Set<Long>,
         onSuccess: () -> Unit
     ) {
         val current = mutableState.value
-        val aid = current.aid
-        if (aid <= 0L || current.favoriteSaving) return
-        val addIds = selectedFolderIds - originalFolderIds
-        val removeIds = originalFolderIds - selectedFolderIds
-        if (addIds.isEmpty() && removeIds.isEmpty()) {
+        if (aid <= 0L || aid != current.aid || current.favoriteSaving) return
+        if (viewer != repository.currentMid()) {
+            mutableState.update { it.copy(message = "账号已切换，请重新打开收藏夹") }
+            return
+        }
+        if (selectedFolderIds == originalFolderIds) {
             onSuccess()
             return
         }
+        val addIds = selectedFolderIds - originalFolderIds
+        val removeIds = originalFolderIds - selectedFolderIds
 
         mutableState.update { it.copy(favoriteSaving = true, message = null) }
         scope.launch {
             runCatching { repository.updateFavorites(aid, addIds, removeIds) }
                 .onSuccess {
+                    if (viewer != repository.currentMid()) {
+                        updateForAid(aid) { it.copy(favoriteSaving = false) }
+                        return@launch
+                    }
                     updateForAid(aid) { state ->
                         val nextFavorited = selectedFolderIds.isNotEmpty()
                         val countDelta = when {
@@ -284,6 +293,7 @@ internal class VideoActionController(
                     if (mutableState.value.aid == aid) onSuccess()
                 }
                 .onFailure { error ->
+                    if (error is CancellationException) throw error
                     updateForAid(aid) {
                         it.copy(
                             favoriteSaving = false,
