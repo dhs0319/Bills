@@ -34,6 +34,7 @@ fun PlayerSettingsDialog(
     onDismiss: () -> Unit,
     supportingText: String? = null,
     actions: (@Composable RowScope.() -> Unit)? = null,
+    headerAction: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -85,6 +86,7 @@ fun PlayerSettingsDialog(
                                 color = colors.onSurfaceVariant
                             )
                         }
+                        headerAction?.invoke()
                         IconButton(onClick = onDismiss) {
                             Icon(MaterialSymbols.OutlinedFilled.Close, contentDescription = "关闭$title")
                         }

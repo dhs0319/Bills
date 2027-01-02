@@ -75,6 +75,19 @@ class AccountProfileCacheTest {
     }
 
     @Test
+    fun nonDisplayChangesKeepSnapshotWhileAvatarUpdatesRefreshIt() = runTest {
+        cache.load { mapOf(user.mid to AccountProfile(user)) }
+        val snapshot = cache.profiles.value
+        val updated = user.copy(level = 6, coins = 25.0, sign = "新签名")
+        cache.save(updated)
+        assertSame(snapshot, cache.profiles.value)
+        cache.add(user.mid, updated)
+        assertSame(snapshot, cache.profiles.value)
+        cache.save(updated.copy(avatar = "new-avatar"))
+        assertEquals(AccountProfile(user.name, "new-avatar"), cache.profiles.value?.get(user.mid))
+    }
+
+    @Test
     fun loginImportSwitchAndRemovalUpdateOnlySavedProfiles() = runTest {
         cache.add(user.mid)
         assertNull(cache.profiles.value)

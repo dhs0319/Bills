@@ -116,10 +116,8 @@ import com.dhs0319.bills.feature.dynamic.navigation.dynamicDetailScreen
 import com.dhs0319.bills.feature.dynamic.navigation.navigateToDynamicDetail
 import com.dhs0319.bills.feature.auth.navigation.ACCOUNT_ROUTE
 import com.dhs0319.bills.feature.auth.navigation.LOGIN_ROUTE
-import com.dhs0319.bills.feature.auth.navigation.SMS_LOGIN_ROUTE
 import com.dhs0319.bills.feature.auth.navigation.accountScreen
 import com.dhs0319.bills.feature.auth.navigation.loginScreen
-import com.dhs0319.bills.feature.auth.navigation.smsLoginScreen
 import com.dhs0319.bills.feature.download.navigation.downloadScreen
 import com.dhs0319.bills.feature.download.navigation.navigateToDownload
 import com.dhs0319.bills.feature.favorite.navigation.favoriteScreen
@@ -186,7 +184,7 @@ fun AppNavHost(
     val userViewModel: UserViewModel = hiltViewModel()
     val userState = userViewModel.uiState.collectAsStateWithLifecycle()
     val openLogin: () -> Unit = {
-        rootNavController.navigate(SMS_LOGIN_ROUTE) { launchSingleTop = true }
+        rootNavController.navigate(LOGIN_ROUTE) { launchSingleTop = true }
     }
     val openConversation: (ImSessionItem) -> Unit = openConversation@{ item ->
         val talkerId = item.talkerId ?: return@openConversation
@@ -224,17 +222,6 @@ fun AppNavHost(
                     latestMessageIsAutoReply = pending.getBoolean("autoReply")
                 )
             )
-        }
-    }
-    val switchLoginMethod: (String, String) -> Unit = { fromRoute, toRoute ->
-        val pending = rootNavController.currentBackStackEntry?.savedStateHandle
-            ?.get<Bundle>(PENDING_CONVERSATION_KEY)
-        rootNavController.navigate(toRoute) {
-            popUpTo(fromRoute) { inclusive = true }
-        }
-        if (pending != null) {
-            rootNavController.currentBackStackEntry?.savedStateHandle
-                ?.set(PENDING_CONVERSATION_KEY, pending)
         }
     }
     val roundSafePadding = roundScreenSafePadding(themeConfig.roundScreenSafePaddingScale)
@@ -375,23 +362,12 @@ fun AppNavHost(
 
             loginScreen(
                 onLoginSuccess = completeLogin,
-                onBack = { rootNavController.popBackStack() },
-                onSwitchToSms = {
-                    switchLoginMethod(LOGIN_ROUTE, SMS_LOGIN_ROUTE)
-                }
-            )
-
-            smsLoginScreen(
-                onLoginSuccess = completeLogin,
-                onBack = { rootNavController.popBackStack() },
-                onSwitchToQr = {
-                    switchLoginMethod(SMS_LOGIN_ROUTE, LOGIN_ROUTE)
-                }
+                onBack = { rootNavController.popBackStack() }
             )
 
             accountScreen(
                 onBack = { rootNavController.popBackStack() },
-                onAddAccount = { rootNavController.navigate(SMS_LOGIN_ROUTE) },
+                onAddAccount = openLogin,
                 onSwitched = { rootNavController.popBackStack() }
             )
 
@@ -422,6 +398,7 @@ fun AppNavHost(
                 onLogin = openLogin
             )
             favoriteScreen(
+                navController = rootNavController,
                 onBack = { rootNavController.popBackStack() },
                 onOpenContent = { target ->
                     when (target) {
@@ -522,7 +499,7 @@ fun AppNavHost(
         val showExpiredDialog by remember(userState, pages) {
             derivedStateOf {
                 userState.value.showAccountExpiredDialog && when (pages.current?.destination?.route) {
-                    LOGIN_ROUTE, SMS_LOGIN_ROUTE, null -> false
+                    LOGIN_ROUTE, null -> false
                     else -> true
                 }
             }

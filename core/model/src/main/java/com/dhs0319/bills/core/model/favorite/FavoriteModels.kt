@@ -12,7 +12,7 @@ data class FavoriteFolder(
     val fid: Long,
     val title: String,
     val cover: String?,
-    val attrDesc: String?,
+    val isPublic: Boolean?,
     val mediaCount: Int,
     val createdAtSec: Long,
     val isTop: Boolean

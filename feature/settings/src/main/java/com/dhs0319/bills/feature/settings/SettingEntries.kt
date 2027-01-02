@@ -8,6 +8,7 @@ import com.dhs0319.bills.feature.settings.navigation.INTERACTION_ROUTE
 import com.dhs0319.bills.feature.settings.navigation.OTHER_SETTINGS_ROUTE
 import com.dhs0319.bills.feature.settings.navigation.PERFORMANCE_ROUTE
 import com.dhs0319.bills.feature.settings.navigation.PRIVACY_ROUTE
+import com.dhs0319.bills.feature.settings.navigation.SPONSOR_BLOCK_ROUTE
 
 data class SettingEntry(val title: String, val subtitle: String, val route: String)
 
@@ -29,6 +30,7 @@ val performanceEntries = listOf(
 )
 
 val otherEntries = listOf(
+    SettingEntry("空降助手", "跳过广告、赞助和片头片尾，设置片段规则与进度条颜色", SPONSOR_BLOCK_ROUTE),
     SettingEntry("使用系统 DNS", "重启后生效，关闭后使用 HTTPDNS", OTHER_SETTINGS_ROUTE),
 )
 

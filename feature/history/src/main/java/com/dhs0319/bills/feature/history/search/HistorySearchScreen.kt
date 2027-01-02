@@ -1,7 +1,6 @@
 package com.dhs0319.bills.feature.history.search
 
-import android.content.res.Configuration
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -40,9 +39,13 @@ import com.dhs0319.bills.core.designsystem.component.ProvideSharedLiveBadgeAnima
 import com.dhs0319.bills.core.designsystem.component.SearchCapsuleField
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
 import com.dhs0319.bills.core.designsystem.component.pageBackgroundTopBarColors
+import com.dhs0319.bills.core.designsystem.component.rememberHorizontalVideoCardColumnCount
 import com.dhs0319.bills.core.designsystem.icon.MirroredSymbols
 import com.dhs0319.bills.core.model.HistoryTarget
+import com.dhs0319.bills.feature.history.component.HistoryGridPadding
+import com.dhs0319.bills.feature.history.component.HistoryGridSpacing
 import com.dhs0319.bills.feature.history.component.HistoryItemCard
+import com.dhs0319.bills.feature.history.component.historyCardWidth
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,13 +55,8 @@ fun HistorySearchScreen(
     viewModel: HistorySearchViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val configuration = LocalConfiguration.current
-    val isTablet = configuration.smallestScreenWidthDp >= 600
-    val columns = if (isTablet || configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
-        2
-    } else {
-        1
-    }
+    val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
+    val columns = rememberHorizontalVideoCardColumnCount()
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
@@ -127,7 +125,7 @@ fun HistorySearchScreen(
             )
         }
     ) { padding ->
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
@@ -160,6 +158,7 @@ fun HistorySearchScreen(
                 }
 
                 else -> key(state.query) {
+                    val cardWidth = historyCardWidth(maxWidth, columns)
                     ProvideSharedLiveBadgeAnimation {
                         AdaptiveMediaGrid(
                             items = state.items,
@@ -169,6 +168,8 @@ fun HistorySearchScreen(
                             onLoadMore = viewModel::loadMore,
                             modifier = Modifier.fillMaxSize(),
                             columns = columns,
+                            horizontalSpacing = HistoryGridSpacing,
+                            contentPadding = HistoryGridPadding,
                             loadMoreEnabled = state.canLoadMore && state.errorMessage == null,
                             prefetchScreens = 1,
                             loadMoreError = state.errorMessage?.takeIf { state.errorOnLoadMore },
@@ -188,6 +189,8 @@ fun HistorySearchScreen(
                         ) { item ->
                             HistoryItemCard(
                                 item = item,
+                                cardWidth = cardWidth,
+                                isTablet = isTablet,
                                 onClick = { onOpenHistoryTarget(item.target) }
                             )
                         }

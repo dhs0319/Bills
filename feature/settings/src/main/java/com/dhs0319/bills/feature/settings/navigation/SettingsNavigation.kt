@@ -14,6 +14,7 @@ import com.dhs0319.bills.feature.settings.errorlog.ErrorLogScreen
 import com.dhs0319.bills.feature.settings.feed.FeedSettingsScreen
 import com.dhs0319.bills.feature.settings.interaction.InteractionSettingsScreen
 import com.dhs0319.bills.feature.settings.other.OtherSettingsScreen
+import com.dhs0319.bills.feature.settings.other.SponsorBlockScreen
 import com.dhs0319.bills.feature.settings.performance.PerformanceSettingsScreen
 import com.dhs0319.bills.feature.settings.privacy.PrivacySettingsScreen
 
@@ -21,6 +22,7 @@ const val SETTINGS_ROUTE = "settings"
 const val APPEARANCE_ROUTE = "settings/appearance"
 const val PERFORMANCE_ROUTE = "settings/performance"
 const val OTHER_SETTINGS_ROUTE = "settings/other"
+const val SPONSOR_BLOCK_ROUTE = "settings/other/sponsor_block"
 const val PRIVACY_ROUTE = "settings/privacy"
 const val FEED_SETTINGS_ROUTE = "settings/feed"
 const val AUDIO_VIDEO_ROUTE = "settings/audio_video"
@@ -39,6 +41,7 @@ fun NavGraphBuilder.settingsScreen(
             onNavigateToAppearance = { navController.navigate(APPEARANCE_ROUTE) },
             onNavigateToPerformance = { navController.navigate(PERFORMANCE_ROUTE) },
             onNavigateToOther = { navController.navigate(OTHER_SETTINGS_ROUTE) },
+            onNavigateToSponsorBlock = { navController.navigate(SPONSOR_BLOCK_ROUTE) },
             onNavigateToFeed = { navController.navigate(FEED_SETTINGS_ROUTE) },
             onNavigateToAudioVideo = { navController.navigate(AUDIO_VIDEO_ROUTE) },
             onNavigateToDanmaku = { navController.navigate(DANMAKU_SETTINGS_ROUTE) },
@@ -57,7 +60,14 @@ fun NavGraphBuilder.settingsScreen(
     }
 
     billsPage(OTHER_SETTINGS_ROUTE) {
-        OtherSettingsScreen(onBack = { navController.popBackStack() })
+        OtherSettingsScreen(
+            onBack = { navController.popBackStack() },
+            onNavigateToSponsorBlock = { navController.navigate(SPONSOR_BLOCK_ROUTE) }
+        )
+    }
+
+    billsPage(SPONSOR_BLOCK_ROUTE) {
+        SponsorBlockScreen(onBack = { navController.popBackStack() })
     }
 
     billsPage(AUDIO_VIDEO_ROUTE) {

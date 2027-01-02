@@ -1,251 +1,250 @@
 package com.dhs0319.bills.feature.auth.sms
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.outlinedfilled.Arrow_drop_down
-import com.dhs0319.bills.core.designsystem.icon.MirroredSymbols
-import com.dhs0319.bills.core.designsystem.component.CollapsingTopBarScaffold
+import com.composables.icons.materialsymbols.outlinedfilled.Dialpad
+import com.dhs0319.bills.core.model.CountryCode
 import com.dhs0319.bills.core.model.SmsLoginState
+import com.dhs0319.bills.feature.auth.login.LoginCountdown
+import com.dhs0319.bills.feature.auth.login.secondsLeft
 
-@OptIn(ExperimentalMaterial3Api::class)
+@Stable
+internal class SmsInput(phone: MutableState<String>, code: MutableState<String>) {
+    var phone by phone
+    var code by code
+}
+
 @Composable
-fun SmsLoginScreen(
-    viewModel: SmsLoginViewModel = hiltViewModel(),
-    onLoginSuccess: () -> Unit = {},
-    onBack: () -> Unit = {},
-    onSwitchToQr: () -> Unit = {}
+internal fun rememberSmsInput(countryCode: Int): SmsInput {
+    val phone = rememberSaveable { mutableStateOf("") }
+    val code = rememberSaveable(countryCode) { mutableStateOf("") }
+    return remember(phone, code) { SmsInput(phone, code) }
+}
+
+@Composable
+internal fun SmsLoginContent(
+    viewModel: SmsLoginViewModel,
+    state: SmsLoginState,
+    input: SmsInput,
+    countryCode: Int
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    val countryList by viewModel.countryList.collectAsStateWithLifecycle()
-    val selectedCountry by viewModel.selectedCountry.collectAsStateWithLifecycle()
-    val loadingCountries by viewModel.loadingCountries.collectAsStateWithLifecycle()
-
-    var phone by rememberSaveable { mutableStateOf("") }
-    var smsCode by rememberSaveable { mutableStateOf("") }
-    var countryDropdownExpanded by remember { mutableStateOf(false) }
-
-    val logging = state is SmsLoginState.Logging
-    val editable = !logging && state !is SmsLoginState.SendingSms && state !is SmsLoginState.Success
-
-    fun leave() {
-        viewModel.resetState()
-        onBack()
-    }
-
-    BackHandler(enabled = logging || state is SmsLoginState.SendingSms) { leave() }
-
-    LaunchedEffect(state) {
-        if (state is SmsLoginState.Success) {
-            onLoginSuccess()
-        }
-    }
-
-    // 极验弹窗
-    val geetestState = state
-    if (geetestState is SmsLoginState.NeedGeetest) key(geetestState) {
-        GeetestDialog(
-            gt = geetestState.gt,
-            challenge = geetestState.challenge,
-            onResult = { result ->
-                viewModel.onGeetestResult(result, geetestState)
+    var showCountries by remember { mutableStateOf(false) }
+    if (showCountries) {
+        val countries by viewModel.countryList.collectAsStateWithLifecycle()
+        val loading by viewModel.loadingCountries.collectAsStateWithLifecycle()
+        CountryPicker(
+            countries = countries,
+            loading = loading,
+            onRetry = viewModel::fetchCountryCodes,
+            onSelect = {
+                viewModel.selectCountry(it)
+                showCountries = false
             },
-            onDismiss = {
-                if (viewModel.state.value === geetestState) viewModel.resetState()
-            }
+            onDismiss = { showCountries = false }
         )
     }
-
-    CollapsingTopBarScaffold(
-        topBar = { scrollBehavior ->
-            TopAppBar(
-                title = { Text("手机号登录") },
-                navigationIcon = {
-                    IconButton(onClick = { leave() }) {
-                        Icon(MirroredSymbols.ArrowBack, contentDescription = "返回")
-                    }
-                },
-                scrollBehavior = scrollBehavior
-            )
+    SmsLoginForm(
+        input = input,
+        state = state,
+        countryCode = countryCode,
+        onCountryClick = {
+            showCountries = true
+            viewModel.fetchCountryCodes()
+        },
+        onPhoneChanged = viewModel::resetState,
+        onLogin = viewModel::login,
+        sendCode = { phone ->
+            val timer by viewModel.resendTimer.collectAsStateWithLifecycle()
+            SendCodeButton(phone, countryCode, state, timer, viewModel::sendSms)
         }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Spacer(modifier = Modifier.height(32.dp))
+    )
+}
 
-            Box {
-                OutlinedTextField(
-                    value = phone,
-                    onValueChange = { value ->
-                        val digits = value.filter { it.isDigit() }
-                        if (phone != digits) {
-                            phone = digits
-                            smsCode = ""
-                            viewModel.resetState()
-                        }
-                    },
-                    enabled = editable,
-                    label = { Text("手机号") },
-                    shape = MaterialTheme.shapes.medium,
-                    prefix = {
-                        Row(
-                            modifier = Modifier.clickable(enabled = editable) {
-                                countryDropdownExpanded = true
-                                viewModel.fetchCountryCodes()
-                            },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "+${selectedCountry.countryCode}",
-                                style = MaterialTheme.typography.bodyLarge
-                            )
-                            Icon(
-                                MaterialSymbols.OutlinedFilled.Arrow_drop_down,
-                                contentDescription = "选择国家码",
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    modifier = Modifier.fillMaxWidth()
-                )
+@Composable
+internal fun SmsLoginForm(
+    input: SmsInput,
+    state: SmsLoginState,
+    countryCode: Int,
+    onCountryClick: () -> Unit,
+    onPhoneChanged: () -> Unit,
+    onLogin: (String, String) -> Unit,
+    sendCode: @Composable (String) -> Unit
+) {
+    val focus = LocalFocusManager.current
+    val codeFocus = remember { FocusRequester() }
+    val fontSize = MaterialTheme.typography.bodyLarge.fontSize
+    val showDialpad = with(LocalDensity.current) { fontSize.toDp() <= 20.dp }
+    val logging = state is SmsLoginState.Logging
+    val editable = !state.isBusy()
+    val canLogin = input.code.length == 6 && state.canSubmitCode()
+    fun submit() {
+        if (canLogin) {
+            focus.clearFocus()
+            onLogin(input.phone, input.code)
+        }
+    }
 
-                DropdownMenu(
-                    expanded = countryDropdownExpanded,
-                    onDismissRequest = { countryDropdownExpanded = false }
+    val colors = MaterialTheme.colorScheme
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        unfocusedBorderColor = colors.outlineVariant,
+        focusedContainerColor = colors.surfaceContainerLow,
+        unfocusedContainerColor = colors.surfaceContainerLow
+    )
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        OutlinedTextField(
+            value = input.phone,
+            onValueChange = { value ->
+                val digits = value.filter(Char::isDigit)
+                if (input.phone != digits) {
+                    input.phone = digits
+                    input.code = ""
+                    onPhoneChanged()
+                }
+            },
+            enabled = editable,
+            placeholder = { Text("手机号") },
+            leadingIcon = {
+                Row(
+                    modifier = Modifier
+                        .clickable(enabled = editable) {
+                            focus.clearFocus()
+                            onCountryClick()
+                        }
+                        .heightIn(min = 48.dp)
+                        .padding(start = 16.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (loadingCountries) {
-                        DropdownMenuItem(
-                            text = { Text("加载中...") },
-                            onClick = {},
-                            enabled = false
-                        )
-                    } else {
-                        countryList.forEach { country ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text("+${country.countryCode} ${country.cname}")
-                                },
-                                onClick = {
-                                    if (country.countryCode != selectedCountry.countryCode) smsCode = ""
-                                    viewModel.selectCountry(country)
-                                    countryDropdownExpanded = false
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = smsCode,
-                    enabled = editable,
-                    onValueChange = { smsCode = it.filter { c -> c.isDigit() }.take(6) },
-                    label = { Text("验证码") },
-                    shape = MaterialTheme.shapes.medium,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f)
-                )
-
-                Spacer(modifier = Modifier.width(12.dp))
-
-                SendCodeButton(viewModel, phone, selectedCountry.countryCode, state)
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Button(
-                onClick = { viewModel.login(phone, code = smsCode) },
-                enabled = smsCode.length == 6 && state.canSubmitCode(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-            ) {
-                if (logging) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
+                    Text("+$countryCode", style = MaterialTheme.typography.bodyLarge)
+                    Icon(
+                        MaterialSymbols.OutlinedFilled.Arrow_drop_down,
+                        contentDescription = "选择国家码",
+                        modifier = Modifier.size(20.dp)
                     )
-                } else {
-                    Text("登录")
+                    VerticalDivider(Modifier.height(20.dp))
                 }
-            }
-
-            // 错误提示
-            val errorState = state
-            if (errorState is SmsLoginState.Error) {
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    text = errorState.msg,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodyMedium
+            },
+            colors = fieldColors,
+            shape = MaterialTheme.shapes.large,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next),
+            keyboardActions = KeyboardActions(onNext = { codeFocus.requestFocus() }),
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = input.code,
+            onValueChange = { input.code = it.filter(Char::isDigit).take(6) },
+            enabled = editable,
+            placeholder = { Text("验证码") },
+            leadingIcon = if (showDialpad) {
+                { Icon(MaterialSymbols.OutlinedFilled.Dialpad, contentDescription = null) }
+            } else null,
+            trailingIcon = { sendCode(input.phone) },
+            colors = fieldColors,
+            shape = MaterialTheme.shapes.large,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { if (canLogin) submit() else focus.clearFocus() }),
+            modifier = Modifier.fillMaxWidth().focusRequester(codeFocus)
+        )
+        if (state is SmsLoginState.Error) {
+            Text(state.msg, color = colors.error, style = MaterialTheme.typography.bodyMedium)
+        }
+        Button(
+            onClick = { submit() },
+            enabled = canLogin,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+        ) {
+            if (logging) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp,
+                    color = colors.onSurfaceVariant
                 )
+                Spacer(Modifier.width(8.dp))
             }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Text(
-                text = "手机号仅用于请求 B站官方接口获取鉴权信息，所有数据均保存于本地设备。请务必通过 GitHub 渠道下载本应用。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            TextButton(onClick = {
-                viewModel.resetState()
-                onSwitchToQr()
-            }, enabled = !logging) {
-                Text("扫码登录")
-            }
+            Text(if (logging) "登录中…" else "登录", style = MaterialTheme.typography.titleMedium)
         }
     }
 }
 
 @Composable
-private fun SendCodeButton(viewModel: SmsLoginViewModel, phone: String, cid: Int, state: SmsLoginState) {
-    val countdown by viewModel.countdown.collectAsStateWithLifecycle()
-    Button(
-        onClick = { viewModel.sendSms(phone) },
-        enabled = canSendSms(phone, cid, state, countdown),
-        modifier = Modifier.height(56.dp)
+internal fun SendCodeButton(
+    phone: String,
+    countryCode: Int,
+    state: SmsLoginState,
+    timer: LoginCountdown?,
+    onSend: (String) -> Unit
+) {
+    val countdown = timer?.secondsLeft() ?: 0L
+    TextButton(
+        onClick = { onSend(phone) },
+        enabled = canSendSms(phone, countryCode, state, countdown),
+        modifier = Modifier.padding(end = 4.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp)
     ) {
         Text(
             when {
-                state is SmsLoginState.SendingSms -> "发送中..."
+                state is SmsLoginState.SendingSms -> "发送中…"
                 countdown > 0 -> "${countdown}s"
                 state.canSubmitCode() -> "重新发送"
                 else -> "获取验证码"
             }
         )
     }
+}
+
+@Composable
+internal fun CountryPicker(
+    countries: List<CountryCode>,
+    loading: Boolean,
+    onRetry: () -> Unit,
+    onSelect: (CountryCode) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择国家或地区") },
+        text = {
+            when {
+                loading -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(28.dp))
+                }
+                countries.isEmpty() -> TextButton(onClick = onRetry) { Text("加载失败，点击重试") }
+                else -> LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                    items(countries, key = { "${it.countryCode}-${it.cname}" }) { country ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { onSelect(country) }
+                                .heightIn(min = 48.dp).padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(country.cname, modifier = Modifier.weight(1f))
+                            Text("+${country.countryCode}", color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
 }

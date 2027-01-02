@@ -17,7 +17,6 @@ internal fun FavoriteContentGrid(
     columns: Int,
     modifier: Modifier = Modifier,
     gridState: LazyStaggeredGridState = rememberLazyStaggeredGridState(),
-    userScrollEnabled: Boolean = true,
     content: LazyStaggeredGridScope.() -> Unit
 ) {
     LazyVerticalStaggeredGrid(
@@ -32,10 +31,9 @@ internal fun FavoriteContentGrid(
         ),
         horizontalArrangement = Arrangement.spacedBy(GRID_SPACING),
         verticalItemSpacing = GRID_SPACING,
-        userScrollEnabled = userScrollEnabled,
         content = content
     )
 }
 
-private val GRID_INSET = 6.dp
-private val GRID_SPACING = 6.dp
+internal val GRID_INSET = 6.dp
+internal val GRID_SPACING = 6.dp

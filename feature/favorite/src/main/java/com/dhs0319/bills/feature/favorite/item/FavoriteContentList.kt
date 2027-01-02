@@ -39,13 +39,14 @@ import com.composables.icons.materialsymbols.outlined.Subtitles
 import com.composables.icons.materialsymbols.outlinedfilled.More_vert
 import com.dhs0319.bills.core.common.compactCount
 import com.dhs0319.bills.core.designsystem.component.HorizontalVideoCard
-import com.dhs0319.bills.core.designsystem.component.HorizontalVideoCardSkeleton
+import com.dhs0319.bills.core.designsystem.component.ListEndIndicator
+import com.dhs0319.bills.core.designsystem.component.LoadMoreIndicator
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
 import com.dhs0319.bills.core.designsystem.component.UploaderBadge
 import com.dhs0319.bills.core.designsystem.component.rememberHorizontalVideoCardColumnCount
 import com.dhs0319.bills.core.model.FavoriteContentItem
 import com.dhs0319.bills.core.model.FavoriteContentTarget
-import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 
 @Composable
 fun FavoriteContentList(
@@ -66,33 +67,19 @@ fun FavoriteContentList(
     val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
     val columns = rememberHorizontalVideoCardColumnCount()
     val headerItemCount = if (header != null) 1 else 0
-    val loadMoreEnabled by rememberUpdatedState(canLoadMore && !errorOnLoadMore)
-    val contentItemCount by rememberUpdatedState(items.size)
-    val expectedItemCount by rememberUpdatedState(
-        headerItemCount + items.size +
-            (if (isLoadingMore) LOAD_MORE_SKELETON_COUNT * columns else 0) +
-            (if (errorMessage != null && errorOnLoadMore) 1 else 0)
-    )
-    val currentOnLoadMore by rememberUpdatedState(onLoadMore)
-
-    LaunchedEffect(gridState, columns, headerItemCount) {
-        snapshotFlow {
-            if (!loadMoreEnabled || contentItemCount == 0) {
-                null
-            } else {
+    if (canLoadMore && !errorOnLoadMore && items.isNotEmpty()) {
+        val currentOnLoadMore by rememberUpdatedState(onLoadMore)
+        val count = items.size
+        LaunchedEffect(gridState, count, columns, headerItemCount) {
+            val threshold = headerItemCount + (count - LOAD_MORE_TRIGGER_OFFSET * columns).coerceAtLeast(0)
+            // 等待当前页完成测量，每批只触发一次预取。
+            snapshotFlow {
                 val layout = gridState.layoutInfo
-                val last = layout.visibleItemsInfo.maxOfOrNull { it.index } ?: -1
-                // Ignore stale measurements and emit once per eligible content count.
-                contentItemCount.takeIf {
-                    layout.totalItemsCount == expectedItemCount &&
-                        last - headerItemCount >= it - LOAD_MORE_TRIGGER_OFFSET * columns
-                }
-            }
+                layout.totalItemsCount == headerItemCount + count &&
+                    (layout.visibleItemsInfo.lastOrNull()?.index ?: -1) >= threshold
+            }.first { it }
+            currentOnLoadMore()
         }
-            .filterNotNull()
-            .collect {
-                currentOnLoadMore()
-            }
     }
 
     FavoriteContentGrid(
@@ -126,12 +113,12 @@ fun FavoriteContentList(
         }
 
         if (isLoadingMore) {
-            items(
-                count = LOAD_MORE_SKELETON_COUNT * columns,
-                key = { index -> "favorite_content_loading_$index" },
-                contentType = { "loading" }
+            item(
+                key = "favorite_content_loading_more",
+                contentType = "loading_more",
+                span = StaggeredGridItemSpan.FullLine
             ) {
-                HorizontalVideoCardSkeleton(isTablet = isTablet)
+                LoadMoreIndicator()
             }
         }
 
@@ -156,17 +143,7 @@ fun FavoriteContentList(
                 contentType = "end",
                 span = StaggeredGridItemSpan.FullLine
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "没有更多啦~",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                ListEndIndicator()
             }
         }
     }
@@ -333,5 +310,4 @@ private fun FavoriteContentMoreMenu(onRemoveContent: () -> Unit) {
     }
 }
 
-private const val LOAD_MORE_SKELETON_COUNT = 2
 private const val LOAD_MORE_TRIGGER_OFFSET = 3

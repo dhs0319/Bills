@@ -51,6 +51,7 @@ import com.dhs0319.bills.feature.settings.navigation.INTERACTION_ROUTE
 import com.dhs0319.bills.feature.settings.navigation.OTHER_SETTINGS_ROUTE
 import com.dhs0319.bills.feature.settings.navigation.PERFORMANCE_ROUTE
 import com.dhs0319.bills.feature.settings.navigation.PRIVACY_ROUTE
+import com.dhs0319.bills.feature.settings.navigation.SPONSOR_BLOCK_ROUTE
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,6 +60,7 @@ fun SettingsScreen(
     onNavigateToAppearance: () -> Unit,
     onNavigateToPerformance: () -> Unit,
     onNavigateToOther: () -> Unit,
+    onNavigateToSponsorBlock: () -> Unit,
     onNavigateToFeed: () -> Unit,
     onNavigateToAudioVideo: () -> Unit,
     onNavigateToDanmaku: () -> Unit,
@@ -75,6 +77,7 @@ fun SettingsScreen(
         APPEARANCE_ROUTE to onNavigateToAppearance,
         PERFORMANCE_ROUTE to onNavigateToPerformance,
         OTHER_SETTINGS_ROUTE to onNavigateToOther,
+        SPONSOR_BLOCK_ROUTE to onNavigateToSponsorBlock,
         FEED_SETTINGS_ROUTE to onNavigateToFeed,
         AUDIO_VIDEO_ROUTE to onNavigateToAudioVideo,
         DANMAKU_SETTINGS_ROUTE to onNavigateToDanmaku,
@@ -131,7 +134,7 @@ fun SettingsScreen(
             SettingsHomeItem(
                 icon = MaterialSymbols.OutlinedFilled.Tune,
                 title = "其他设置",
-                subtitle = "网络和其他选项",
+                subtitle = "空降助手和网络选项",
                 onClick = onNavigateToOther
             ),
             SettingsHomeItem(

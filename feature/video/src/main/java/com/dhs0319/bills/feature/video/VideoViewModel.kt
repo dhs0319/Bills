@@ -29,6 +29,7 @@ import com.dhs0319.bills.feature.video.action.VideoActionController
 import com.dhs0319.bills.feature.video.action.VideoActionUiState
 import com.dhs0319.bills.core.video.VideoActionRepository
 import com.dhs0319.bills.core.video.VideoDetailRepository
+import com.dhs0319.bills.core.video.VideoFavoriteFolder
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -59,6 +60,10 @@ class VideoViewModel @Inject constructor(
     val player: StateFlow<Player?> = playbackController.player
     val videoState: StateFlow<VideoPlaybackState> = playbackController.videoState
     val playbackProgress: StateFlow<PlaybackProgress> = playbackController.playbackProgress
+    internal val segmentMarkers = playbackController.segmentMarkers
+    internal val skipPrompt = playbackController.skipPrompt
+    internal val activateSegmentPrompt = playbackController::activateSegmentPrompt
+    internal val dismissSegmentPrompt = playbackController::dismissSegmentPrompt
     val downloadSpeedBytesPerSecond: StateFlow<Long> = playbackController.downloadSpeedBytesPerSecond
     val sleepTimerState = playbackController.sleepTimerState
     val settingsState = playerSettings.state
@@ -211,7 +216,7 @@ class VideoViewModel @Inject constructor(
         videoActions.submitCoins(amount, onSuccess)
     }
 
-    fun loadFavoriteFolders(onLoaded: (List<com.dhs0319.bills.core.video.VideoFavoriteFolder>) -> Unit) {
+    fun loadFavoriteFolders(onLoaded: (List<VideoFavoriteFolder>) -> Unit) {
         videoActions.loadFavoriteFolders(onLoaded)
     }
 
@@ -238,11 +243,13 @@ class VideoViewModel @Inject constructor(
     }
 
     fun saveFavoriteFolders(
+        aid: Long,
+        viewer: Long,
         originalFolderIds: Set<Long>,
         selectedFolderIds: Set<Long>,
         onSuccess: () -> Unit
     ) {
-        videoActions.saveFavoriteFolders(originalFolderIds, selectedFolderIds, onSuccess)
+        videoActions.saveFavoriteFolders(aid, viewer, originalFolderIds, selectedFolderIds, onSuccess)
     }
 
     fun consumeActionMessage() {

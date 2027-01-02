@@ -6,16 +6,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,7 +43,6 @@ fun rememberHorizontalVideoCardColumnCount(): Int {
     return if (isTablet || configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) 2 else 1
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HorizontalVideoCard(
     title: String,
@@ -83,7 +81,6 @@ fun HorizontalVideoCard(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HorizontalVideoCard(
     title: AnnotatedString,
@@ -103,13 +100,13 @@ fun HorizontalVideoCard(
     coverCrossfade: Boolean? = null,
     metadata: @Composable (cardWidth: Dp) -> Unit
 ) {
-    val cardContent: @Composable () -> Unit = {
-        if (cardWidth != null) {
+    val cardContent: @Composable ColumnScope.() -> Unit = {
+        WithHorizontalCardWidth(cardWidth) { width, _ ->
             HorizontalVideoCardContent(
                 title = title,
                 coverUrl = coverUrl,
                 durationText = durationText,
-                cardWidth = cardWidth,
+                cardWidth = width,
                 isTablet = isTablet,
                 coverSize = coverSize,
                 coverPlaceholder = coverPlaceholder,
@@ -121,25 +118,6 @@ fun HorizontalVideoCard(
                 coverCrossfade = coverCrossfade,
                 metadata = metadata
             )
-        } else {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                HorizontalVideoCardContent(
-                    title = title,
-                    coverUrl = coverUrl,
-                    durationText = durationText,
-                    cardWidth = maxWidth,
-                    isTablet = isTablet,
-                    coverSize = coverSize,
-                    coverPlaceholder = coverPlaceholder,
-                    coverOverlay = coverOverlay,
-                    coverBottomContent = coverBottomContent,
-                    titleInlineContent = titleInlineContent,
-                    compact = compact,
-                    alignCoverToContent = alignCoverToContent,
-                    coverCrossfade = coverCrossfade,
-                    metadata = metadata
-                )
-            }
         }
     }
 
@@ -154,15 +132,30 @@ fun HorizontalVideoCard(
             modifier = cardModifier,
             shape = cardShape,
             colors = cardColors,
-            content = { cardContent() }
+            content = cardContent
         )
     } else {
         Card(
             modifier = cardModifier,
             shape = cardShape,
             colors = cardColors,
-            content = { cardContent() }
+            content = cardContent
         )
+    }
+}
+
+@Composable
+private inline fun WithHorizontalCardWidth(
+    cardWidth: Dp?,
+    modifier: Modifier = Modifier,
+    crossinline content: @Composable (Dp, Modifier) -> Unit
+) {
+    if (cardWidth != null) {
+        content(cardWidth, modifier)
+    } else {
+        BoxWithConstraints(modifier.fillMaxWidth()) {
+            content(maxWidth, Modifier)
+        }
     }
 }
 
@@ -186,15 +179,17 @@ private fun HorizontalVideoCardContent(
     val alignCover = compact && alignCoverToContent && coverSize == null
     val smallTitle = MaterialTheme.typography.titleSmall
     val titleStyle = when {
-        alignCover -> smallTitle.copy(
-            fontSize = smallTitle.fontSize * (13f / 14f),
-            lineHeight = smallTitle.lineHeight * 0.9f
-        )
+        alignCover -> remember(smallTitle) {
+            smallTitle.copy(
+                fontSize = smallTitle.fontSize * (13f / 14f),
+                lineHeight = smallTitle.lineHeight * 0.9f
+            )
+        }
         isTablet || compact -> smallTitle
         else -> MaterialTheme.typography.titleMedium
     }
     val coverWidth = coverSize?.width ?: horizontalVideoCoverWidth(cardWidth, isTablet, compact, alignCover)
-    val coverHeight = coverSize?.height ?: coverWidth / horizontalVideoCoverAspectRatio(isTablet, compact, alignCover)
+    val coverHeight = coverSize?.height ?: coverWidth / horizontalVideoCoverAspectRatio(compact, alignCover)
     val rowModifier = Modifier.fillMaxWidth().padding(HorizontalVideoCardPadding)
     val cover: @Composable (Modifier) -> Unit = { modifier ->
         CoverImage(
@@ -262,20 +257,22 @@ private fun HorizontalVideoCardContent(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            cover(Modifier.width(coverWidth).height(coverHeight))
+            cover(Modifier.size(coverWidth, coverHeight))
             details(Modifier.weight(1f).heightIn(min = coverHeight))
         }
     }
 }
 
-/** Estimates the card height for loading lists that size their placeholders to the viewport. */
+/** 按可用高度计算首屏占位数量时，估算单张卡片的高度。 */
 fun horizontalVideoCardSkeletonHeight(
     cardWidth: Dp,
     isTablet: Boolean = false,
-    compact: Boolean = false
+    compact: Boolean = false,
+    alignCoverToContent: Boolean = false
 ): Dp {
-    val coverHeight = horizontalVideoCoverWidth(cardWidth, isTablet, compact) /
-        horizontalVideoCoverAspectRatio(isTablet, compact)
+    val alignCover = compact && alignCoverToContent
+    val coverHeight = horizontalVideoCoverWidth(cardWidth, isTablet, compact, alignCover) /
+        horizontalVideoCoverAspectRatio(compact, alignCover)
     return videoListCardSkeletonHeight(coverHeight, HorizontalVideoCardPadding)
 }
 
@@ -288,26 +285,15 @@ fun HorizontalVideoCardSkeleton(
     alignCoverToContent: Boolean = false
 ) {
     val alignCover = compact && alignCoverToContent
-    val aspectRatio = horizontalVideoCoverAspectRatio(isTablet, compact, alignCover)
-    if (cardWidth != null) {
+    WithHorizontalCardWidth(cardWidth, modifier) { width, skeletonModifier ->
         VideoListCardSkeleton(
-            modifier = modifier,
-            coverWidth = horizontalVideoCoverWidth(cardWidth, isTablet, compact, alignCover),
-            coverAspectRatio = aspectRatio,
+            modifier = skeletonModifier,
+            coverWidth = horizontalVideoCoverWidth(width, isTablet, compact, alignCover),
+            coverAspectRatio = horizontalVideoCoverAspectRatio(compact, alignCover),
             contentPadding = HorizontalVideoCardPadding,
             cardShape = MaterialTheme.shapes.medium,
             coverShape = MaterialTheme.shapes.small
         )
-    } else {
-        BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-            VideoListCardSkeleton(
-                coverWidth = horizontalVideoCoverWidth(maxWidth, isTablet, compact, alignCover),
-                coverAspectRatio = aspectRatio,
-                contentPadding = HorizontalVideoCardPadding,
-                cardShape = MaterialTheme.shapes.medium,
-                coverShape = MaterialTheme.shapes.small
-            )
-        }
     }
 }
 
@@ -315,7 +301,7 @@ private fun horizontalVideoCoverWidth(
     cardWidth: Dp,
     isTablet: Boolean,
     compact: Boolean,
-    alignCover: Boolean = false
+    alignCover: Boolean
 ): Dp {
     val available = (cardWidth - HorizontalVideoCardPadding * 2).coerceAtLeast(0.dp)
     return when {
@@ -326,6 +312,7 @@ private fun horizontalVideoCoverWidth(
     }
 }
 
-private fun horizontalVideoCoverAspectRatio(isTablet: Boolean, compact: Boolean, alignCover: Boolean = false): Float {
-    return if (alignCover || (isTablet && !compact)) 16f / 10f else 16f / 9f
+private fun horizontalVideoCoverAspectRatio(compact: Boolean, alignCover: Boolean): Float {
+    // 普通封面与卡片缩略图比例一致，避免居中裁剪时再截掉上下边缘。
+    return if (compact && !alignCover) 16f / 9f else 16f / 10f
 }

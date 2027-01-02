@@ -21,6 +21,7 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.filters.SdkSuppress
+import com.dhs0319.bills.core.model.PlaybackMarker
 import com.dhs0319.bills.core.model.PlaybackProgress
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -50,6 +51,29 @@ class PlaybackProgressBarTest {
                 )
             }
         }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 26)
+    fun coloredSegmentsCoverPlayedBufferedAndRemainingTrackInRtl() {
+        val markers = listOf(
+            PlaybackMarker(200, 1_600, 0xFFFF0000.toInt()),
+            PlaybackMarker(5_000, 5_000, 0xFF00FF00.toInt()),
+            PlaybackMarker(8_400, 12_000, 0xFF0000FF.toInt())
+        )
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Box(Modifier.width(300.dp).background(Color.Black).testTag("bar")) {
+                    PlaybackProgressBar(2000L, 10000L, 8000L, scrubState, {}, markers = markers)
+                }
+            }
+        }
+        val pixels = compose.onNodeWithTag("bar").captureToImage().toPixelMap()
+        val y = pixels.height / 2
+        assertEquals(Color.Red, pixels[pixels.width * 9 / 10, y])
+        val green = (0 until pixels.width).filter { pixels[it, y].green > 0.8f && pixels[it, y].red < 0.2f }
+        assertEquals("width=${pixels.width} green=$green", pixels.width / 2.0, green.average(), 1.0)
+        assertEquals(Color.Blue, pixels[pixels.width / 10, y])
     }
 
     @Test

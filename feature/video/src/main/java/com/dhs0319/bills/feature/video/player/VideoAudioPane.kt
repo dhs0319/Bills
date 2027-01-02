@@ -208,6 +208,7 @@ private fun AudioPanel(
                 contentAlignment = Alignment.Center
             ) {
                 if (isLandscape || !compactHeight) AudioCover(cover)
+                SegmentSkipButton(viewModel, Modifier.align(Alignment.BottomCenter))
             }
             if (state.playerError != null || state.error != null) {
                 Text(
@@ -370,6 +371,7 @@ private fun AudioProgress(viewModel: VideoViewModel, ids: ResolvedVideoIds, fall
             durationMs = duration,
             bufferedPositionMs = progress.bufferedPositionMs,
             scrubState = scrubState,
+            markers = viewModel.segmentMarkers.collectAsStateWithLifecycle().value,
             onSeek = viewModel::seekTo,
             modifier = Modifier.weight(1f)
         )

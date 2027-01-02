@@ -83,10 +83,11 @@ import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.model.WatchLaterItem
 import com.dhs0319.bills.core.model.WatchLaterPage
 import com.dhs0319.bills.core.model.WatchLaterTab
+import com.dhs0319.bills.feature.history.component.HistoryGridSpacing
 import com.dhs0319.bills.feature.history.component.LOAD_MORE_SKELETON_COUNT
 import com.dhs0319.bills.feature.history.component.formatVideoDuration
+import com.dhs0319.bills.feature.history.component.historyCardWidth
 
-private val GridSpacing = 6.dp
 private val PendingPage = WatchLaterPageState(isLoading = true)
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
@@ -169,7 +170,7 @@ fun WatchLaterScreen(
             )
 
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-                val cardWidth = (maxWidth - GridSpacing * (columns + 1)) / columns
+                val cardWidth = historyCardWidth(maxWidth, columns)
                 HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
                     val tab = WatchLaterTab.entries[page]
                     val pageKey = remember(tab, asc) { WatchLaterKey(tab, asc) }
@@ -295,8 +296,8 @@ private fun WatchLaterPage(
         modifier = Modifier.fillMaxSize(),
         state = gridState,
         columns = columns,
-        horizontalSpacing = GridSpacing,
-        contentPadding = PaddingValues(start = GridSpacing, end = GridSpacing, bottom = 88.dp),
+        horizontalSpacing = HistoryGridSpacing,
+        contentPadding = PaddingValues(start = HistoryGridSpacing, end = HistoryGridSpacing, bottom = 88.dp),
         loadMoreEnabled = pageState.canLoadMore &&
             pageState.errorMessage == null && isActivePage,
         prefetchRows = 2,
@@ -368,11 +369,11 @@ private fun WatchLaterSectionDivider(title: String) {
 
 @Composable
 private fun WatchLaterLoadingRows(columns: Int, isTablet: Boolean, cardWidth: Dp) {
-    Column(verticalArrangement = Arrangement.spacedBy(GridSpacing)) {
+    Column(verticalArrangement = Arrangement.spacedBy(HistoryGridSpacing)) {
         repeat(LOAD_MORE_SKELETON_COUNT) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(GridSpacing)
+                horizontalArrangement = Arrangement.spacedBy(HistoryGridSpacing)
             ) {
                 repeat(columns) {
                     HorizontalVideoCardSkeleton(

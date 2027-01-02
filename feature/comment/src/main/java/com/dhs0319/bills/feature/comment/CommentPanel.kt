@@ -43,6 +43,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dhs0319.bills.core.designsystem.component.CommentRowSkeleton
 import com.dhs0319.bills.core.designsystem.component.InlineOptionSelector
+import com.dhs0319.bills.core.designsystem.component.ListEndIndicator
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
 import com.dhs0319.bills.core.designsystem.component.showAppToast
 import com.dhs0319.bills.core.model.PublishedRecord
@@ -57,7 +58,6 @@ import com.dhs0319.bills.core.model.PUBLISHED_RECORD_KIND_VIDEO_DANMAKU
 import com.dhs0319.bills.core.model.SpaceRoute
 import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.model.VideoTargetTool
-import com.dhs0319.bills.feature.comment.component.CommentListFooter
 import com.dhs0319.bills.feature.comment.component.CommentLoadMoreEffect
 import com.dhs0319.bills.feature.comment.component.CommentPaneTransition
 import com.dhs0319.bills.feature.comment.component.CommentReplyRow
@@ -306,7 +306,7 @@ fun CommentPanel(
                         key = "comment_end",
                         contentType = "footer"
                     ) {
-                        CommentListFooter()
+                        ListEndIndicator()
                     }
                 }
             }

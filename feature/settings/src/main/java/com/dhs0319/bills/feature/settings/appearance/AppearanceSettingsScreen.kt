@@ -1,12 +1,10 @@
 package com.dhs0319.bills.feature.settings.appearance
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,8 +17,6 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.dhs0319.bills.feature.settings.SettingsViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.composables.icons.materialsymbols.MaterialSymbols
-import com.composables.icons.materialsymbols.outlinedfilled.Check
 import com.dhs0319.bills.core.designsystem.icon.MirroredSymbols
 import com.dhs0319.bills.core.designsystem.theme.AnimationSpeed
 import com.dhs0319.bills.core.designsystem.theme.DEFAULT_PULL_REFRESH_DISTANCE_DP
@@ -28,6 +24,7 @@ import com.dhs0319.bills.core.designsystem.theme.PresetColors
 import com.dhs0319.bills.core.designsystem.theme.ThemeMode
 import com.dhs0319.bills.core.designsystem.theme.TransitionStyle
 import com.dhs0319.bills.core.designsystem.theme.previewThemePrimaryColor
+import com.dhs0319.bills.feature.settings.components.SettingColorDialog
 import com.dhs0319.bills.feature.settings.components.SettingDropdown
 import com.dhs0319.bills.feature.settings.components.SettingSwitch
 import kotlin.math.roundToInt
@@ -139,20 +136,13 @@ fun AppearanceSettingsScreen(
     }
 
     if (colorPickerVisible && !config.useDynamicColor) {
-        AlertDialog(
-            onDismissRequest = { colorPickerVisible = false },
-            title = { Text("主题色") },
-            text = {
-                ColorPaletteGrid(
-                    selected = config.seedColor,
-                    isDark = previewIsDark,
-                    onSelect = { color ->
-                        viewModel.updateSeedColor(color)
-                        colorPickerVisible = false
-                    }
-                )
-            },
-            confirmButton = {}
+        SettingColorDialog(
+            title = "主题色",
+            colors = PresetColors,
+            selected = config.seedColor,
+            onDismiss = { colorPickerVisible = false },
+            onSelect = viewModel::updateSeedColor,
+            previewColor = { previewThemePrimaryColor(it, previewIsDark) }
         )
     }
 }
@@ -183,7 +173,7 @@ private fun ThemeColorSetting(
     isDark: Boolean,
     onClick: () -> Unit
 ) {
-    val previewColor = previewThemePrimaryColor(selected, isDark)
+    val previewColor = remember(selected, isDark) { previewThemePrimaryColor(selected, isDark) }
 
     Card {
         ListItem(
@@ -200,56 +190,6 @@ private fun ThemeColorSetting(
             },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent)
         )
-    }
-}
-
-@Composable
-private fun ColorPaletteGrid(
-    selected: Color,
-    isDark: Boolean,
-    onSelect: (Color) -> Unit
-) {
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        PresetColors.forEach { (color, _) ->
-            ColorItem(
-                color = previewThemePrimaryColor(color, isDark),
-                selected = color == selected,
-                onClick = { onSelect(color) }
-            )
-        }
-    }
-}
-
-@Composable
-private fun ColorItem(
-    color: Color,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .size(46.dp)
-            .clip(CircleShape)
-            .background(color)
-            .then(
-                if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                else Modifier
-            )
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        if (selected) {
-            Icon(
-                MaterialSymbols.OutlinedFilled.Check,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(24.dp)
-            )
-        }
     }
 }
 

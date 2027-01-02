@@ -12,8 +12,10 @@ import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.model.isSameEntry
 import com.dhs0319.bills.core.playback.VideoPlaybackRestore
 import com.dhs0319.bills.core.video.PlaybackDetailVersion
+import com.dhs0319.bills.core.video.VideoFavoriteFolder
 import com.dhs0319.bills.core.video.WebVideoDetails
 import com.dhs0319.bills.feature.video.action.VideoActionUiState
+import com.dhs0319.bills.feature.video.detail.FavoriteFolderSelection
 import com.dhs0319.bills.feature.video.detail.VideoExtras
 
 /** Passive state owned by one navigation entry. Playback and its jobs stay in the shared session. */
@@ -26,6 +28,25 @@ class VideoPageViewModel : ViewModel() {
     private var departure: VideoPageDeparture? = null
     internal var actions = VideoActionUiState()
         private set
+    internal var favoritePicker by mutableStateOf<FavoriteFolderSelection?>(null)
+
+    fun onFavoriteFolderCreated(
+        id: Long?,
+        title: String,
+        reload: ((List<VideoFavoriteFolder>) -> Unit) -> Unit
+    ) {
+        val picker = favoritePicker ?: return
+        if (id != null) {
+            picker.addCreated(VideoFavoriteFolder(id, title, mediaCount = 0, selected = false))
+            return
+        }
+        // 创建接口缺少完整 ID 时，只勾选列表中唯一新增的同名收藏夹。
+        reload { folders ->
+            if (favoritePicker === picker) {
+                picker.findCreated(title, folders)?.let(picker::addCreated)
+            }
+        }
+    }
 
     internal fun canShowPlayback(routeTarget: VideoTarget, state: VideoPlaybackState): Boolean {
         val target = state.target ?: return false

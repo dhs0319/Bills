@@ -74,6 +74,23 @@ class UserProfileTest {
     }
 
     @Test
+    fun profileRefreshUpdatesDetailsWhenNameAndAvatarStayTheSame() {
+        val user = User(42, "测试账号", "", sign = "旧签名", level = 5, coins = 42.5)
+        state = UserUiState(MineProfile(user))
+        show(ThemeMode.LIGHT)
+        compose.onNodeWithText("旧签名").assertIsDisplayed()
+        compose.onNodeWithText("硬币 42.5", substring = true).assertIsDisplayed()
+        compose.runOnIdle {
+            val updated = user.copy(sign = "新签名", level = 6, coins = 46.5, following = 17)
+            state = UserUiState(MineProfile(updated, hasStats = true))
+        }
+        compose.onNodeWithText("新签名").assertIsDisplayed()
+        compose.onNodeWithText("硬币 46.5", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Lv6", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("17").assertIsDisplayed()
+    }
+
+    @Test
     fun shortLandscapeWithLargeTextKeepsBothColumnsReachable() {
         val user = User(42, "横屏测试账号", "", following = 123)
         compose.setContent {

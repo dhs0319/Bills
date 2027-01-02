@@ -23,8 +23,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.dhs0319.bills.core.designsystem.component.StateMessageCard
 import com.dhs0319.bills.core.designsystem.component.InlineOptionSelector
+import com.dhs0319.bills.core.designsystem.component.ListEndIndicator
 import com.dhs0319.bills.core.model.CommentSort
-import com.dhs0319.bills.feature.comment.component.CommentListFooter
 import com.dhs0319.bills.feature.comment.component.CommentLoadMoreEffect
 import com.dhs0319.bills.feature.comment.component.CommentReplyAction
 import com.dhs0319.bills.feature.comment.component.CommentReplyRow
@@ -206,7 +206,7 @@ private fun CommentThreadContent(
                     key = "reply_end",
                     contentType = "footer"
                 ) {
-                    CommentListFooter()
+                    ListEndIndicator()
                 }
             }
         }

@@ -2,6 +2,7 @@ package com.dhs0319.bills.core.playback
 
 import androidx.media3.common.Player
 import com.dhs0319.bills.core.model.DanmakuSessionState
+import com.dhs0319.bills.core.model.PlaybackMarker
 import com.dhs0319.bills.core.model.PlaybackProgress
 import com.dhs0319.bills.core.model.SpacePlaylist
 import com.dhs0319.bills.core.model.StreamPlaybackTarget
@@ -25,6 +26,8 @@ interface VideoPlaybackController {
     val currentTarget: StateFlow<StreamPlaybackTarget?>
     val videoState: StateFlow<VideoPlaybackState>
     val playbackProgress: StateFlow<PlaybackProgress>
+    val segmentMarkers: StateFlow<List<PlaybackMarker>>
+    val skipPrompt: StateFlow<SegmentPrompt?>
     val downloadSpeedBytesPerSecond: StateFlow<Long>
     val danmakuState: StateFlow<DanmakuSessionState>
     val sleepTimerState: StateFlow<VideoSleepTimerState>
@@ -41,6 +44,8 @@ interface VideoPlaybackController {
     fun pause()
     fun setSleepTimer(minutes: Int, isCustom: Boolean = false)
     fun seekTo(positionMs: Long)
+    fun activateSegmentPrompt(prompt: SegmentPrompt)
+    fun dismissSegmentPrompt(prompt: SegmentPrompt)
     fun setSpeed(speed: Float)
     fun switchVideoQuality(quality: Int)
     suspend fun switchVideoToAudioOnly(): Boolean

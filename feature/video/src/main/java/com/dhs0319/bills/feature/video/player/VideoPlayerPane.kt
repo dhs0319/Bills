@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -19,16 +20,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -41,6 +48,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -87,7 +96,9 @@ import com.dhs0319.bills.core.model.DanmakuCanvasMode
 import com.dhs0319.bills.core.model.PlaybackState
 import com.dhs0319.bills.core.model.PlayerOverlayPrefs
 import com.dhs0319.bills.core.model.PlayerSettingsState
+import com.dhs0319.bills.core.model.SegmentCategory
 import com.dhs0319.bills.core.model.VideoPlaybackState
+import com.dhs0319.bills.core.playback.SegmentPrompt
 import com.dhs0319.bills.feature.video.R
 import com.dhs0319.bills.feature.video.VideoViewModel
 import com.dhs0319.bills.feature.video.formatSpeed
@@ -263,6 +274,7 @@ internal fun VideoPlayerPane(
                 player = player,
                 settingsState = settingsState,
                 isFull = isFull,
+                fitVideo = !isFull || videoResizeMode == PlayerVideoResizeMode.Fit,
                 subtitlesEnabled = subtitleState?.selectedTrackId != null,
                 showCtrl = showCtrl,
                 activeDialog = activeDialog,
@@ -586,6 +598,7 @@ private fun VideoPlayerOverlay(
     player: Player?,
     settingsState: PlayerSettingsState,
     isFull: Boolean,
+    fitVideo: Boolean,
     subtitlesEnabled: Boolean,
     showCtrl: Boolean,
     activeDialog: PlayerDialog?,
@@ -595,18 +608,15 @@ private fun VideoPlayerOverlay(
     onToggleFull: () -> Unit
 ) {
     val gestureState = remember(state.ids) { PlayerGestureState() }
+    var controlsHeight by remember { mutableIntStateOf(0) }
+    val skipPrompt by viewModel.skipPrompt.collectAsStateWithLifecycle()
     val sourceDurationMs = state.playbackSource?.durationMs
     val playRequested = state.playRequested
 
-    if (
-        showCtrl &&
-            state.isPlaying &&
-            !gestureState.scrubState.isScrubbing &&
-            gestureState.dragType == DragType.None &&
-            !gestureState.showSpeedBadge &&
-            activeDialog == null &&
-            !showPlaybackSheet
-    ) {
+    val overlayIdle = activeDialog == null && !showPlaybackSheet &&
+        !gestureState.scrubState.isScrubbing && gestureState.dragType == DragType.None && !gestureState.showSpeedBadge
+
+    if (showCtrl && state.isPlaying && overlayIdle) {
         LaunchedEffect(isFull) {
             delay(2_000)
             onShowCtrlChange(false)
@@ -635,6 +645,23 @@ private fun VideoPlayerOverlay(
             }
         )
 
+        if (overlayIdle) {
+            skipPrompt?.let { prompt ->
+                val size = player?.videoSize
+                val aspect = if (fitVideo && size != null && size.width > 0 && size.height > 0) {
+                    size.width * size.pixelWidthHeightRatio / size.height
+                } else null
+                VideoSegmentPrompt(
+                    prompt = prompt,
+                    onActivate = viewModel.activateSegmentPrompt,
+                    onDismiss = viewModel.dismissSegmentPrompt,
+                    aspect = aspect,
+                    isFull = isFull,
+                    controlsHeightPx = if (showCtrl) controlsHeight else 0
+                )
+            }
+        }
+
         if (showCtrl) {
             PlayerBottomControls(
                 isPlaying = playRequested,
@@ -642,13 +669,14 @@ private fun VideoPlayerOverlay(
                 fullscreenContentDescription = if (isFull) "还原" else "全屏",
                 onTogglePlay = viewModel::togglePlayPause,
                 onToggleFullscreen = onToggleFull,
-                modifier = Modifier.align(Alignment.BottomCenter),
+                modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { controlsHeight = it.height },
                 progress = {
                     PlayerProgressRow(
                         progressFlow = viewModel.playbackProgress,
                         fallbackDurationMs = sourceDurationMs ?: 0L,
                         gestureState = gestureState,
                         onSeek = viewModel::seekTo,
+                        markers = viewModel.segmentMarkers.collectAsStateWithLifecycle().value,
                         formatSeconds = ::formatVideoSeconds
                     )
                 },
@@ -674,6 +702,89 @@ private fun VideoPlayerOverlay(
                     )
                 }
             )
+        }
+    }
+}
+
+@Composable
+internal fun VideoSegmentPrompt(
+    prompt: SegmentPrompt,
+    onActivate: (SegmentPrompt) -> Unit,
+    onDismiss: (SegmentPrompt) -> Unit,
+    aspect: Float?,
+    isFull: Boolean,
+    controlsHeightPx: Int
+) {
+    val safeSides = if (controlsHeightPx > 0) WindowInsetsSides.Horizontal
+        else WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
+    val insets = if (isFull) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(safeSides)) else Modifier
+    Layout(
+        modifier = Modifier.fillMaxSize().then(insets),
+        content = { SegmentSkipButton(prompt, onActivate, onDismiss, Modifier) }
+    ) { children, constraints ->
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val button = children.single().measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val sideBar = if (aspect != null) ((width - height * aspect) / 2).toInt().coerceAtLeast(0) else 0
+        val bottomBar = if (aspect != null) ((height - width / aspect) / 2).toInt().coerceAtLeast(0) else 0
+        // 优先贴近视频右侧，竖版画面过窄时居中，避免黑边挤掉文案。
+        val remaining = width - button.width
+        val preferredEnd = sideBar + 32.dp.roundToPx()
+        val end = if (remaining - preferredEnd >= sideBar) preferredEnd else remaining / 2
+        val bottom = maxOf(bottomBar + 56.dp.roundToPx(), controlsHeightPx + 12.dp.roundToPx())
+        layout(width, height) {
+            button.placeRelative(width - button.width - end, (height - button.height - bottom).coerceAtLeast(0))
+        }
+    }
+}
+
+@Composable
+internal fun SegmentSkipButton(viewModel: VideoViewModel, modifier: Modifier = Modifier) {
+    val prompt = viewModel.skipPrompt.collectAsStateWithLifecycle().value ?: return
+    SegmentSkipButton(prompt, viewModel.activateSegmentPrompt, viewModel.dismissSegmentPrompt, modifier)
+}
+
+@Composable
+private fun SegmentSkipButton(
+    prompt: SegmentPrompt,
+    onActivate: (SegmentPrompt) -> Unit,
+    onDismiss: (SegmentPrompt) -> Unit,
+    modifier: Modifier
+) {
+    val category = prompt.segment.category
+    val name = if (category == SegmentCategory.Sponsor) "广告/恰饭" else category.title
+    Row(
+        modifier = modifier.heightIn(min = 48.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            modifier = Modifier.weight(1f, fill = false),
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.72f),
+            contentColor = Color.White
+        ) {
+            val skip = if (prompt.isUndo) Modifier else Modifier.clickable(role = Role.Button) { onActivate(prompt) }
+            Row(
+                modifier = skip.padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(8.dp).background(Color(prompt.color), CircleShape))
+                Text(
+                    if (prompt.isUndo) "已跳过$name" else "跳过$name",
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        TextButton(
+            onClick = { if (prompt.isUndo) onActivate(prompt) else onDismiss(prompt) },
+            modifier = Modifier.widthIn(min = 48.dp),
+            contentPadding = PaddingValues(start = 6.dp, end = 14.dp, top = 8.dp, bottom = 8.dp)
+        ) {
+            Text(if (prompt.isUndo) "撤销" else "取消", color = Color.White, maxLines = 1)
         }
     }
 }

@@ -64,6 +64,8 @@ import com.dhs0319.bills.core.model.VideoTarget
 import com.dhs0319.bills.core.video.WebVideoDetails
 import com.dhs0319.bills.core.video.formatVideoSeconds
 import com.dhs0319.bills.feature.video.action.VideoActionUiState
+import com.dhs0319.bills.feature.video.detail.FavoriteFolderSelection
+import com.dhs0319.bills.feature.video.detail.FavoriteFolderSheet
 import com.dhs0319.bills.feature.video.detail.VideoDetailLayout
 import com.dhs0319.bills.feature.video.detail.VideoDetailPage
 import com.dhs0319.bills.feature.video.player.VideoAudioPane
@@ -83,6 +85,7 @@ fun VideoScreen(
     onGoHome: () -> Unit,
     onOpenSpace: (SpaceRoute) -> Unit,
     onSearchTag: (String) -> Unit,
+    onCreateFavoriteFolder: () -> Unit,
     onOpenDownloadCache: () -> Unit,
     onStartDownload: (VideoDownloadRequest) -> Unit,
     viewModel: VideoViewModel,
@@ -305,8 +308,11 @@ fun VideoScreen(
                 viewer = viewer,
                 isLoggedIn = viewModel::isLoggedIn,
                 onSubmitCoins = viewModel::submitCoins,
-                onLoadFavoriteFolders = viewModel::loadFavoriteFolders,
-                onSaveFavoriteFolders = viewModel::saveFavoriteFolders,
+                onOpenFavoritePicker = {
+                    if (canInteract) viewModel.loadFavoriteFolders { folders ->
+                        page.favoritePicker = FavoriteFolderSelection(displayIds.aid, viewer, folders)
+                    }
+                },
                 onOpenEpisode = viewModel::switchEpisode,
                 onSwitchPage = viewModel::switchPage,
                 onSeekTo = { positionMs ->
@@ -327,6 +333,25 @@ fun VideoScreen(
                     null
                 }
             )
+        }
+    }
+
+    if (canInteract) {
+        page.favoritePicker?.let { picker ->
+            if (picker.aid != displayIds.aid || picker.viewer != viewer) {
+                SideEffect { page.favoritePicker = null }
+            } else {
+                FavoriteFolderSheet(
+                    selection = picker,
+                    loading = displayActions.favoriteLoading,
+                    saving = displayActions.favoriteSaving,
+                    onCreate = onCreateFavoriteFolder,
+                    onSave = { original, selected, onSuccess ->
+                        viewModel.saveFavoriteFolders(picker.aid, viewer, original, selected, onSuccess)
+                    },
+                    onDismiss = { page.favoritePicker = null }
+                )
+            }
         }
     }
 
