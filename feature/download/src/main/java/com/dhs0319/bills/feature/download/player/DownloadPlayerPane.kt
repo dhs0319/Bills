@@ -46,6 +46,8 @@ import com.dhs0319.bills.core.designsystem.component.PlayerControlDefaults
 import com.dhs0319.bills.core.designsystem.component.PlayerDanmakuButton
 import com.dhs0319.bills.core.designsystem.component.PlayerTopControls
 import com.dhs0319.bills.core.designsystem.component.PlayerControlTextButton
+import com.dhs0319.bills.core.designsystem.component.PlayerFullscreenOrientationEffect
+import com.dhs0319.bills.core.designsystem.component.isLandscapeVideo
 import com.dhs0319.bills.core.designsystem.component.PlayerGestureLayer
 import com.dhs0319.bills.core.designsystem.component.PlayerGestureState
 import com.dhs0319.bills.core.designsystem.component.PlayerProgressRow
@@ -69,13 +71,17 @@ import java.util.Locale
 internal fun DownloadPlayerPane(
     modifier: Modifier,
     viewModel: DownloadPlayerViewModel,
+    settingsState: PlayerSettingsState,
     isFull: Boolean,
     onToggleFull: () -> Unit,
     onBackClick: () -> Unit
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val player by viewModel.player.collectAsStateWithLifecycle()
-    val settingsState by viewModel.settingsState.collectAsStateWithLifecycle(initialValue = PlayerSettingsState())
+
+    if (isFull && isLandscapeVideo(state.videoWidth, state.videoHeight)) {
+        PlayerFullscreenOrientationEffect()
+    }
 
     val context = LocalContext.current
     var showControls by remember { mutableStateOf(true) }

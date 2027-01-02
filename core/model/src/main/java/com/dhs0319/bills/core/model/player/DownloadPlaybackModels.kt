@@ -28,5 +28,7 @@ data class DownloadPlaybackState(
     val durationMs: Long = 0L,
     val speed: Float = 1f,
     val seekEventId: Long = 0L,
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
     val error: String? = null
 )

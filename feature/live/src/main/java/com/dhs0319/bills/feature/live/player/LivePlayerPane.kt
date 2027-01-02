@@ -56,7 +56,6 @@ import com.dhs0319.bills.infra.player.danmaku.DanmakuRenderMode
 import com.dhs0319.bills.infra.player.danmaku.rememberDanmakuOverlayState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.distinctUntilChangedBy
 
 @Suppress("UnsafeOptInUsageError")
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -97,7 +96,9 @@ internal fun LivePlayerPane(
         initialSpeed = 1f,
         canvasMode = settingsState.danmakuCanvasMode
     )
-    val roomId = source?.roomId ?: 0L
+    // 切画质会短暂移除播放源，消息游标只随直播间切换，避免重新追加历史弹幕。
+    val roomId = route?.roomId ?: source?.roomId ?: 0L
+    val hasSource = source?.roomId == roomId
     val liveDanmakuState = remember(roomId) {
         DanmakuSessionState(sourceKey = if (roomId > 0L) "live:$roomId" else null)
     }
@@ -134,7 +135,7 @@ internal fun LivePlayerPane(
             isPlaying = playbackState.isPlaying,
             speed = 1f,
             seekEventId = 0L,
-            hasSource = playbackState.playbackSource != null,
+            hasSource = hasSource,
             renderMode = DanmakuRenderMode.LiveAppend
         )
 
@@ -142,7 +143,7 @@ internal fun LivePlayerPane(
             roomSessionState = roomSessionState,
             overlayState = danmakuOverlayState,
             playbackRoomId = roomId,
-            danmakuOn = danmakuOn
+            danmakuOn = danmakuOn && hasSource
         )
 
         val cover = route?.cover
@@ -277,29 +278,24 @@ private fun LiveDanmakuEffect(
         if (playbackRoomId <= 0L) {
             return@LaunchedEffect
         }
-        roomSessionState
-            .distinctUntilChangedBy { it.roomId to it.messages.lastOrNull()?.localId }
-            .collect { session ->
-                if (session.roomId != playbackRoomId) {
-                    lastHandledMessageId = 0L
-                    return@collect
-                }
-                val messages = session.messages
-                if (messages.isEmpty()) {
-                    return@collect
-                }
-                // 消息按递增 localId 追加；从尾部扫描本次新增消息即可。
-                val startIndex = messages.indexOfLast { it.localId <= lastHandledMessageId } + 1
-                if (startIndex == messages.size) {
-                    return@collect
-                }
-                if (enabled) {
-                    messages.subList(startIndex, messages.size).asSequence()
-                        .filter(LiveRoomMessage::shouldRenderLiveDanmaku)
-                        .forEach { msg -> overlayState.appendDanmaku(msg.toLiveDanmakuItem()) }
-                }
-                lastHandledMessageId = messages.last().localId
+        roomSessionState.collect { session ->
+            if (session.roomId != playbackRoomId) {
+                lastHandledMessageId = 0L
+                return@collect
             }
+            val messages = session.messages
+            val newestId = messages.lastOrNull()?.localId ?: return@collect
+            if (newestId == lastHandledMessageId) return@collect
+            if (enabled) {
+                // 消息按递增 localId 追加，只遍历新增部分。
+                val start = messages.indexOfLast { it.localId <= lastHandledMessageId } + 1
+                for (index in start until messages.size) {
+                    val message = messages[index]
+                    if (message.shouldRenderLiveDanmaku()) overlayState.appendDanmaku(message.toLiveDanmakuItem())
+                }
+            }
+            lastHandledMessageId = newestId
+        }
     }
 }
 

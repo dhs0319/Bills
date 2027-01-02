@@ -233,7 +233,6 @@ class AppSettings @Inject constructor(
     private val bgPlayKey = booleanPreferencesKey("bg_play")
     private val bgAudioPlayKey = booleanPreferencesKey("bg_audio_play")
     private val inAppMiniPlayerKey = booleanPreferencesKey("in_app_mini_player")
-    private val autoRotateFullscreenKey = booleanPreferencesKey("auto_rotate_fullscreen")
     private val gestureSpeedKey = floatPreferencesKey("gesture_speed")
     private val longPressSpeedEnabledKey = booleanPreferencesKey("long_press_speed_enabled")
     private val brightnessGestureEnabledKey = booleanPreferencesKey("brightness_gesture_enabled")
@@ -296,7 +295,6 @@ class AppSettings @Inject constructor(
         reportPlayback = reportPlayback,
         preferSoftwareDecode = this[preferSoftDecKey] ?: defaultPlaybackPrefs.preferSoftwareDecode,
         decoderFallback = this[decFallbackKey] ?: defaultPlaybackPrefs.decoderFallback,
-        autoRotateFullscreen = this[autoRotateFullscreenKey] ?: defaultPlaybackPrefs.autoRotateFullscreen,
         gestureSpeed = (this[gestureSpeedKey] ?: defaultPlaybackPrefs.gestureSpeed).coerceIn(0.25f, 3f),
         videoCdnMode = cdnMode
     )
@@ -440,10 +438,6 @@ class AppSettings @Inject constructor(
 
     suspend fun setDecoderFallback(enabled: Boolean) {
         context.appSettingsDataStore.edit { it[decFallbackKey] = enabled }
-    }
-
-    suspend fun setAutoRotateFullscreen(enabled: Boolean) {
-        context.appSettingsDataStore.edit { it[autoRotateFullscreenKey] = enabled }
     }
 
     suspend fun setGestureSpeed(speed: Float) {

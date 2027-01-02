@@ -176,13 +176,6 @@ fun AudioVideoSettingsScreen(
                 checked = playerSettings.playback.reportPlayback,
                 onCheckedChange = viewModel::updateReportPlayback
             )
-
-            SettingSwitch(
-                title = "全屏自动横屏",
-                subtitle = "点击全屏按钮时自动强制横屏",
-                checked = playerSettings.playback.autoRotateFullscreen,
-                onCheckedChange = viewModel::updateAutoRotateFullscreen
-            )
         }
     }
 }

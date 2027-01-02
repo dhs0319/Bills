@@ -1,7 +1,6 @@
 package com.dhs0319.bills.feature.video
 
 import android.content.res.Configuration
-import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
@@ -49,6 +48,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.media3.common.util.UnstableApi
+import com.dhs0319.bills.core.designsystem.component.PlayerFullscreenOrientationEffect
+import com.dhs0319.bills.core.designsystem.component.fullscreenRotationActivity
 import com.dhs0319.bills.core.designsystem.component.showAppToast
 import com.dhs0319.bills.core.model.PlayBiz
 import com.dhs0319.bills.core.model.PlaybackSource
@@ -151,7 +152,7 @@ fun VideoScreen(
     val audioOnly = liveState?.isAudioOnly ?: page.wasAudioOnly(viewer)
     val fullOn = videoFullscreen(
         requested = isFull && !audioOnly,
-        autoRotate = pageActive && !audioOnly && settingsState.playback.autoRotateFullscreen,
+        pageActive = pageActive && !audioOnly,
         state = videoState
     )
     var showPlaybackSettings by remember(fullOn, videoState.waitingForPlay) {
@@ -390,30 +391,23 @@ private val EMPTY_VIDEO_STATE = VideoPlaybackState(biz = PlayBiz.UGC, detailLoad
 private val DEFAULT_VIDEO_SETTINGS = PlayerSettingsState()
 
 @Composable
-internal fun videoFullscreen(requested: Boolean, autoRotate: Boolean, state: VideoPlaybackState): Boolean {
-    if (!autoRotate || !state.hasLandscapeVideo) return requested
-    val activity = LocalActivity.current ?: return requested
-    if (activity.isInMultiWindowMode) return requested
-    if (requested) {
-        DisposableEffect(activity) {
-            val previousOrientation = activity.requestedOrientation
-            val target = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            if (previousOrientation != target) activity.requestedOrientation = target
-            onDispose {
-                if (previousOrientation != target && activity.requestedOrientation == target) {
-                    activity.requestedOrientation = previousOrientation
-                }
-            }
-        }
-    }
+internal fun videoFullscreen(requested: Boolean, pageActive: Boolean, state: VideoPlaybackState): Boolean {
+    if (!pageActive) return requested
+    val landscapeVideo = state.hasLandscapeVideo
+    // 已经全屏时，迟到的横屏尺寸只触发旋转，避免闪回详情页。
+    val enteredInPlace = remember(requested) { requested && !landscapeVideo }
+    if (!landscapeVideo) return requested
+    val activity = fullscreenRotationActivity() ?: return requested
+    if (requested) PlayerFullscreenOrientationEffect(activity)
     val configuration = LocalConfiguration.current
     if (configuration.smallestScreenWidthDp >= 600) return requested
     val bounds = LocalWindowInfo.current.containerSize
-    return videoFullscreenReady(
+    val ready = videoFullscreenReady(
         requested,
         landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE,
         wideWindow = bounds.width > bounds.height
     )
+    return ready || enteredInPlace
 }
 
 internal enum class VideoFullscreenPhase {

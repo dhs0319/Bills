@@ -297,10 +297,6 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { appSettings.setDecoderFallback(enabled) }
     }
 
-    fun updateAutoRotateFullscreen(enabled: Boolean) {
-        viewModelScope.launch { appSettings.setAutoRotateFullscreen(enabled) }
-    }
-
     fun updateLongPressSpeedEnabled(enabled: Boolean) {
         viewModelScope.launch { appSettings.setLongPressSpeedEnabled(enabled) }
     }

@@ -30,6 +30,8 @@ class VideoDisplayTest {
 
     @Test fun decodedSizeOverridesIncorrectOrAbsentStreamMetadata() {
         assertFalse(state.copy(videoWidth = 720, videoHeight = 1280).hasLandscapeVideo)
+        val portrait = stream.copy(width = 720, height = 1280)
+        assertTrue(state.copy(currentStream = portrait, videoWidth = 1280, videoHeight = 720).hasLandscapeVideo)
         val unknown = stream.copy(width = null, height = null)
         assertTrue(state.copy(currentStream = unknown, videoWidth = 1280, videoHeight = 720).hasLandscapeVideo)
         assertFalse(state.copy(currentStream = unknown, videoWidth = 720, videoHeight = 1280).hasLandscapeVideo)

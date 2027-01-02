@@ -10,8 +10,10 @@ import com.dhs0319.bills.core.model.DanmakuConfig
 import com.dhs0319.bills.core.model.DownloadPlaybackStatus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.launch
 
 @HiltViewModel
@@ -31,13 +33,14 @@ class DownloadPlayerViewModel @Inject constructor(
     val player = playbackController.player
     val state = playbackController.state
     val playbackProgress = playbackController.playbackProgress
-    val settingsState = playerSettings.state
+    // 界面与弹幕过滤共用一次读取，首个值来自持久化设置，避免按临时默认值重复加载。
+    val settingsState = playerSettings.state.shareIn(viewModelScope, SharingStarted.WhileSubscribed(), replay = 1)
     val danmakuState = danmakuSession.state
     private var closed = false
 
     init {
         viewModelScope.launch {
-            playerSettings.state.map { it.danmaku.weightFilterLevel }
+            settingsState.map { it.danmaku.weightFilterLevel }
                 .distinctUntilChanged()
                 .collect {
                     if (closed) return@collect

@@ -1,8 +1,6 @@
 package com.dhs0319.bills.feature.download.player
 
-import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,14 +34,13 @@ import androidx.compose.ui.graphics.Color
 
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
+import com.dhs0319.bills.core.designsystem.component.PlayerFullscreenSystemBarsEffect
 import com.dhs0319.bills.core.model.DownloadPlaybackStatus
 import com.dhs0319.bills.core.model.PlayerSettingsState
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -57,8 +54,7 @@ fun DownloadPlayerScreen(
     viewModel: DownloadPlayerViewModel = hiltViewModel()
 ) {
     val procOwner = remember { ProcessLifecycleOwner.get() }
-    val act = LocalActivity.current
-    val settingsState by viewModel.settingsState.collectAsStateWithLifecycle(initialValue = PlayerSettingsState())
+    val settingsState by viewModel.settingsState.collectAsStateWithLifecycle(initialValue = remember { PlayerSettingsState() })
     var isFull by rememberSaveable { mutableStateOf(false) }
 
     val closePage = {
@@ -81,35 +77,9 @@ fun DownloadPlayerScreen(
         }
     }
 
-    DisposableEffect(act, isFull) {
-        if (act == null) {
-            onDispose { }
-        } else {
-            val win = act.window
-            val ctrl = WindowInsetsControllerCompat(win, win.decorView)
-            if (isFull) {
-                ctrl.systemBarsBehavior =
-                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                ctrl.hide(WindowInsetsCompat.Type.systemBars())
-            } else {
-                ctrl.show(WindowInsetsCompat.Type.systemBars())
-            }
-            onDispose {
-                ctrl.show(WindowInsetsCompat.Type.systemBars())
-            }
-        }
-    }
+    if (isFull) PlayerFullscreenSystemBarsEffect()
 
-    DisposableEffect(act, isFull, settingsState.playback.autoRotateFullscreen) {
-        act?.requestedOrientation = if (isFull && settingsState.playback.autoRotateFullscreen) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        }
-        onDispose { }
-    }
-
-    DisposableEffect(procOwner, viewModel, settingsState.playback.backgroundPlayback) {
+    DisposableEffect(procOwner, viewModel) {
         val lifecycle = procOwner.lifecycle
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP && !settingsState.playback.backgroundPlayback) {
@@ -165,6 +135,7 @@ fun DownloadPlayerScreen(
                         .height(playerHeight)
                 },
                 viewModel = viewModel,
+                settingsState = settingsState,
                 isFull = isFull,
                 onToggleFull = { isFull = !isFull },
                 onBackClick = handleBack

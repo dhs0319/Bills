@@ -1,10 +1,7 @@
 package com.dhs0319.bills.feature.live
 
-import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,22 +16,20 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dhs0319.bills.core.designsystem.component.PlayerFullscreenSystemBarsEffect
 import com.dhs0319.bills.core.designsystem.icon.MirroredSymbols
 import com.dhs0319.bills.core.model.PlayerSettingsState
 import com.dhs0319.bills.feature.live.component.LivePlaybackBody
-import com.dhs0319.bills.feature.live.player.LivePlayerPane
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -45,12 +40,9 @@ fun LiveScreen(
 ) {
     val route by viewModel.route.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
-    val popularCount by viewModel.popularCount.collectAsStateWithLifecycle()
-    val roomPanel by viewModel.roomPanel.collectAsStateWithLifecycle()
     val player by viewModel.player.collectAsStateWithLifecycle()
-    val settingsState by viewModel.settingsState.collectAsStateWithLifecycle(initialValue = PlayerSettingsState())
+    val settingsState by viewModel.settingsState.collectAsStateWithLifecycle(initialValue = remember { PlayerSettingsState() })
     val owner = LocalLifecycleOwner.current
-    val act = LocalActivity.current
     val isExpandedWidth = LocalConfiguration.current.screenWidthDp >= 840
     var isFull by rememberSaveable { mutableStateOf(false) }
     val fullOn = hostExpanded && isFull
@@ -91,103 +83,54 @@ fun LiveScreen(
         }
     }
 
-    DisposableEffect(act, fullOn) {
-        if (act == null) {
-            onDispose { }
-        } else {
-            val win = act.window
-            val ctrl = WindowInsetsControllerCompat(win, win.decorView)
-            if (fullOn) {
-                ctrl.systemBarsBehavior =
-                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                ctrl.hide(WindowInsetsCompat.Type.systemBars())
-            } else {
-                ctrl.show(WindowInsetsCompat.Type.systemBars())
-            }
-            onDispose {
-                ctrl.show(WindowInsetsCompat.Type.systemBars())
-            }
-        }
-    }
+    if (fullOn) PlayerFullscreenSystemBarsEffect()
 
-    DisposableEffect(act, fullOn, settingsState.playback.autoRotateFullscreen) {
-        act?.requestedOrientation = if (fullOn && settingsState.playback.autoRotateFullscreen) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        }
-        onDispose { }
-    }
-
-    BoxWithConstraints(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        val playerGap = 16.dp
-        val playerTopPad = 16.dp
-        val compactVideoH = maxWidth * (9f / 16f)
-        val expandedContentW = (maxWidth - (playerTopPad * 2) - playerGap).coerceAtLeast(0.dp)
-        val expandedPlayerW = expandedContentW * 0.54f
-        val expandedPlayerH = (maxHeight - (playerTopPad * 2)).coerceAtLeast(0.dp)
-
-        if (fullOn) {
-            LivePlayerPane(
-                route = route,
-                player = player,
-                playbackState = playbackState,
-                roomSessionState = viewModel.roomSession,
-                isFull = true,
-                onToggleFull = toggleFull,
-                onTogglePlay = viewModel::togglePlayPause,
-                onToggleDanmaku = viewModel::setDanmakuEnabled,
-                onRetry = viewModel::retry,
-                onSwitchQuality = viewModel::switchQuality,
-                settingsState = settingsState,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Column(modifier = Modifier.fillMaxSize()) {
-                TopAppBar(
-                    title = {
-                        TopBarPanel(
-                            popularCount = popularCount,
-                            watchedText = roomPanel.watchedText,
-                            onlineRankText = roomPanel.onlineRankText,
-                            rankChangedText = roomPanel.rankChangedText
+        if (!fullOn) {
+            TopAppBar(
+                title = {
+                    val popularCount by viewModel.popularCount.collectAsStateWithLifecycle()
+                    val roomPanel by viewModel.roomPanel.collectAsStateWithLifecycle()
+                    TopBarPanel(
+                        popularCount = popularCount,
+                        watchedText = roomPanel.watchedText,
+                        onlineRankText = roomPanel.onlineRankText,
+                        rankChangedText = roomPanel.rankChangedText
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = handleBack) {
+                        Icon(
+                            imageVector = MirroredSymbols.ArrowBack,
+                            contentDescription = "返回"
                         )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = handleBack) {
-                            Icon(
-                                imageVector = MirroredSymbols.ArrowBack,
-                                contentDescription = "返回"
-                            )
-                        }
                     }
-                )
-
-                LivePlaybackBody(
-                    route = route,
-                    playbackState = playbackState,
-                    roomSessionState = viewModel.roomSession,
-                    player = player,
-                    isExpanded = isExpanded,
-                    playerSpaceWidth = expandedPlayerW,
-                    playerSpaceHeight = if (isExpanded) expandedPlayerH else compactVideoH,
-                    onToggleFull = toggleFull,
-                    onTogglePlay = viewModel::togglePlayPause,
-                    onToggleDanmaku = viewModel::setDanmakuEnabled,
-                    onRetry = viewModel::retry,
-                    onSwitchQuality = viewModel::switchQuality,
-                    onSendDanmaku = viewModel::sendDanmaku,
-                    settingsState = settingsState,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                )
-            }
+                }
+            )
         }
+
+        LivePlaybackBody(
+            route = route,
+            playbackState = playbackState,
+            roomSessionState = viewModel.roomSession,
+            player = player,
+            isExpanded = isExpanded,
+            isFull = fullOn,
+            onToggleFull = toggleFull,
+            onTogglePlay = viewModel::togglePlayPause,
+            onToggleDanmaku = viewModel::setDanmakuEnabled,
+            onRetry = viewModel::retry,
+            onSwitchQuality = viewModel::switchQuality,
+            onSendDanmaku = viewModel::sendDanmaku,
+            settingsState = settingsState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        )
     }
 }
 

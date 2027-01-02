@@ -16,6 +16,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.R as Media3UiR
+import com.dhs0319.bills.core.designsystem.component.isLandscapeVideo
 import com.dhs0319.bills.core.model.VideoPlaybackState
 import com.dhs0319.bills.feature.video.R
 import com.dhs0319.bills.infra.player.BindPlayerView
@@ -23,10 +24,9 @@ import com.dhs0319.bills.infra.player.BindPlayerView
 // 未知尺寸时等待解码结果，避免竖屏视频进全屏时先横过来再转回去。
 internal val VideoPlaybackState.hasLandscapeVideo: Boolean
     get() {
-        if (videoWidth > 0 && videoHeight > 0) return videoWidth >= videoHeight
+        if (videoWidth > 0 && videoHeight > 0) return isLandscapeVideo(videoWidth, videoHeight)
         val stream = currentStream ?: return false
-        val height = stream.height ?: return false
-        return height > 0 && (stream.width ?: 0) >= height
+        return isLandscapeVideo(stream.width ?: 0, stream.height ?: 0)
     }
 
 @UnstableApi

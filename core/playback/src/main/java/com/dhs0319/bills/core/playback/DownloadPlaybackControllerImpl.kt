@@ -58,6 +58,8 @@ class DownloadPlaybackControllerImpl @Inject constructor(
                     durationMs = task.durationMs,
                     speed = state.speed,
                     seekEventId = state.seekEventSeq,
+                    videoWidth = state.videoWidth,
+                    videoHeight = state.videoHeight,
                     error = session.error ?: state.errorMessage
                 )
             }.collect { _state.value = it }

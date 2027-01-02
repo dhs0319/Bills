@@ -406,12 +406,6 @@ class VideoViewModel @Inject constructor(
         }
     }
 
-    fun updateAutoRotateFullscreen(enabled: Boolean) {
-        viewModelScope.launch {
-            playerSettings.setAutoRotateFullscreen(enabled)
-        }
-    }
-
     fun updateGestureSpeed(speed: Float) {
         viewModelScope.launch {
             playerSettings.setGestureSpeed(speed)

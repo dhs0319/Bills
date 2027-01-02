@@ -113,6 +113,45 @@ class VideoPlaybackSurfaceTest {
         }
     }
 
+    @Test fun fullscreenKeepsOrientationForUnknownSizeAndPortraitVideo() {
+        val activity = ui.activity
+        val original = ui.runOnUiThread { activity.requestedOrientation }
+        var ready = false
+        ui.setContent {
+            val result = videoFullscreen(requested = true, pageActive = true, state = state)
+            SideEffect { ready = result }
+        }
+        ui.runOnIdle {
+            assertTrue(ready)
+            assertEquals(original, activity.requestedOrientation)
+            state = state.copy(videoWidth = 720, videoHeight = 1280)
+        }
+        ui.runOnIdle {
+            assertTrue(ready)
+            assertEquals(original, activity.requestedOrientation)
+        }
+    }
+
+    @Test fun lateLandscapeSizeKeepsFullscreenAndLeavingPageRestoresOrientation() {
+        val activity = ui.activity
+        assumeTrue(!activity.isInMultiWindowMode)
+        val original = ui.runOnUiThread { activity.requestedOrientation }
+        var stayedFullscreen = true
+        ui.setContent {
+            val result = videoFullscreen(requested = true, pageActive = visible, state = state)
+            SideEffect { stayedFullscreen = stayedFullscreen && result }
+        }
+        ui.runOnIdle { state = state.copy(videoWidth = 1280, videoHeight = 720) }
+        ui.waitUntil(3_000) {
+            ui.runOnUiThread { activity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE }
+        }
+        ui.runOnIdle {
+            assertTrue(stayedFullscreen)
+            visible = false
+        }
+        ui.runOnIdle { assertEquals(original, activity.requestedOrientation) }
+    }
+
     @Test fun phoneAutoRotationWaitsForLandscapeWhileKeepingThePlayerBound() {
         val config = ui.activity.resources.configuration
         assumeTrue(config.smallestScreenWidthDp < 600 && config.orientation == Configuration.ORIENTATION_PORTRAIT)
