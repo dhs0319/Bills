@@ -146,7 +146,7 @@ internal fun FavoriteFolderEditorScreen(
                 .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (!form.isDefault) {
@@ -210,8 +210,8 @@ private fun FormRow(
         modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .then(modifier)
-            .heightIn(min = 64.dp)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = content
     )
@@ -257,7 +257,7 @@ private fun FolderField(
                 .semantics { contentDescription = if (singleLine) "名称，必填" else label }
                 .padding(vertical = 12.dp),
             singleLine = singleLine,
-            minLines = if (singleLine) 1 else 6,
+            minLines = if (singleLine) 1 else 4,
             textStyle = fieldStyle.copy(color = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f)),
             cursorBrush = SolidColor(colors.primary),
             keyboardOptions = KeyboardOptions(imeAction = if (singleLine) ImeAction.Next else ImeAction.Default),
